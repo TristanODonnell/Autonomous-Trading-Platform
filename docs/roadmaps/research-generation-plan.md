@@ -45,7 +45,25 @@ and the evidence for every line are in section 3.
 > tested, 0 pass.** By the rule fixed before the run: no findings; "nothing there" at
 > horizons up to an hour, "not enough data" from the close on; so stage 2 (long daily
 > history, ranking rows) before any generator build (section 5, "The signal screen,
-> library v1"). Next: stage 2's design with the user, then G10's direction.
+> library v1"; results merged as PR #212). **Stage 2: every decision is in and it is built
+> locally** (board "Signal screen, stage 2" below; 2026-11-27, committed 2026-11-28, not merged): IEX daily
+> bars from 2020-07-27, every index member on each date, library v2 (52 rows) and its
+> reading rule. Nothing is pulled and nothing is run. **Held there on purpose:** the
+> rehearsal on made-up prices at the real size found four faults in the engine (three in
+> the measure of luck, one in the edge itself), so it is repaired before any stage 2 bar
+> is read. **Repaired locally 2026-11-27** ("The rehearsal on noise" on that board): luck
+> is now the signs of whole weeks flipped, and each firing is compared with its own other
+> days. Checked since: 43 of 43 planted faults caught; 60 markets of noise honest overall
+> (even 5.3% and 5.0% in the tails, stormy 5.6% and 4.1%, 20 fresh even 5.0% and 5.2%).
+> **Closed 2026-11-28:** the small edge on noise for rows that read only volume (+0.3 bp,
+> 4 standard errors over 40 markets) was an accident of the draw: -0.015 bp on 400 fresh
+> markets, and the engine equal to a plain-table oracle to 0.0 bp. **Decided by the user
+> 2026-11-28:** the bar of a "no findings" reading is the cost for every session held
+> (2, 10, 20 and 42 bp); a finding is a candidate that the pipeline's gates confirm; the
+> 52 coded rows of v2 confirmed. Full suite 6,651 pass, the hooks clean. Stage 1's result
+> stands. **Committed and pushed 2026-11-28 on the user's word** (branch
+> `research/signal-screen-stage2`). Next: the merge and the deploy to B, then the pull
+> and the run on B (a go-ahead each), G10's direction.
 
 ### Where this plan joins the pre-launch plan (added 2026-11-25)
 
@@ -252,7 +270,402 @@ Key: 🟢 done (shipped; anything left is a follow-up or waits on something else
 Keep this board in step with the boxes: when a box changes in section 3, change its row.
 "Done / open" counts checkboxes.
 
-**Signal screen, stage 1 (the current work, added 2026-11-27; run 2026-11-27, no findings; stage 2 is discussed next)**
+**Signal screen, stage 2 (the current work; decided 2026-11-27 and built locally the same day; nothing pulled, nothing run; the engine repaired locally 2026-11-27 after the rehearsal and its last checks done 2026-11-28, see "The rehearsal on noise"; the reading rule amended and the coded rows confirmed by the user 2026-11-28; committed and pushed 2026-11-28 on the user's word, not merged)**
+
+Stage 1 could not read horizons of a session and longer ("not enough data", section 5):
+18 months of about 20 names are too few. Stage 2 gives the same engine a long daily
+history and rows that rank names against each other. Reused: the engine, the statistics,
+the report, the shape of the reading rule. New: a daily-bar dataset over years, library v2,
+and one engine addition so a row can name "the top fifth of names by X". Untouched: the
+5-minute dataset, the pipeline, the gates, trading, library v1 and its result. Decisions
+are taken with the user one at a time; nothing is agreed beyond the rows marked decided.
+
+| # | Decision | State |
+|---|---|---|
+| 1 | Which feed the daily history comes from | ✅ decided 2026-11-27 (user: "lets keep working with A"): **IEX daily bars**, so the one-feed rule (D1) stands. Checked on B the same day (read-only, `AlpacaDailyBarSource`, AAPL, the user's go-ahead "iex only"): first bar **2020-07-27**, 1,593 sessions to 2026-11-25, every full year 250 to 252 sessions; about 1,460 sessions before the holdout date against 371 in stage 1, so a row that reaches back 100 days gets about 14 blocks, not under 4. Limits: IEX volume is a small sample of the market's (AAPL's median about 1.2 million shares a day); the close is taken to be IEX's last trade and was not checked against the official close; one symbol checked, and a name listed later starts later; the history does not reach March 2020. SIP daily bars (an exception to the rule, and D1's deferred free-tier check) are reopened only if stage 2 again reads "not enough data" |
+| 2 | How wide the universe is | ✅ decided 2026-11-27 (user: "okay lets do A then"): **all index members on each date**, about 500 names a session, from the point-in-time S&P 500 membership the repo ships (`universe/reference_data/sp500_ticker_start_end.csv`; source and commit in that package's docstring; used by `sp500_point_in_time`): 505 members on 2020-07-27, 503 on 2026-05-15; 100 of the first are no longer members by the second and 98 joined; 623 tickers were members at some time between. Not taken: the 100 most traded each month, or only the 20 or so the platform would have picked (too few to rank; the universe timeline starts 2024-11-18). Not checked yet: IEX daily coverage of the thinner members, reported with the data pull before any screen runs |
+| 3 | The names that left (survivorship) | ✅ decided 2026-11-27 (user: "I guess B? its a strange topic so deferring to you", on my recommendation): **a holding whose name stops trading before the exit is valued at the last traded price, and a short named list of failures is valued at zero**; the list (three known in the window: SIVB, FRC, SBNY) is shown to the user before any run, with every ticker whose bars end early. Not taken: the last price for all (too kind to failures), or dropping them as today. Read for it: (1) the engine today does not measure a return whose exit session has no bar (`panel.py`, `forward_returns`), so such a holding is dropped, which flatters rows that buy falling names; (2) checked on B (read-only, IEX daily, same fetcher): bars exist for names that left the market and end where trading did: SIVB 2023-03-09 (last two closes 267.89, 106.08), FRC 2023-04-28 (6.19, 3.52), ATVI 2023-10-13 (94.44; taken over at 95), PXD 2024-05-02 (270.08; taken over); **SBNY has bars to 2025-03-21, flat at 70.00**, the price it was halted at in March 2023, so the pull needs a check for a price that has stopped moving. A name removed from the index and still trading leaves the universe on that date and its open holdings finish on its own later bars. Seen for the build, not decided: the fetcher returns closes only, so a daily decision reads one close and trades at a later one (which one is part of decision 4's design) |
+| 4 | Library v2 (daily rows, rows that rank names) and its reading rule, fixed before any run | ✅ **the list of ideas approved as drafted by the user, 2026-11-27** ("A"; below). **Coded 2026-11-27**: 52 rows, hash `f9097c0d1930…`; **the coded rows confirmed by the user 2026-11-28**, shown as the code holds them, and the commit pins the hash. **The reading rule adopted as proposed by the user, 2026-11-27** ("A"; below), coded, and **amended by the user 2026-11-28 in two points**, coded: the bar of a "no findings" reading is the cost for every session held, and a finding is a candidate that the pipeline's gates confirm ("The reading rule for stage 2", below) |
+
+
+Library v2, the list of ideas (**approved as drafted by the user, 2026-11-27**; 52 rows, 416 cells; coded 2026-11-27 in `research/signal_screen/libraries.py`, hash `f9097c0d19305bed34b6607ad3ece0d2f61da018159cdbd3c3e9f737858c23b6`, a test holds it; v1's hash is unchanged):
+
+- **Part 1: the 40 daily ideas of v1, unchanged.** Same conditions and directions, asked
+  again on about 4.8 observed years and about 500 names where stage 1 read "not enough
+  data". The two
+  things seen after stage 1's run are among them already (`d.sma_20under100`,
+  `d.below_sma50`), so nothing is added for them.
+- **Part 2: 12 rows that rank names (new).** Each day the index members are sorted by a
+  number from today's indicator functions; the row fires for the top or the bottom fifth
+  (about 100 names); the prediction is their return against the average member.
+
+| Family | Sorted by | Top fifth | Bottom fifth | The reason |
+|---|---|---|---|---|
+| Momentum, 12 months | Return from 12 months ago to 1 month ago (`rate_of_change`, 231 sessions, read 21 sessions back) | higher | lower | Winners keep winning (Jegadeesh and Titman) |
+| Momentum, 6 months | Return from 6 months ago to 1 month ago | higher | lower | The same, shorter |
+| Reversal, 1 week | Return over the last 5 sessions | lower | higher | Short moves come back |
+| Reversal, 1 month | Return over the last 21 sessions | lower | higher | The same, longer |
+| Volatility | Realized volatility over 60 sessions | lower | higher | Calm names do no worse than jumpy ones |
+| Stretch | `z_score` against the 20-session average | lower | higher | v1's reversion, asked across names |
+
+Left out: sorting by volume (IEX volume is a few percent of the market's; decision 1's
+limits). Horizons: 1, 5, 10 and 21 sessions (21 added: a month, the horizon momentum is
+stated at). Both returns as in v1.
+
+How a ranking row is read (set in the build, 2026-11-27; each can be challenged):
+
+- The names sorted on a session are the ones counted that session (index members with a
+  bar that day and the next) whose reading has a value.
+- The part is a fifth of them, rounded down, at least one name. Names tied with the last
+  one in are in too, so the order names are stored in never decides who is.
+- Fewer than 10 names with a value on a session: no name is ranked that session.
+- **A limit of the test for slow sorts.** The edge is what the group earns after the
+  session against what the same names earn on other sessions. A sort whose members stay
+  the same for years (volatility) has almost the same names on every session, so there
+  is little to compare: such a row reads "no edge" even if calm names do earn more. It
+  is read as "not shown by this test". Written at the top of the library file; the
+  report does not yet say it beside the row.
+
+Set by the design, each can be challenged:
+
+- **Entry**: a decision reads the close of day D and trades at the close of day D+1 (the
+  bars are closes only; a day's wait cannot flatter a row).
+- **Prices**: the provider's adjusted closes (splits, dividends and spin-offs); the
+  prices as traded are stored beside them, and the pull's report lists large moves.
+- **Days**: nothing from 2026-05-18 on, as in stage 1. The pull refuses a window that
+  reaches that day and a bar dated there; the screen refuses the same again.
+- **Who is counted**: a decision counts when its name is an index member on the session
+  it would trade on (the entry's), not only the session it was read on.
+- **What is a bar**: a day with trades. A day the feed fills with the last price and no
+  volume is not read as a bar (seen on SBNY, below).
+- **One window for every row** (corrected 2026-11-27): every row is observed from the
+  session the slowest row (12-month momentum, 252 sessions back) first has a value, so
+  each row's luck is measured on the same days as its edge. That leaves about **1,207
+  observed sessions (about 4.8 years, 2021-07 to 2026-05-15), halves of about 2.4 years
+  each**, not the "six years" and "about three years each" said when the rule was
+  proposed. The 1,460 sessions are the bars pulled.
+- **Luck** (rebuilt 2026-11-27; "The rehearsal on noise"): the signs of whole weeks are
+  flipped. The edge is a sum of returns, each times what it counts for; it splits into
+  one part per day, and each draw gives every week a sign. Every return stays on its
+  own day. 1,207 sessions are 242 weeks at every horizon, for every row.
+  **Withdrawn, twice:** (1) the line here first said 12-month momentum "can pass on its
+  own" because the shuffle had thousands of reorderings of it: they were reorderings of
+  4 blocks. (2) The line that replaced it, and what I told the user, said such a row
+  would read "not tested" because 4.8 years hold "4 independent stretches" of it. That
+  was a property of the shuffle, not of the data: a return held 21 sessions is 21
+  one-session returns, and luck is now measured on those. On noise at the real length
+  the 12-month row has 3.6% and 4.5% of draws in the two tails (5% is honest), and it is
+  tested like any other row.
+
+The reading rule for stage 2 (**adopted as proposed by the user, 2026-11-27**, and **amended by the user on 2026-11-28 in two points**, under the table; all of it before any data is pulled). Stage 1's rule with
+the pieces, the outcomes and the bar of a "no findings" reading changed for years of daily data:
+
+- **A finding**: a cell that passes the control, has its edge in the predicted direction
+  in the first half of the sessions and in the second half, each on its own, and shows it
+  in at least half the names measured. **Tradeable as is**: also above the 2 bp round trip.
+  A row at a horizon counts once, on either return. Rows that predict higher pick the
+  direction (the platform only buys).
+
+| Outcome | Where it sends G10 |
+|---|---|
+| Tradeable findings among the rows that rank names | A daily ranking family: hold the group the row names, rebalance weekly or monthly |
+| Tradeable findings among the 40 daily rows of v1 | Slower single-name strategies: daily decisions on the families that passed |
+| Both | Both are candidates; the order is chosen with the user |
+| Findings, all under the cost | Nothing to build on: the information is too small to trade even daily |
+| Only rows that predict lower | Exits or filters (for example, never hold the bottom group); no direction from that alone |
+| No findings, luck under the bar ("nothing there") | No generator build on today's indicators; the roadmap's other levers (new inputs, other markets) are weighed with the user |
+| No findings, luck reaches the bar ("not enough data") | The feed question is reopened (SIP daily bars, a longer history) |
+
+Coded as adopted and amended (`research/signal_screen/reading_history.py`). With no
+findings the two last outcomes are read horizon by horizon, as in stage 1, and each is
+listed with the horizons it covers.
+
+**Amended 2026-11-28, 1: the bar is the cost for every session held** (user: "2 bp per
+session held"). 2, 10, 20 and 42 bp at 1, 5, 10 and 21 sessions. As adopted, luck was
+compared with the 2 bp cost at every horizon. The cost is paid once a trade, however
+long it is held, so that asked a row held 21 sessions to show a quarter of a percent a
+year; on pure noise luck reaches 4.0, 7.4 and 13.0 bp at 5, 10 and 21 sessions, and no
+horizon beyond one session could read "nothing there", whatever the data held. Now
+"nothing there" says the run could have seen an edge of about 5% a year and did not. On
+the rehearsal's noise all four horizons read "nothing there". Not taken: 1 bp per
+session held (about 2.5% a year; it clears noise only just, and real prices are
+rougher), and the rule as it stood. What is a finding, and what is tradeable (an edge
+above the 2 bp cost), did not move. Stage 1's rule keeps the cost at every horizon, and
+its printed lines are as they were (a test holds both).
+
+**Amended 2026-11-28, 2: a finding is a candidate, not a result** (user: "Candidate;
+pipeline confirms"). The one made-up market in 40 that passed anything (seed 13) passed
+13 cells that are one idea, "the trend goes on", seen through related rows; **the rule
+read all 13 as findings and 12 as tradeable**: by the table above, "slower single-name
+strategies". The two halves and the share of names do not catch a market where a trend
+happened to pay throughout. So: G10 builds what a finding names, and nothing is benched
+until that family clears the research pipeline's own gates, the holdout included. The
+report says so beside any finding. Not taken: measuring the found rows on the holdout
+before a build (proposed on this board on 2026-11-27 and withdrawn by me when its cost
+was worked out: about 134 sessions make it a check of the sign only, by my estimate
+dropping about half of noise findings and about 1 real one in 4; it needs a holdout
+pull the screen refuses today; and the pipeline scores every strategy on those days
+last, so a family picked for looking good there would no longer be tested by them);
+and a control of 5% in place of 10% (the 13 cells would not have passed in the
+rehearsal, which is indicative only: it drew luck 1,000 times, the declared run 10,000).
+
+Build (2026-11-27; the order is mine: the rows first, since they need no data and the user checks them before the hash is pinned):
+
+| # | Item | State |
+|---|---|---|
+| 1 | The daily pull: IEX daily bars for the 623 tickers into a versioned dataset on B, with a report (coverage by name, bars that end early, a price that has stopped moving, large moves) | 🟡 built locally 2026-11-27, committed 2026-11-28, not merged: `atp datasets build-daily-history --start --end (--plan or --enforce)`, dataset `daily_history`, kept by a worker reset; each ticker asked for as of its last member day, as traded and adjusted; 17 tests on a made-up provider. Not run against the provider |
+| 2 | The screen reads daily bars: index members by date, the entry above, the value of a holding whose name stops trading | 🟡 built locally 2026-11-27, committed 2026-11-28, not merged (`research/signal_screen/history.py`, `application/services/history_screen_service.py`): 17 tests on the reader, 11 end to end |
+| 3 | Rows that rank names | 🟡 built locally 2026-11-27, committed 2026-11-28, not merged (`Rank` in `research/signal_screen/library.py`); with row 4, 16 tests |
+| 4 | Library v2 and its reading rule, both approved by the user before any run; controls in the tests | 🟡 coded locally 2026-11-27, committed 2026-11-28, not merged: v2 (hash above) and the rule (26 tests). Controls end to end: a planted one-week reversal is found among the ranking rows, in both halves, and read as "tradeable findings among the rows that rank names"; five years of noise through all 52 rows pass nothing. `atp research signal-screen --library v2 --daily-history <version>`; a library runs only on the data it was declared for. 58 of 58 planted faults caught when built (not run again since the engine changed); with rows 4a and 4b the branch has 120 new tests; ruff and the mypy hook clean. **Amended 2026-11-28** (the bar of a "no findings" reading; a finding is a candidate): the rule, the report's lines for a long daily history, 4 more tests; stage 1's rule and printed lines held as they were by a test |
+| 4a | The rehearsal: the finished code on made-up prices at the real size, before any real bar | ✅ run locally 2026-11-27 ("The rehearsal on noise" below): four faults found in the engine, none in the data pull, the reader or the library |
+| 4b | **The engine repaired** (new work, found by 4a; **decided by the user 2026-11-27: "Repair it first"**, before any pull or run). Luck: sign flips of whole weeks (faults 1 to 3). The edge: each firing against its own other days (fault 4, **found by this row's own acceptance test and not known when the user decided**; flagged to the user) | 🟡 built locally 2026-11-27, committed 2026-11-28, not merged. Accepted so far: the declared run on noise (0 of 416 pass, 80 s, 385 MiB), a planted 6 bp reversal found at every horizon, noise with names that leave earning less (0 cells pass in 4 markets, where the engine as it was passed 84). Checked on the user's word ("Run all, one at a time"): **43 of 43 planted faults caught**; **20 markets of even noise: 5.3% and 5.0% in the tails**, 1 market passes a cluster. On the user's "go" (memory freed, one market per process, each saved): **20 stormy markets with drift: 5.6% and 4.1%**, 1 market passes a cluster; **20 fresh even markets: 5.0% and 5.2%**, none passes. **Closed 2026-11-28**: the small edge on noise for rows that read only volume was an accident of the draw (below: -0.015 bp on 400 fresh markets; the engine equal to a plain-table oracle to 0.0 bp); nothing in the code changes for it. **The full suite, 2026-11-28, on the code as amended that day**: 25 pieces, one folder a process, **6,651 pass, none fails** (the signal-screen files and the files beside them: 260); ruff, the mypy hook and the other pre-commit hooks clean on the branch's 39 files |
+| 5 | The pull on B (go-ahead needed), its report to the user; the run on B (go-ahead needed); results into section 5 | 🔴 committed and pushed 2026-11-28 on the user's word ("Commit and push"). Next: the merge, the deploy to B; then the pull (go-ahead), its report to the user, and the run (go-ahead) |
+
+Found while building (2026-11-27; small read-only checks on B, IEX daily, same fetcher):
+
+- **A ticker can be two companies.** `FB` asked for plainly returns 696 bars: Meta until
+  2022-06-08, then an unrelated fund that uses the ticker now (last close 44.57). Asked
+  for as of 2022-06-08 it returns Meta's whole history (1,459 bars, 2020-07-27 to
+  2026-05-15). So each ticker is asked for as of its last day as a member in the window;
+  the day asked is stored with every bar.
+- **A halted name's bars go on.** SBNY has 509 bars after 2023-03-10, each at 70.00 with
+  no volume and no trades. A bar without trades is not read; the report counts them.
+- **Spin-offs need the full adjustment.** GE on 2024-04-02 (GE Vernova split off): -22% as
+  traded, -2.4% fully adjusted; the split-only adjustment does not take a spin-off out.
+  The pull stores the price as traded and the fully adjusted one.
+- Daily bars are stamped midnight in New York (04:00 or 05:00 UTC); the bar's day is read
+  in New York time.
+- Last bars of the names that left the market: SIVB 2023-03-09 (106.08), SBNY last traded
+  2023-03-10 (70.00), FRC 2023-04-28 (3.52), ATVI 2023-10-13 (94.44), PXD 2024-05-02
+  (270.08). The three failures are named in `history.py` with those days, and a run stops
+  if one of them has a traded bar after its day.
+- In the membership file only FISV left and came back inside the window.
+
+The rehearsal on noise (2026-11-27, local; nothing here is market data):
+
+Made-up prices with nothing to find: 623 names, 1,460 sessions (1,208 observed), a market
+move every name shares and a move of its own, 100 names leaving the index and 118 joining
+on random days. Library v2 at the declared settings. Scripts and results:
+`Claude outputs/signal_screen_stage2_rehearsal/` (not tracked; its README says which
+engine each ran against).
+
+**What it found: four faults in the engine stage 1 merged** (`research/signal_screen/statistics.py`).
+None in the data pull, the reader, the library or the commands.
+
+| | Fault | Measured on noise (5% in each tail is honest) | Repair |
+|---|---|---|---|
+| 1 | **The row's own past was counted as luck.** Other days were as near as the row's memory, so names picked because they rose over 12 months were compared with days inside that rise | The four momentum rankings at 21 sessions: luck reached 62 bp and the edge leaned -7.1 bp against their own prediction | Other days are further off than the memory and the horizon together (`sessions_apart_for`). After it: 12.5 bp and -1.4 |
+| 2 | **Few blocks understate luck.** The real pairing was compared only with pairings in which every block of sessions moved | A row with a 60-session memory held 20 sessions, on 400 sessions: 14.5% and 12.5% of draws in the two tails | Sign flips (below): 4.6% and 4.6% |
+| 3 | **Calm and stormy stretches.** A firing in a storm, laid on a calm day, finds small moves | Rows that fire in storms, on noise with storms: 9 to 12% in each tail | Sign flips: every return stays on its own day. 4 to 6% |
+| 4 | **The edge leaned when names have different amounts of history** (found by the repair's own acceptance test). The mean over other days was taken over every pair of a firing and another day, so a name with a long history weighed more there than among the firings. Where names with a short history earn less than the rest, as names dropped from an index do, the mix of names read as an edge | At the real size, the 100 names that leave earning 10 bp a day less, 4 markets: **42, 20, 22 and 0 cells passed on noise** (84; 55 read as findings); rows that predict a lower return had 26% of cells under p = 0.05 | Each firing is compared with the mean of its own other days. Same 4 markets: **0, 0, 0, 0**; 6.4% and 5.7% |
+
+**The repair, luck: the signs of whole weeks are flipped** (faults 1 to 3).
+
+- The edge is a sum of returns, each times what it counts for (its own firing, less its
+  share as an other day of the firings far from it). So it splits into one part per
+  session. With nothing to find a part is as likely above zero as below. Each draw gives
+  every week a sign, the same for every name, and adds the parts up again.
+- **A return held several sessions**: where every entry is a close (the daily history,
+  and stage 1's daily rows), it is that many one-session returns added up, and the parts
+  are taken per day. No two parts share a day, so a week is the block at every horizon:
+  242 weeks for every row. Where entries are inside the session (5-minute rows), or the
+  one-session returns are there for under 98% of the days held, the parts stay per
+  session and a block is four holding periods.
+- **Each name's own average return is taken off first**, so a steady drift, or a time of
+  day that always pays, is not counted as luck.
+- **Few blocks, few patterns**: K blocks have 2^K sign patterns. Under 10,000 of them,
+  every pattern but the real one is used once, so 12 weeks cannot claim better than 1 in
+  4,096. A cell whose firings sit in fewer than 8 blocks is not tested.
+- Two distances now, each with one job: how far *other days* are (long, fault 1) and how
+  long a *block* is (short: only what neighbouring parts share).
+- Chosen by measurement, outside the engine first. Parts per session in blocks of twice
+  the holding period left luck 7% too narrow; four holding periods 3%, and found a
+  planted effect half as often (61% against 30% at 21 sessions). Parts per day in weeks:
+  luck's width within 4% of the true one (on the cautious side), and the planted effect
+  found 74 to 80% of the time.
+
+Measured through the engine (2,000 draws of noise each): the slow row of fault 2, 4.6% and
+4.6%; the 12-month row on 1,207 sessions, 3.6% and 4.5%; rows that fire in storms on
+stormy noise, 4.1 to 5.8%. Thirteen rows on four kinds of noise (even, storms, every name
+its own drift, both), 2,500 draws: every tail between 3.6% and 6.4%.
+
+**The repair, the edge: each firing against its own other days** (fault 4).
+
+- Before: the mean after firings, less the mean over every pair of a firing and another
+  day. After: each firing's return less the mean of *its own* other days, then the mean
+  over firings. A name counts as much on one side as on the other, so its own average
+  return cancels exactly: the edge is the same whatever is added to every return of one
+  name. With every name on the whole history the two are the same number, which is why
+  stage 1's tests and the first rehearsal (no drift) did not see it.
+- Each name's own edge (the "share of names with the edge" a finding needs) is measured
+  the same way. The edge on each half keeps to that half's returns.
+- A small panel first (600 sessions, 120 names, half on part of the history and 10 bp a
+  day less): before, -6.4 bp on noise where luck is 3.5 bp wide, in one tail 60% of the
+  time; after, -0.1 bp. Then the real size, in the table above.
+
+**The corrected engine at the real size** (the same market as the first rehearsal):
+
+| What | Before the repair | After |
+|---|---|---|
+| The declared run on even noise | 416 tested, 0 pass; 7 min 11 s; peak 1,898 MiB | 416 tested, **0 pass** (smallest p-value 0.028); **80 s; peak 385 MiB** (no shuffle plans) |
+| A planted effect (names that fell most over 5 sessions earn 6 bp more the session after the entry, those that rose most 6 bp less) | not run | **found**: the two weekly-reversal rows at all four horizons on both returns (16 of 16 cells; 5.8 and 5.9 bp at one session), read as "tradeable findings among the rows that rank names". 62 other cells pass too: RSI and z-score rows that fire on the same names, the planted effect seen through other rows |
+| The reading rule on noise | "nothing there" at 1 session; "not enough data" at 5, 10, 21 | the same: luck reaches 0.9 bp at 1 session and **4.0, 7.4 and 13.0 bp** at 5, 10 and 21, against a 2 bp cost. "Put back to the user", point 2. **By the rule as amended 2026-11-28** (bars of 2, 10, 20 and 42 bp): "nothing there" at all four |
+
+**Twenty markets of even noise, corrected engine** (1,000 draws each; the same 20
+markets as before fault 4's fix, where the tails were 5.3% and 4.8%):
+
+| | p under 0.05 | p over 0.95 | Mean edge |
+|---|---|---|---|
+| All 8,320 cells | 5.3% | 5.0% | +0.03 bp |
+| Rows that predict higher / lower | 5.4% / 5.2% | 5.0% / 5.0% | -0.12 / +0.21 bp |
+| At 1, 5, 10, 21 sessions | 4.6, 5.1, 5.9, 5.6% | 4.8, 4.7, 4.8, 5.7% | within 0.07 bp of zero |
+
+About 80 seconds a market, peak 403 MiB.
+
+- **Withdrawn: "a lean by family that fault 4 explains".** I wrote that rows that follow
+  a trend lean on noise (7 to 9% in the lower tail, +0.9 bp). On even noise no name earns
+  less than another, so fault 4 cannot act there, and the same numbers came back after
+  its fix (continuation 7.8% and +0.88 bp, reversion -0.91 bp). They are the same 20
+  markets, and a family's 640 cells are about 20 observations, one per market: per
+  market, continuation is +0.88 bp with a standard error of 1.07 (positive in 11 of 20),
+  reversion -0.91 with 1.66. Inside the spread between markets; not a lean.
+
+**Twenty markets of stormy noise with drift, corrected engine** (the same 20 seeds; run
+one market per process after the laptop stopped the first attempt at 14 of 20):
+
+| | p under 0.05 | p over 0.95 |
+|---|---|---|
+| All 8,320 cells | 5.6% | 4.1% |
+| At 1, 5, 10 sessions | 4.2, 5.0, 5.7% | 3.7, 3.6, 3.8% |
+| At 21 sessions | 7.3% (1.8 standard errors over markets above 5%) | 5.3% |
+
+One market passes a cluster (seed 13, 10 cells; 14 before fault 4's fix); seed 1, which
+passed 14 before the fix, passes none. No family's mean edge is more than 1.1 standard
+errors from zero. Trend families at 21 sessions sit at 11 to 12% in the lower tail
+(1.5 standard errors), the same direction as on even noise: the same seeds, so the same
+accident seen twice.
+
+**Twenty fresh markets of even noise** (seeds 21 to 40; the two questions fixed before
+the run): 5.0% and 5.2% in the tails, 4.8 to 5.9% at every horizon, **no market passes
+anything**.
+
+- **The trend lean is an accident of the draw.** It reversed: continuation -1.40 bp
+  (standard error 0.75) where the first 20 markets had +0.88; reversion +2.51 (1.10)
+  where they had -0.91. Over the 40 markets neither differs from zero.
+- **The volatility rankings were positive again**: +0.76 bp (0.51), 13 of 20 markets,
+  after +0.87 (0.32). Closed 2026-11-28 with the volume rows, below: gone on 400 fresh
+  markets.
+
+**Closed 2026-11-28: the small edge on noise for rows that read only volume was an
+accident of the draw** (the checks are under the table). What was seen, over the
+40 even markets, after a firing less the name's own other days:
+
+| Row | 1 session | 5 | 10 | 21 | Markets positive |
+|---|---|---|---|---|---|
+| Volume above its 20-bar average (excess returns) | +0.04 bp | +0.20 | +0.36 | +0.39 | 28 to 30 of 40 |
+| The same, all horizons and both returns | +0.28 bp, standard error 0.07 (4 of them) | | | | 28 of 40 |
+| Calmest fifth over 60 sessions | +0.87 bp (0.40) | | | | 23 of 40 |
+| Most volatile fifth over 60 sessions | -0.76 bp (0.44) | | | | 15 of 40 |
+
+In the made-up market volume is random numbers that know nothing of prices, and the
+volume readings read only volume (`indicators.py`). For such a condition the edge
+should average exactly zero: a name's weights sum to zero and do not depend on its
+returns. Either a fluke (about 1 chance in 150 after allowing for the 48 conditions
+looked across) or something in the engine or the panel breaks that property. The other
+44 conditions are within 1.3 standard errors of zero.
+
+Checked 2026-11-28, each point on its own (`volume_by_batch.py`, `volume_redraw.py`,
+`volume_direct.py`, `volatility_direct.py` in the rehearsal folder). Not done as first
+planned (small panels through the bare engine): the checks below are at the real size
+and tell more.
+
+- **The engine computes what it says.** Its edge is the mean, over the firings, of a
+  number no row is in: the return after a cell less the mean return of the same name's
+  far days. That number worked out again from a plain table of distances (no running
+  sums), and its mean over the firings, against the engine's edge: the same to 0.0 bp
+  in 48 comparisons on the generator's volume (3 rows, 4 horizons, both returns, each
+  row and a row that always fires) and in 48 more on volume drawn again.
+- **No lean that every row shares.** A row that always fires reads -0.005, -0.035,
+  -0.052 and -0.037 bp at the four horizons (seed 31, excess returns).
+- **Fresh volume on the same prices reads nothing.** Seed 31 is where the volume rows
+  read highest (+0.06, +0.70, +1.52 and +1.68 bp). Its volume drawn again 100 times,
+  through the library's own rows: -0.014, -0.057, -0.070 and +0.019 bp (standard
+  errors 0.02 to 0.07). Of the 24 cells (3 rows, 4 horizons, both returns) none is
+  further than 1.6 standard errors from the row that always fires.
+- **It is in those 40 markets' own numbers, and not in fresh ones.** By hand on what
+  the generator draws, with no screen: a name's own moves after a day of volume above
+  its average, less every day's. Seeds 1 to 40: +0.19 bp (standard error 0.047; 29 of
+  40 above zero), which is the screen's result. **Seeds 41 to 440: -0.015 bp (0.018);
+  192 of 400 above zero.**
+- **The second batch was not a test of the first.** Seeds 1 to 20 gave +0.12 bp (1.7
+  standard errors) and seeds 21 to 40 +0.37 (4.9). The rows were picked out after both
+  were in, as the furthest of 52.
+
+The volatility rankings the same way, by hand: seeds 1 to 40, calmest fifth +0.57 bp
+(0.35) and most volatile -0.66 (0.35); seeds 41 to 440, +0.09 (0.13) and +0.11 (0.14).
+
+So the 1 chance in 150 came up. Nothing in the engine, the panel or the library
+changes for it.
+
+**About one market in forty passes a cluster of cells on pure noise**, to be said
+plainly. Corrected engine: 1 of 20 even markets (seed 13, 13 cells), 1 of 20 stormy
+(the same seed, so the same accident, 10 cells), 0 of 20 fresh even markets. Before
+fault 4's fix: 1 of 20 and 2 of 20. A false discovery rate of 10% promises that when
+nothing is real, at most about one run in ten passes something, and related rows then
+pass together. Read 2026-11-28 from the saved result: seed 13's 13 cells are all
+findings by the rule and 12 are tradeable. It bears on how a stage 2 finding is used:
+"Put back to the user", point 3, decided 2026-11-28 (a finding is a candidate).
+
+What this means for the result already recorded: **stage 1's 0 of 720 stands as run.**
+Faults 2 to 4 make passing easier, and nothing passed. What can move is a label: "nothing
+there" at the intraday horizons rested on how far luck reaches. Both labels pointed to
+stage 2. Stage 1's engine is the one changed here, so a re-run of stage 1 under it (4
+minutes on B) is a question for the user after stage 2 is unblocked, not a quiet change.
+
+What changed in the code (committed 2026-11-28 with the rest of stage 2): `statistics.py` rewritten (the edge per
+firing, sign flips, the reasons a cell is not tested); `panel.py` and `history.py` say
+where every entry is a close; `screen.py` hands the one-session returns over;
+`--shuffles` is `--flips`; a cell reports `flips`, `flip_blocks`, `flip_block_sessions`,
+`luck_parts`, `step_coverage` and `sessions_apart`. **The reading rules are untouched in
+what they decide**: `reading.py` has one key renamed (`above_every_draw_bp`) and wording.
+(2026-11-28: `by_horizon` there takes a bar per horizon; not given, it is the cost, as
+before. Only the long daily history's rule gives one, by the user's amendment.)
+Tests: `test_statistics.py` 36 (was 21), with the noise and planted controls, every sign
+pattern counted by hand, and a test for each fault. Planted faults: 35 of 35 caught on
+the sign flips; after fault 4's fix the list is 43, and **43 of 43 are caught**. One
+planted fault was left in `statistics.py` by the run the laptop stopped;
+it was found, reverted, and the source checked byte for byte against a clean copy. The
+script now plants faults in a scratch copy and never writes the repo's files.
+
+Put back to the user (one at a time, before any stage 2 bar is read):
+
+1. ✅ **The repair** (row 4b): decided 2026-11-27 ("Repair it first") and built. Fault 4
+   was found after that decision, by the repair's acceptance test; it changes how the
+   edge is computed for names on part of the history (the same number otherwise) and
+   is flagged to the user with the report.
+2. ✅ **The reading rule's "no findings" branch**: decided 2026-11-28 ("2 bp per session
+   held") and coded. It compared luck with the 2 bp cost at every horizon, and on pure
+   noise luck reaches 4.0, 7.4 and 13.0 bp at 5, 10 and 21 sessions: the rule could not
+   read "nothing there" beyond a session, however little was there. Now the bar is the
+   cost for every session held (2, 10, 20 and 42 bp). "The reading rule for stage 2",
+   amended 1.
+3. ✅ **What a pass on noise means for a finding**: decided 2026-11-28 ("Candidate;
+   pipeline confirms") and coded. About one run in forty on pure noise passes a cluster
+   of related cells, inside the 10% rate the user approved, and the rule read that
+   cluster as tradeable findings. A finding is a candidate; the pipeline's gates
+   confirm it. My proposal of 2026-11-27 (the found rows on the holdout first) is
+   withdrawn. "The reading rule for stage 2", amended 2.
+4. ✅ **The 52 coded rows of library v2**: confirmed by the user 2026-11-28, shown as the
+   code holds them with the hash `f9097c0d…`. Rows 1 to 40 are v1's daily rows, row for
+   row (the code compared them); rows 41 to 52 match the table approved 2026-11-27. The
+   commit pins the hash.
+5. Later: whether stage 1 is run again under the repaired engine.
+
+**Signal screen, stage 1 (done 2026-11-27: built, run, no findings; added 2026-11-27)**
+
+> This board is stage 1 as it was built and run. Its engine's measure of luck and its
+> edge were changed locally on 2026-11-27 (stage 2's board, "The rehearsal on noise");
+> the result here stands as run.
 
 G10's second measurement. Moved up 2026-11-27 from the strategy-quality roadmap, section 8
 (T3), where it is worked through; nothing in it is new except its place in the order. It
