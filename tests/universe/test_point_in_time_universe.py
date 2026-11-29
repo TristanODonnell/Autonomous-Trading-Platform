@@ -42,6 +42,38 @@ class TestIndexConstituents:
         assert not c.was_member("GONE", date(2023, 3, 15))
         assert c.members_as_of(date(2009, 1, 1)) == []
 
+    def test_spells_between_two_days_are_the_ones_with_a_member_day_in_them(self) -> None:
+        c = parse_membership_csv(
+            [
+                "ticker,start_date,end_date",
+                "OLD,2010-01-04,2022-06-09",
+                "NEW,2022-06-09,",
+                "BACK,2023-02-01,",
+                "BACK,2001-01-02,2005-01-03",
+                "BACK,2022-01-03,2022-03-01",
+                "EARLY,2001-01-02,2022-06-01",
+                "LATE,2022-07-01,",
+            ],
+            index_name="test",
+        )
+        found = c.spells_between(date(2022, 6, 1), date(2022, 6, 30))
+        # EARLY left on the first day (not a member that day), LATE joined after the last,
+        # BACK was out in between; tickers in name order.
+        assert list(found) == ["NEW", "OLD"]
+        assert [(s.start, s.end) for s in found["OLD"]] == [(date(2010, 1, 4), date(2022, 6, 9))]
+        # A day earlier EARLY was still a member; a ticker's spells come oldest first.
+        wider = c.spells_between(date(2022, 1, 3), date(2023, 2, 1))
+        assert list(wider) == ["BACK", "EARLY", "LATE", "NEW", "OLD"]
+        assert [s.start for s in wider["BACK"]] == [date(2022, 1, 3), date(2023, 2, 1)]
+
+    def test_bundled_sp500_has_623_tickers_between_the_first_bar_and_the_holdout(self) -> None:
+        """The names the stage 2 signal screen is run on (research plan, decision 2)."""
+        found = load_sp500_constituents().spells_between(date(2020, 7, 27), date(2026, 5, 15))
+        assert len(found) == 623
+        # A rename is two tickers with one spell each; one ticker left and came back.
+        assert found["FB"][0].end == found["META"][0].start == date(2022, 6, 9)
+        assert [symbol for symbol, spells in found.items() if len(spells) > 1] == ["FISV"]
+
     def test_rejects_empty_file(self) -> None:
         with pytest.raises(ValueError, match="No membership rows"):
             parse_membership_csv(["ticker,start_date,end_date"], index_name="x")

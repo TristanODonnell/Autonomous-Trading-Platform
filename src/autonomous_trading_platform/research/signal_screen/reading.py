@@ -38,7 +38,7 @@ luck reaches the cost, an edge worth trading could sit inside it, and the horizo
 "not enough data". Both readings point to stage 2; they say different things about why.
 
 Standing above the luck range is less than passing the control: among hundreds of cells
-an edge passes on its own only above every shuffle. That number is reported beside the
+an edge passes on its own only above every draw of luck. That number is reported beside the
 range, so each "nothing there" shows how firm it is. It does not change the label.
 
 When the findings fit more than one of the outcomes, or none as written, every outcome
@@ -47,7 +47,7 @@ that applies is listed with its count and the choice is made with the user, not 
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -83,11 +83,14 @@ OUTCOMES: dict[str, tuple[str, str]] = {
 }
 
 
-def is_finding(cell: Mapping[str, Any]) -> bool:
+def is_finding(cell: Mapping[str, Any], pieces: Sequence[str] = PIECES) -> bool:
+    """``pieces``: the groups of sessions the edge has to show on, each on its own
+    (the selection and the evaluation piece here; the two halves of a long history in
+    ``reading_history.py``)."""
     if not cell["passes"]:
         return False
     by_piece = cell["edge_by_piece_bp"]
-    for piece in PIECES:
+    for piece in pieces:
         edge = by_piece.get(piece)
         if edge is None or edge <= 0:
             return False  # not there on this piece, or too few firings to say
@@ -106,7 +109,9 @@ def _outcome(key: str, count: int, **more: Any) -> dict[str, Any]:
     return {"key": key, "outcome": outcome, "direction": direction, "findings": count, **more}
 
 
-def _found(cells: Sequence[Mapping[str, Any]], predicts: Mapping[str, str]) -> list[dict[str, Any]]:
+def found_rows(
+    cells: Sequence[Mapping[str, Any]], predicts: Mapping[str, str]
+) -> list[dict[str, Any]]:
     """The findings, a row at a horizon once: tradeable if either return's cell is."""
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for cell in cells:
@@ -134,7 +139,18 @@ def _middle(cells: Sequence[Mapping[str, Any]], key: str) -> float | None:
     return round(float(np.median([cell[key] for cell in cells])), 4) if cells else None
 
 
-def _by_horizon(cells: Sequence[Mapping[str, Any]], cost_bp: float) -> list[dict[str, Any]]:
+def by_horizon(
+    cells: Sequence[Mapping[str, Any]],
+    cost_bp: float,
+    *,
+    bar_bp: Callable[[str], float] | None = None,
+) -> list[dict[str, Any]]:
+    """Each horizon on one line: what was tested and found there, how far luck reaches,
+    and what the horizon reads. With no finding it reads "nothing there" where the upper
+    end of the luck range stays under the horizon's bar, and "not enough data" where
+    luck reaches it. ``bar_bp``: the bar of a horizon, by its key. Not given, the bar is
+    the cost at every horizon: the rule of this module (a long daily history has its
+    own, ``reading_history.py``)."""
     grouped: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
     for cell in cells:
         grouped.setdefault((cell["scale"], cell["horizon"]), []).append(cell)
@@ -143,13 +159,14 @@ def _by_horizon(cells: Sequence[Mapping[str, Any]], cost_bp: float) -> list[dict
         tested = [cell for cell in members if cell["tested"]]
         findings = len({cell["row"] for cell in members if cell["finding"]})
         reaches = _middle(tested, "luck_high_bp")
-        under_cost = reaches is not None and reaches < cost_bp
+        bar = cost_bp if bar_bp is None else bar_bp(horizon)
+        under_bar = reaches is not None and reaches < bar
         if not tested:
             reads = "not tested"
         elif findings:
             reads = "findings"
         else:
-            reads = "nothing there" if under_cost else "not enough data"
+            reads = "nothing there" if under_bar else "not enough data"
         out.append(
             {
                 "scale": scale,
@@ -160,10 +177,13 @@ def _by_horizon(cells: Sequence[Mapping[str, Any]], cost_bp: float) -> list[dict
                 "findings": findings,
                 "tradeable": len({cell["row"] for cell in members if cell["tradeable"]}),
                 # At the horizon's middle cell: the upper end of the luck range, and the
-                # largest edge any shuffle gave.
+                # largest edge any draw of luck gave.
                 "luck_reaches_bp": reaches,
-                "above_every_shuffle_bp": _middle(tested, "luck_top_bp"),
-                "luck_stays_under_cost": under_cost,
+                "above_every_draw_bp": _middle(tested, "luck_top_bp"),
+                # What luck is compared with where the horizon has no finding.
+                "bar_bp": bar,
+                "luck_stays_under_bar": under_bar,
+                "luck_stays_under_cost": reaches is not None and reaches < cost_bp,
                 "reads": reads,
             }
         )
@@ -187,10 +207,10 @@ def read_into_g10(
         cell["finding"] = readable and is_finding(cell)
         cell["tradeable"] = bool(cell["finding"] and cell["edge_less_cost_bp"] > 0)
 
-    found = _found(cells, predicts)
+    found = found_rows(cells, predicts)
     higher = [entry for entry in found if entry["predicts"] == "higher"]
     lower = [entry for entry in found if entry["predicts"] == "lower"]
-    by_horizon = _by_horizon(cells, cost_bp)
+    horizons = by_horizon(cells, cost_bp)
 
     applies: list[dict[str, Any]] = []
     note: str | None = None
@@ -221,12 +241,12 @@ def read_into_g10(
                 0,
                 nothing_there=[
                     f"{h['scale']} {h['horizon_label']}"
-                    for h in by_horizon
+                    for h in horizons
                     if h["reads"] == "nothing there"
                 ],
                 not_enough_data=[
                     f"{h['scale']} {h['horizon_label']}"
-                    for h in by_horizon
+                    for h in horizons
                     if h["reads"] == "not enough data"
                 ],
             )
@@ -243,7 +263,7 @@ def read_into_g10(
         "predicting_higher": len(higher),
         "predicting_lower": len(lower),
         "found": found,
-        "by_horizon": by_horizon,
+        "by_horizon": horizons,
         "applies": applies,
         "note": note,
     }

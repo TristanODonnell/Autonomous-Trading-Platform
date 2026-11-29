@@ -9,8 +9,8 @@ A reset keeps two kinds of ``dataset_versions`` rows. Pulled datasets: rows that
 ``keep_pulled_datasets=False``; they can be pulled again. Research datasets built on the
 worker (``BUILT_RESEARCH_LIFECYCLES``), with the versions they were merged from
 (``metadata_json.source_versions``): always kept, because nothing can fetch them again
-and a rebuild is many provider calls. That is the research window's bars and an exported
-universe timeline. The Parquet files themselves are never touched.
+and a rebuild is many provider calls. That is the research window's bars, an exported
+universe timeline and a daily history. The Parquet files themselves are never touched.
 
 Refuses to run against a paper or live environment: this wipes shared system-of-record
 tables such as ``audit_logs`` and ``governance_audit_events``.
@@ -25,6 +25,7 @@ from typing import Any
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.contracts.runtime.daily_history import DAILY_HISTORY_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.research_window_dataset import (
     RESEARCH_WINDOW_LIFECYCLE,
 )
@@ -45,7 +46,13 @@ RESETTABLE_APP_ENVS = frozenset({"backtest", "dev", "test"})
 #
 # An exported universe timeline is one of them: a reset deletes the universe versions and
 # rotation records it was exported from, so the export is the only copy left.
-BUILT_RESEARCH_LIFECYCLES = frozenset({RESEARCH_WINDOW_LIFECYCLE, UNIVERSE_TIMELINE_LIFECYCLE})
+#
+# A daily history is another: years of daily bars of every index member, asked of the
+# provider once (hundreds of requests), and adjusted prices move with every later
+# dividend, so a second build would not give the bars a screen was run on.
+BUILT_RESEARCH_LIFECYCLES = frozenset(
+    {RESEARCH_WINDOW_LIFECYCLE, UNIVERSE_TIMELINE_LIFECYCLE, DAILY_HISTORY_LIFECYCLE}
+)
 
 # Order matters: children before parents.
 BACKTEST_STATE_TABLES: tuple[str, ...] = (

@@ -104,6 +104,26 @@ def register(subparsers) -> None:
     window.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     window.set_defaults(func=handle_build_window)
 
+    history = sub.add_parser(
+        "build-daily-history",
+        help=(
+            "Fetch daily bars of every index member between two days into one versioned "
+            "dataset, with a report of what the bars hold. Nothing from the holdout is asked for."
+        ),
+    )
+    history.add_argument("--start", type=date.fromisoformat, required=True, help="First day.")
+    history.add_argument("--end", type=date.fromisoformat, required=True, help="Last day.")
+    history_mode = history.add_mutually_exclusive_group(required=True)
+    history_mode.add_argument(
+        "--plan", action="store_true", help="Count the names and the requests; read no bars."
+    )
+    history_mode.add_argument("--enforce", action="store_true", help="Fetch, check and register.")
+    history.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    history.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    history.set_defaults(func=handle_build_daily_history)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -182,6 +202,36 @@ def handle_build_window(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Window dataset not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_daily_history(args: argparse.Namespace) -> int:
+    from autonomous_trading_platform.application.services.daily_history_service import (
+        DailyHistoryService,
+    )
+
+    print_header(f"Daily history {args.start} to {args.end}")
+    try:
+        with session_scope() as session:
+            result = DailyHistoryService(session, base_path=args.data_root).build(
+                start=args.start,
+                end=args.end,
+                now_utc=datetime.now(UTC),
+                plan_only=args.plan,
+            )
+    except ValueError as exc:
+        print_error(f"Daily history not built: {exc}")
+        return 1
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Daily history not built: " + "; ".join(result.errors))
         return 1
     return 0
 

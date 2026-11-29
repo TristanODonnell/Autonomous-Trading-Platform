@@ -15,6 +15,17 @@ other days". Every row is tested at every horizon of its scale.
   holds where every one of its conditions holds.
 - The **direction** is declared here, so the test is one-sided: a row that turns out
   strongly wrong the other way is not a finding. The opposite idea is its own row.
+- A **rank** compares the names with each other and not a reading with a number:
+
+      Row(id="r.mom_12_1_top", ..., conditions=(),
+          rank=Rank(reading("rate_of_change", lookback=231, offset=-21), "top"))
+
+  reads "the fifth of the names that rose most from 12 months ago to 1 month ago". On
+  each session the names counted that day are sorted by the reading and the row holds
+  for the top, or the bottom, share of them. A row has conditions or one rank, never
+  both, and a rank takes any unit: 150 dollars against another name's 150 dollars is
+  never asked, only which name is higher on a reading that means the same for all of
+  them (the libraries rank on unit-free readings).
 
 **Units.** A z-score of -2 means the same for every name; a moving average of 150
 dollars does not. A reading in dollars or shares may be compared with 0 (its sign) or
@@ -37,10 +48,14 @@ from typing import Any, Literal
 import numpy as np
 
 from .indicators import INDICATORS, IndicatorInput, indicator_column
-from .panel import Scale
+from .panel import Panel, Scale
 from .statistics import Direction
 
 Operator = Literal[">", "<", ">=", "<="]
+RankPart = Literal["top", "bottom"]
+
+# Fewer names than this with a value on a session: they are not ranked that session.
+MIN_NAMES_TO_RANK = 10
 
 _OPERATORS: dict[str, Callable[[Any, Any], Any]] = {
     ">": operator.gt,
@@ -162,6 +177,50 @@ class Condition:
 
 
 @dataclass(frozen=True)
+class Rank:
+    """The names counted on a decision's session, sorted by one reading: the row holds
+    for the top or the bottom ``share`` of them."""
+
+    reading: Reading
+    part: RankPart
+    share: float = 0.2
+
+    def __post_init__(self) -> None:
+        if self.part not in ("top", "bottom"):
+            raise ValueError(f"a rank takes the 'top' or the 'bottom', got {self.part!r}")
+        if not 0 < self.share <= 0.5:
+            raise ValueError("a rank's share is above 0 and at most a half")
+
+    @property
+    def label(self) -> str:
+        return f"{self.part} {self.share:.0%} of the names by {self.reading.label}"
+
+    def grid(self, values: np.ndarray) -> np.ndarray:
+        """``values``: the reading for every (session, slot, name), NaN where a name is
+        not counted or the reading has no value. 1.0 where the name is in the part, 0.0
+        where it is not, NaN where it has no value or too few names have one.
+
+        The part is ``share`` of the names with a value, rounded down, and at least
+        one name. Names tied with the last one in are in too, so the order the names
+        are stored in never decides who is."""
+        have = np.isfinite(values)
+        count = have.sum(axis=-1, keepdims=True)
+        size = np.maximum(np.floor(count * self.share + 1e-9), 1).astype(np.int64)
+        # Smallest first, the names without a value last.
+        ordered = np.sort(np.where(have, values, np.inf), axis=-1)
+        last = values.shape[-1] - 1
+        with np.errstate(invalid="ignore"):
+            if self.part == "bottom":
+                edge = np.take_along_axis(ordered, np.clip(size - 1, 0, last), axis=-1)
+                inside = values <= edge
+            else:
+                edge = np.take_along_axis(ordered, np.clip(count - size, 0, last), axis=-1)
+                inside = values >= edge
+        ranked = have & (count >= MIN_NAMES_TO_RANK)
+        return np.where(ranked, inside.astype(float), np.nan)
+
+
+@dataclass(frozen=True)
 class Row:
     id: str
     # A heading the report groups rows under.
@@ -172,10 +231,14 @@ class Row:
     direction: Direction
     # The idea in a sentence.
     reads: str
+    # A row that ranks the names against each other: no conditions, and this.
+    rank: Rank | None = None
 
     def __post_init__(self) -> None:
-        if not self.id or not self.conditions:
-            raise ValueError("a row has an id and at least one condition")
+        if not self.id or bool(self.conditions) == (self.rank is not None):
+            raise ValueError(
+                "a row has an id and at least one condition, or one rank in their place"
+            )
         if self.scale not in ("5min", "daily"):
             raise ValueError(f"a scale is '5min' or 'daily', got {self.scale!r}")
         if self.direction not in (1, -1):
@@ -183,6 +246,8 @@ class Row:
 
     @property
     def readings(self) -> tuple[Reading, ...]:
+        if self.rank is not None:
+            return (self.rank.reading,)
         return tuple(r for condition in self.conditions for r in condition.readings)
 
     @property
@@ -192,6 +257,8 @@ class Row:
 
     @property
     def label(self) -> str:
+        if self.rank is not None:
+            return self.rank.label
         return " and ".join(condition.label for condition in self.conditions)
 
     @property
@@ -200,14 +267,40 @@ class Row:
 
     def column(self, data: IndicatorInput) -> np.ndarray:
         """1.0 where every condition holds, 0.0 where one does not, NaN where a
-        reading has no value."""
+        reading has no value. One name on its own: a row that ranks has no column,
+        only a grid."""
+        if self.rank is not None:
+            raise ValueError(f"{self.id} ranks the names against each other: use grid()")
         columns = [condition.column(data) for condition in self.conditions]
         missing = np.any([np.isnan(column) for column in columns], axis=0)
         held = np.all([np.nan_to_num(column) > 0 for column in columns], axis=0)
         return np.where(missing, np.nan, held.astype(float))
 
+    def grid(self, panel: Panel) -> np.ndarray:
+        """The row on every counted decision of a panel, one number per (session, slot,
+        name): 1.0 where it holds, 0.0 where it does not, NaN where there is no value.
+        A rank is taken among the names counted on the same session and slot."""
+        if self.rank is None:
+            return panel.grid([self.column(made.indicator_input) for made in panel.decisions])
+        values = panel.grid(
+            [self.rank.reading.column(made.indicator_input) for made in panel.decisions]
+        )
+        return self.rank.grid(values)
+
     def tested(self) -> dict[str, Any]:
-        """What the hash covers."""
+        """What the hash covers. A row without a rank is hashed as it was before ranks
+        existed, so the hash of a library approved then does not move."""
+        if self.rank is not None:
+            return {
+                "id": self.id,
+                "scale": self.scale,
+                "direction": self.direction,
+                "rank": {
+                    "reading": _reading_json(self.rank.reading),
+                    "part": self.rank.part,
+                    "share": float(self.rank.share),
+                },
+            }
         return {
             "id": self.id,
             "scale": self.scale,
@@ -227,7 +320,7 @@ class Row:
         }
 
     def describe(self) -> dict[str, Any]:
-        return {
+        described: dict[str, Any] = {
             "id": self.id,
             "family": self.family,
             "scale": self.scale,
@@ -235,6 +328,9 @@ class Row:
             "predicts": self.predicts,
             "reads": self.reads,
         }
+        if self.rank is not None:
+            described["ranks"] = True
+        return described
 
 
 def _reading_json(value: Reading) -> dict[str, Any]:

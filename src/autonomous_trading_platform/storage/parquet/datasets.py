@@ -7,6 +7,7 @@ import pyarrow as pa
 from .schemas import (
     BAR_SCHEMA,
     CORPORATE_ACTION_SCHEMA,
+    DAILY_HISTORY_SCHEMA,
     FEATURE_LIQUIDITY_SCHEMA,
     FEATURE_MOVING_AVERAGE_SCHEMA,
     FEATURE_REGIME_CLASSIFICATION_SCHEMA,
@@ -281,5 +282,19 @@ UNIVERSE_TIMELINE_DATASET = ParquetDataset(
     schema=UNIVERSE_TIMELINE_SCHEMA,
     schema_version="1.0.0",
     root_parts=("universe_timeline",),
+    partition_cols=(),
+)
+
+# ---------------------------------------------------------------------------
+# Daily history (research)
+# ---------------------------------------------------------------------------
+
+# About a million rows, read whole by the signal screen: one file per version, for the
+# reason the timeline is. Partitioned as bars are it would be tens of thousands of files.
+DAILY_HISTORY_DATASET = ParquetDataset(
+    dataset_key="daily_history",
+    schema=DAILY_HISTORY_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("daily_history",),
     partition_cols=(),
 )

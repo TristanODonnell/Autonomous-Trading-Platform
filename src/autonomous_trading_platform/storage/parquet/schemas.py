@@ -477,3 +477,24 @@ UNIVERSE_TIMELINE_SCHEMA = pa.schema(
         pa.field("rank", pa.int32(), nullable=True),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Daily history (research): years of daily bars for every index member
+# ---------------------------------------------------------------------------
+
+# One row per ticker per day the feed returned a bar for. ``close`` and ``volume`` are
+# as traded; the adjusted pair is restated by the provider for splits, dividends and
+# spin-offs. ``asof`` is the day the ticker was looked up on (its last day as an index
+# member in the window): it says which company the ticker meant.
+DAILY_HISTORY_SCHEMA = pa.schema(
+    [
+        pa.field("symbol", pa.string(), nullable=False),
+        pa.field("session", pa.date32(), nullable=False),
+        pa.field("close", pa.float64(), nullable=False),
+        pa.field("volume", pa.float64(), nullable=False),
+        pa.field("trade_count", pa.int64(), nullable=True),
+        pa.field("adjusted_close", pa.float64(), nullable=False),
+        pa.field("adjusted_volume", pa.float64(), nullable=False),
+        pa.field("asof", pa.date32(), nullable=False),
+    ]
+)

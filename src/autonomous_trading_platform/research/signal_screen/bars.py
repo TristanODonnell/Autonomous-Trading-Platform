@@ -56,10 +56,24 @@ class NameBars:
     session_last_bar: np.ndarray
     # Bars handed in and not read: off-session days, outside the slots, repeats.
     bars_not_read: int
+    # The next two are set for a long daily history only (``history.py``); 5-minute
+    # bars leave them as they are here.
+    # True: a holding whose exit session has no bar is valued at the name's last close
+    # before it. False: that return is not measured.
+    holds_to_last_close: bool = False
+    # The session after which the name's shares are worth nothing (a named failure): a
+    # holding still open after it has lost everything.
+    worthless_after: int | None = None
 
     @property
     def restated_close(self) -> np.ndarray:
         return self.close * self.terms
+
+    @property
+    def last_bar_through(self) -> np.ndarray:
+        """For each session, the index of the name's last bar in it or before it; -1
+        before its first bar."""
+        return np.maximum.accumulate(self.session_last_bar)
 
     def __len__(self) -> int:
         return len(self.timestamps)

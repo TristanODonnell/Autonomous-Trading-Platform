@@ -48,8 +48,18 @@ class AlpacaDailyBarSource:
         self._batch_size = max(int(batch_size), 1)
 
     def fetch_bars(
-        self, symbols: list[str], *, start: datetime, end: datetime
+        self,
+        symbols: list[str],
+        *,
+        start: datetime,
+        end: datetime,
+        adjustment: Any | None = None,
+        asof: str | None = None,
     ) -> dict[str, list[BarRow]]:
+        """``adjustment``: how prices are restated for corporate actions (the provider
+        default, raw, when not given). ``asof``: the day (YYYY-MM-DD) each ticker is
+        looked up on. A ticker that belonged to one company then and to another now
+        returns both companies' bars under one symbol without it."""
         if not symbols:
             return {}
         from alpaca.data.requests import StockBarsRequest
@@ -71,6 +81,8 @@ class AlpacaDailyBarSource:
                 end=end_naive,
                 timeframe=TimeFrame.Day,
                 feed=feed,
+                adjustment=adjustment,
+                asof=asof,
             )
             bar_set = _with_one_retry(client.get_stock_bars, request, batch_index=i)
             data = getattr(bar_set, "data", None) or {}

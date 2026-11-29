@@ -61,7 +61,7 @@ LIBRARY = Library(
         ),
     ),
 )
-SETTINGS = ScreenSettings(shuffles=60, seed=3)
+SETTINGS = ScreenSettings(flips=60, seed=3)
 
 
 def _weekdays(first: date, last: date) -> list[date]:

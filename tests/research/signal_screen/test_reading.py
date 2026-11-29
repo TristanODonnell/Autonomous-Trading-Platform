@@ -243,7 +243,28 @@ def test_no_findings_points_to_stage_two_and_says_where_the_screen_could_see():
     assert (reading["findings"], reading["note"]) == (0, None)
 
 
-def test_the_edge_above_every_shuffle_is_reported_and_does_not_change_the_label():
+def test_the_bar_of_this_rule_is_the_cost_at_every_horizon():
+    """A long daily history has a bar of its own per horizon (``reading_history.py``,
+    amended 2026-11-28). Nothing in this rule moved when it got one."""
+    reading = _read(
+        [
+            _noise("up_a", "bars:1", luck_high=0.6),
+            _noise("up_a", "sessions:1", luck_high=1.9),
+            _noise("d.up_a", "sessions:5", luck_high=2.0),
+        ]
+    )
+    by_horizon = {h["horizon"]: h for h in reading["by_horizon"]}
+    assert [h["bar_bp"] for h in by_horizon.values()] == [2.0, 2.0, 2.0]
+    for horizon in by_horizon.values():
+        assert horizon["luck_stays_under_bar"] is horizon["luck_stays_under_cost"]
+    # Held five sessions and still the bare cost: 2.0 bp reaches it.
+    assert by_horizon["sessions:1"]["reads"] == "nothing there"
+    assert by_horizon["sessions:5"]["reads"] == "not enough data"
+    # The two things the long history's rule adds are not in this one.
+    assert "bar" not in reading and "finding_means" not in reading
+
+
+def test_the_edge_above_every_draw_is_reported_and_does_not_change_the_label():
     reading = _read(
         [
             _noise("up_a", "bars:1", luck_high=1.5, luck_top=3.0),
@@ -251,10 +272,10 @@ def test_the_edge_above_every_shuffle_is_reported_and_does_not_change_the_label(
         ]
     )
     horizon = reading["by_horizon"][0]
-    # A 2 bp edge would stand above the luck range and still under some shuffles: the
+    # A 2 bp edge would stand above the luck range and still under some draws: the
     # label is the rule's, and the number beside it says how firm it is.
     assert horizon["reads"] == "nothing there"
-    assert horizon["above_every_shuffle_bp"] == 3.2
+    assert horizon["above_every_draw_bp"] == 3.2
 
 
 def test_a_horizon_with_a_finding_reads_findings_whatever_luck_reaches():
