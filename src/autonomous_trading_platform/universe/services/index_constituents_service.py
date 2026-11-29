@@ -51,6 +51,18 @@ class IndexConstituents:
     def was_member(self, symbol: str, as_of: date) -> bool:
         return any(s.symbol == symbol and s.active_on(as_of) for s in self._spells)
 
+    def spells_between(self, first: date, last: date) -> dict[str, list[MembershipSpell]]:
+        """Every spell with at least one member day from ``first`` to ``last`` (both
+        included), by ticker, each ticker's spells oldest first."""
+        found: dict[str, list[MembershipSpell]] = {}
+        for spell in self._spells:
+            if spell.start <= last and (spell.end is None or spell.end > first):
+                found.setdefault(spell.symbol, []).append(spell)
+        return {
+            symbol: sorted(spells, key=lambda s: s.start)
+            for symbol, spells in sorted(found.items())
+        }
+
     def __len__(self) -> int:
         return len(self._spells)
 

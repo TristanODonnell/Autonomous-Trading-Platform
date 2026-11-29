@@ -21,19 +21,29 @@ from autonomous_trading_platform.research.signal_screen.library import (
     Row,
     reading,
 )
-from autonomous_trading_platform.research.signal_screen.panel import Horizon, build_panel
+from autonomous_trading_platform.research.signal_screen.panel import (
+    Horizon,
+    build_panel,
+    forward_grid,
+)
 from autonomous_trading_platform.research.signal_screen.report import (
     describe_library,
     render_report,
 )
 from autonomous_trading_platform.research.signal_screen.screen import (
     ScreenSettings,
+    memory_sessions,
     run_screen,
+)
+from autonomous_trading_platform.research.signal_screen.statistics import (
+    name_edges,
+    screen_cell,
+    sessions_apart_for,
 )
 
 SESSIONS, NAMES, WARMUP = 40, 6, 2
 BUMP = 0.0020
-SETTINGS = ScreenSettings(shuffles=500, seed=7)
+SETTINGS = ScreenSettings(flips=500, seed=7)
 HORIZONS = {
     "5min": (Horizon("bars", 1), Horizon("sessions", 0)),
     "daily": (Horizon("sessions", 1),),
@@ -59,7 +69,8 @@ LIBRARY = Library(
         _row("z10_low_wrong_way", "5min", -1, Z10_LOW),
         _row("volume_noise", "5min", 1, Condition(reading("volume_ratio", window=10), ">", 1.2)),
         _row("daily_noise", "daily", 1, Condition(reading("rate_of_change", lookback=1), ">", 0.0)),
-        # Reaches back 20 sessions: 38 sessions cannot be shuffled in blocks of 20.
+        # Reaches back 20 sessions, held 1: its other days are 22 sessions away, and 38
+        # sessions are too few for that.
         _row("daily_too_slow", "daily", 1, Condition(reading("z_score", window=20), "<", -1.0)),
     ),
 )
@@ -136,7 +147,9 @@ def _cell(report, row, horizon, kind):
 def test_the_planted_edge_is_found_with_its_size(report):
     raw = _cell(report, "z10_low", "bars:1", "raw")
     assert raw["tested"] and raw["passes"]
-    assert raw["p_value"] == pytest.approx(1 / 501)  # no shuffle did as well
+    # 38 sessions are 8 weeks: 256 sign patterns, and none but the real one did as
+    # well. 500 draws were asked for; a short history does not have them.
+    assert raw["p_value"] == pytest.approx(1 / 256)
     # 20 bp where it fires; the other days it is compared with hold some of it too.
     assert 14.0 < raw["edge_bp"] < 21.0
     assert raw["luck_low_bp"] < 0 < raw["luck_high_bp"] < raw["edge_bp"]
@@ -146,7 +159,8 @@ def test_the_planted_edge_is_found_with_its_size(report):
     assert 0.02 < raw["firing_share"] < 0.15
     assert raw["names_measured"] == NAMES and raw["names_positive"] == 1.0
     assert raw["edge_by_piece_bp"]["selection"] > 10 and raw["edge_by_piece_bp"]["evaluation"] > 10
-    assert raw["block_sessions"] == 5 and raw["shuffles"] == 500
+    assert (raw["flips"], raw["flip_blocks"], raw["flip_block_sessions"]) == (255, 8, 5)
+    assert raw["sessions_apart"] == 5 and raw["luck_parts"] == "sessions"
 
     # Less the market of six names, one name's bump is five sixths of itself.
     excess = _cell(report, "z10_low", "bars:1", "excess")
@@ -170,7 +184,7 @@ def test_the_planted_edge_is_read_into_g10_as_the_rule_says(report):
     for cell in report["cells"]:
         assert cell["finding"] is (cell["row"] == "z10_low" and cell["scale"] == "5min")
         assert cell["tradeable"] is cell["finding"]
-    # Every shuffle sits under the planted edge, and the top of them above the range.
+    # Every draw of luck sits under the planted edge, and the top of them above the range.
     found = _cell(report, "z10_low", "bars:1", "excess")
     assert found["luck_high_bp"] < found["luck_top_bp"] < found["edge_bp"]
     daily = next(h for h in reading["by_horizon"] if h["scale"] == "daily")
@@ -179,7 +193,7 @@ def test_the_planted_edge_is_read_into_g10_as_the_rule_says(report):
     under = daily["luck_reaches_bp"] < 2.0
     assert daily["luck_stays_under_cost"] is under
     assert daily["reads"] == ("nothing there" if under else "not enough data")
-    assert daily["luck_reaches_bp"] < daily["above_every_shuffle_bp"]
+    assert daily["luck_reaches_bp"] < daily["above_every_draw_bp"]
 
 
 def test_the_same_condition_predicted_the_other_way_is_not_a_finding(report):
@@ -223,7 +237,7 @@ def test_what_cannot_be_tested_says_why(report):
     for kind in ("raw", "excess"):
         cell = _cell(report, "daily_too_slow", "sessions:1", kind)
         assert not cell["tested"] and not cell["passes"]
-        assert "cannot be shuffled in blocks of 20" in cell["reason"]
+        assert "too few for other days 22 sessions away" in cell["reason"]
         assert cell["p_value"] is None and cell["edge_bp"] is None
         assert cell["observations"] > 0  # counted, though not tested
     assert list(report["summary"]["not_tested"].values()) == [2]
@@ -244,7 +258,7 @@ def test_the_report_counts_what_was_run(report):
     assert "z10_low" in summary["rows_with_a_pass"]
     assert "z10_low_wrong_way" not in summary["rows_with_a_pass"]
     assert summary["expected_luck_among_passed"] == pytest.approx(0.1 * summary["passed"])
-    assert summary["smallest_p_value"] == pytest.approx(1 / 501)
+    assert summary["smallest_p_value"] == pytest.approx(1 / 256)
     assert summary["passed_by"]["5min | 5 minutes | raw"] >= 1
     # The noise rows: at a 10% false discovery rate one may pass, not most.
     noise = [c for c in report["cells"] if c["row"] in ("volume_noise", "daily_noise")]
@@ -261,7 +275,7 @@ def test_the_report_counts_what_was_run(report):
     assert rows["z10_low"]["predicts"] == "higher" and rows["z10_low"]["flat_windows"] == 0
     assert 0 < rows["z10_low"]["decisions_held"] < rows["z10_low"]["decisions_with_value"]
     assert report["settings"]["pieces"] == ["evaluation", "selection"]
-    assert report["settings"]["declared"] is False  # 500 shuffles is not the declared run
+    assert report["settings"]["declared"] is False  # 500 flips is not the declared run
     assert json.loads(json.dumps(report)) == report  # plain numbers all the way down
 
 
@@ -283,14 +297,18 @@ def test_the_report_reads_as_text(report):
     assert "2 findings (2 tradeable as is; a row at a horizon counts once" in text
     assert "- tradeable findings at intraday horizons (5 minutes to the close) (2): " in text
     assert "5min, 5 minutes, excess: a finding, tradeable as is" in text
-    assert "above every shuffle (bp)" in text
+    assert "above every draw (bp)" in text
+    # Stage 1's rule and its lines are as they were when it ran: the bar is the cost,
+    # and what the long daily history's rule adds (2026-11-28) is not printed here.
+    assert "stays under the 2 bp cost; where it reaches the cost, 'not enough data'." in text
+    assert "bar (bp)" not in text and "is a candidate" not in text
 
 
 def test_a_scale_left_out_makes_the_run_a_rehearsal(market):
     report = run_screen(
         panels={"5min": market["5min"]},
         library=LIBRARY,
-        settings=ScreenSettings(shuffles=50, seed=1),
+        settings=ScreenSettings(flips=50, seed=1),
         horizons={"5min": (Horizon("bars", 1),)},
     )
     assert report["library"]["rows_run"] == 3 and report["library"]["complete"] is False
@@ -308,7 +326,115 @@ def test_a_scale_left_out_makes_the_run_a_rehearsal(market):
 
 def test_the_declared_settings_are_the_run_the_plan_names():
     settings = ScreenSettings()
-    assert (settings.shuffles, settings.q, settings.round_trip_cost) == (10_000, 0.10, 0.0002)
+    assert (settings.flips, settings.q, settings.round_trip_cost) == (10_000, 0.10, 0.0002)
+
+
+def test_a_held_daily_return_is_measured_against_luck_a_day_at_a_time(market):
+    """A daily decision trades on its session's final bar, so its return held 2 sessions
+    is two one-session returns one after the other, and luck is measured on those. A
+    5-minute decision trades inside the session: its parts stay per session."""
+    daily, five = market["daily"], market["5min"]
+    assert daily.entries_at_close is True and five.entries_at_close is False
+    steps = forward_grid(daily, Horizon("sessions", 1)).raw[:, 0, :]
+    held = forward_grid(daily, Horizon("sessions", 2)).raw[:, 0, :]
+    measured = np.flatnonzero(np.isfinite(held[:, 0]))
+    assert len(measured) == SESSIONS - WARMUP - 2
+    for decision in measured:
+        chained = np.prod(1 + steps[decision : decision + 2], axis=0) - 1
+        np.testing.assert_allclose(held[decision], chained, rtol=0, atol=1e-12)
+
+    noise = next(row for row in LIBRARY.rows if row.id == "daily_noise")
+    report = run_screen(
+        panels=market,
+        library=Library("held", (noise,)),
+        settings=SETTINGS,
+        horizons={"daily": (Horizon("sessions", 2),), "5min": HORIZONS["5min"]},
+    )
+    for kind in ("raw", "excess"):
+        cell = _cell(report, "daily_noise", "sessions:2", kind)
+        assert cell["tested"] and cell["luck_parts"] == "days" and cell["step_coverage"] == 1.0
+        # 38 sessions are 8 weeks: every sign pattern but the real one.
+        assert (cell["flip_block_sessions"], cell["flip_blocks"], cell["flips"]) == (5, 8, 255)
+        assert cell["sessions_apart"] == 5
+        # The cell is the engine's, handed this row's own grids: the excess return with
+        # the excess one-session returns, the raw with the raw.
+        direct = screen_cell(
+            noise.grid(daily),
+            getattr(forward_grid(daily, Horizon("sessions", 2)), kind),
+            direction=1,
+            apart=5,
+            flips=SETTINGS.flips,
+            seed=SETTINGS.seed,
+            hold_sessions=2,
+            steps=getattr(forward_grid(daily, Horizon("sessions", 1)), kind),
+        )
+        assert cell["p_value"] == pytest.approx(direct.p_value, abs=1e-9)
+        assert cell["luck_high_bp"] == pytest.approx(direct.luck_high * 1e4, abs=1e-3)
+        assert cell["luck_top_bp"] == pytest.approx(direct.luck_top * 1e4, abs=1e-3)
+
+    # Held 3 sessions, the last decision with a return is in the seventh week: one
+    # week short of a test, and the cell says so.
+    report = run_screen(
+        panels=market,
+        library=Library("held", tuple(row for row in LIBRARY.rows if row.id == "daily_noise")),
+        settings=SETTINGS,
+        horizons={"daily": (Horizon("sessions", 3),), "5min": HORIZONS["5min"]},
+    )
+    short = _cell(report, "daily_noise", "sessions:3", "raw")
+    assert not short["tested"]
+    assert short["reason"] == (
+        "the firings sit in 7 of the blocks of 5 sessions: at least 8 are needed"
+    )
+
+
+def test_a_five_minute_return_to_a_later_close_stays_per_session(report, market):
+    cell = _cell(report, "z10_low", "sessions:0", "raw")
+    assert cell["luck_parts"] == "sessions" and cell["step_coverage"] is None
+    one = _cell(report, "daily_noise", "sessions:1", "raw")
+    assert one["luck_parts"] == "sessions" and one["step_coverage"] is None
+    # Held 2 sessions from a bar inside the session: blocks of four holding periods (8
+    # sessions), not weeks, and 38 sessions hold five of them.
+    held = run_screen(
+        panels={"5min": market["5min"]},
+        library=Library("held", tuple(row for row in LIBRARY.rows if row.id == "z10_low")),
+        settings=SETTINGS,
+        horizons={"5min": (Horizon("sessions", 2),)},
+    )
+    for cell in held["cells"]:
+        assert not cell["tested"]
+        assert cell["reason"] == (
+            "the firings sit in 5 of the blocks of 8 sessions: at least 8 are needed"
+        )
+
+
+def _names_with_the_edge(row, condition, returns, apart) -> tuple[int, float]:
+    edges = name_edges(condition, returns, direction=row.direction, apart=apart)
+    measured = np.isfinite(edges)
+    return int(measured.sum()), round(float((edges[measured] > 0).mean()), 4)
+
+
+def test_the_names_with_the_edge_are_counted_at_the_cells_own_distance(report, market):
+    """Each name's own edge is measured against other days as far off as the cell's:
+    the share of names with the edge is part of what makes a cell a finding."""
+    rows = {row.id: row for row in LIBRARY.rows}
+    checked = nearer_differs = 0
+    for cell in report["cells"]:
+        if not cell["tested"]:
+            continue
+        row, panel = rows[cell["row"]], market[cell["scale"]]
+        horizon = next(h for h in HORIZONS[cell["scale"]] if h.key == cell["horizon"])
+        apart = sessions_apart_for(
+            horizon_sessions=horizon.sessions_spanned, memory_sessions=memory_sessions(row)
+        )
+        assert cell["sessions_apart"] == apart
+        returns = getattr(forward_grid(panel, horizon), cell["returns"])
+        condition = row.grid(panel)
+        ruled = _names_with_the_edge(row, condition, returns, apart)
+        assert (cell["names_measured"], cell["names_positive"]) == ruled
+        checked += 1
+        nearer_differs += _names_with_the_edge(row, condition, returns, 1) != ruled
+    # Measured against the days next door instead, some of these would read otherwise.
+    assert checked >= 10 and nearer_differs >= 1
 
 
 def test_a_group_of_the_wrong_length_is_refused(market):

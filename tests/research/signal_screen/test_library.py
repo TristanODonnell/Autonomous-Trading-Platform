@@ -210,7 +210,7 @@ def test_a_library_is_refused_empty_or_with_an_id_used_twice():
 
 
 def test_libraries_are_found_by_name():
-    assert library_named("v1") is V1 and LIBRARIES == {"v1": V1}
+    assert library_named("v1") is V1 and LIBRARIES["v1"] is V1
     with pytest.raises(ValueError, match="no library named 'v9'"):
         library_named("v9")
 
@@ -261,10 +261,10 @@ def test_v1_tests_a_crossover_as_the_generator_trades_it():
     assert [c.operator for c in down.conditions] == ["<", ">="] and down.direction == -1
 
 
-def test_the_declared_shuffles_can_resolve_the_first_threshold_of_v1():
+def test_the_declared_flips_can_resolve_the_first_threshold_of_v1():
     """Benjamini-Hochberg's smallest threshold is q / cells. A p-value cannot be under
-    1 / (shuffles + 1), so with too few shuffles nothing could ever pass."""
+    1 / (flips + 1), so with too few flips nothing could ever pass."""
     settings = ScreenSettings()
     cells = sum(len(HORIZONS[row.scale]) * len(RETURN_KINDS) for row in V1.rows)
     assert cells == 720
-    assert 1 / (settings.shuffles + 1) < settings.q / cells
+    assert 1 / (settings.flips + 1) < settings.q / cells

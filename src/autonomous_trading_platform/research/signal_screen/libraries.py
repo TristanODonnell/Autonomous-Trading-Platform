@@ -30,11 +30,44 @@ How the rows are chosen:
   "under 5.0", is that); its unit-free forms are the z-score and realized volatility.
   "SMA against EMA at the same window": handed the same bars the two are the same
   number, so the condition never holds.
+
+**v2** is stage 2 (list approved by the user on 2026-11-27, before any daily bar was
+pulled). v1 on the 24-month dataset read "not enough data" at every horizon of a
+session or longer: 371 sessions of about 20 names. v2 asks on a long daily history of
+every index member, and adds the question v1 could not ask with 20 names.
+
+- **Part 1: v1's 40 daily rows, unchanged** (the same ids, conditions and directions),
+  so the two results can be laid side by side.
+- **Part 2: 12 rows that rank the names.** Six ways to sort the index members on a day,
+  each asked for the top and for the bottom fifth, against the average member:
+
+  | Sorted by | Top fifth | Bottom fifth |
+  |---|---|---|
+  | Return from 12 months ago to 1 month ago | higher | lower |
+  | Return from 6 months ago to 1 month ago | higher | lower |
+  | Return over the last 5 sessions | lower | higher |
+  | Return over the last 21 sessions | lower | higher |
+  | Realized volatility over 60 sessions | lower | higher |
+  | z-score against the 20-session average | lower | higher |
+
+  Momentum leaves the last month out, as it is usually stated: that month tends to
+  reverse, and the reversal rows ask about it on its own. A month is 21 sessions, a year
+  252: "12 months ago to 1 month ago" is the rate of change over 231 sessions, read 21
+  sessions back.
+- **Left out, with the reason.** Sorting by volume: the feed's volume is a few percent
+  of the market's, and how large that share is differs from name to name.
+
+What a ranking row can and cannot show here: its edge is the group's return against what
+the *same names* earn on sessions far from the one they were picked on. A sort that
+changes its members over months (momentum, reversal, stretch) is tested well by that. A
+sort that keeps the same members for years (the calmest fifth is much the same names
+throughout) is not: "these names did well" and "calm names do well" cannot be told
+apart on one stretch of history, and the test reads it as no edge.
 """
 
 from __future__ import annotations
 
-from .library import Condition, Library, Reading, Row, reading
+from .library import Condition, Library, Rank, Reading, Row, reading
 from .panel import Scale
 from .statistics import Direction
 
@@ -271,9 +304,97 @@ def _v1_rows(scale: Scale) -> list[Row]:
     return rows
 
 
-V1 = Library(name="v1", rows=tuple(_v1_rows("5min") + _v1_rows("daily")))
+MONTH = 21  # sessions
+YEAR = 252
 
-LIBRARIES: dict[str, Library] = {V1.name: V1}
+
+def _v2_rank_rows() -> list[Row]:
+    """Each sort, for the top fifth and for the bottom fifth. ``top`` is the direction
+    predicted for the top; the bottom is predicted the other way."""
+    sorts: tuple[tuple[str, str, Reading, Direction, str, str, str], ...] = (
+        (
+            "mom_12_1",
+            "momentum (ranked)",
+            reading("rate_of_change", lookback=YEAR - MONTH, offset=-MONTH),
+            1,
+            "rose most from 12 months ago to 1 month ago",
+            "rose least from 12 months ago to 1 month ago",
+            "winners keep winning",
+        ),
+        (
+            "mom_6_1",
+            "momentum (ranked)",
+            reading("rate_of_change", lookback=YEAR // 2 - MONTH, offset=-MONTH),
+            1,
+            "rose most from 6 months ago to 1 month ago",
+            "rose least from 6 months ago to 1 month ago",
+            "winners keep winning",
+        ),
+        (
+            "rev_1w",
+            "reversal (ranked)",
+            reading("rate_of_change", lookback=5),
+            -1,
+            "rose most over the last 5 days",
+            "fell most over the last 5 days",
+            "a short move comes back",
+        ),
+        (
+            "rev_1m",
+            "reversal (ranked)",
+            reading("rate_of_change", lookback=MONTH),
+            -1,
+            "rose most over the last 21 days",
+            "fell most over the last 21 days",
+            "a short move comes back",
+        ),
+        (
+            "vol_60",
+            "volatility (ranked)",
+            reading("realized_volatility", window=60),
+            -1,
+            "were most volatile over 60 days",
+            "were calmest over 60 days",
+            "calm names do no worse than jumpy ones",
+        ),
+        (
+            "stretch_20",
+            "stretch (ranked)",
+            reading("z_score", window=20),
+            -1,
+            "are furthest above their 20-day average, in deviations",
+            "are furthest below their 20-day average, in deviations",
+            "a stretched price comes back",
+        ),
+    )
+    rows: list[Row] = []
+    for name, family, sorted_by, top, top_reads, bottom_reads, idea in sorts:
+        bottom: Direction = -1 if top == 1 else 1
+        for part, direction, who in (("top", top, top_reads), ("bottom", bottom, bottom_reads)):
+            then = "beat the average name" if direction == 1 else "lag the average name"
+            rows.append(
+                Row(
+                    id=f"r.{name}_{part}",
+                    family=family,
+                    scale="daily",
+                    conditions=(),
+                    direction=direction,
+                    reads=f"the fifth of the names that {who}: they {then} ({idea})",
+                    rank=Rank(sorted_by, part),  # type: ignore[arg-type]
+                )
+            )
+    return rows
+
+
+V1 = Library(name="v1", rows=tuple(_v1_rows("5min") + _v1_rows("daily")))
+V2 = Library(name="v2", rows=tuple(_v1_rows("daily") + _v2_rank_rows()))
+
+LIBRARIES: dict[str, Library] = {V1.name: V1, V2.name: V2}
+
+# What each library is declared to be run on. ``window``: the 24-month 5-minute dataset
+# and the universe timeline (stage 1). ``daily_history``: the long daily history and the
+# index members on each date (stage 2). A library is not run on the other's data.
+RUNS_ON: dict[str, str] = {V1.name: "window", V2.name: "daily_history"}
 
 
 def library_named(name: str) -> Library:

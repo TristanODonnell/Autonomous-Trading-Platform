@@ -12,6 +12,10 @@ strategy acting on it trades on. Two scales:
   decision that day. The daily series an indicator reads is these decision closes, one
   per session.
 
+A long daily history (``history.py``) is a third way to make decisions, on the
+``daily`` scale: one per daily bar, read at its close and traded at the close of the
+next session.
+
 A **horizon** is where the return is measured to, from the entry:
 
 - ``bars``: so many 5-minute bars later, inside the entry's session (a return that
@@ -21,7 +25,9 @@ A **horizon** is where the return is measured to, from the entry:
 - ``sessions``: the name's last bar of the session that many sessions after the
   entry's (0: the entry's own close). No bar that session, or no session that far in
   the bars loaded: not measured. This is what keeps returns out of the holdout: the
-  bars stop at the last evaluation day.
+  bars stop at the last evaluation day. A long daily history values a holding whose
+  name has no bar that session at the name's last close before it, and at nothing when
+  the name is a named failure and the session is after its last day (``history.py``).
 
 Returns are total: ``(close at exit + dividends since the entry) / close at entry - 1``
 in one set of share terms.
@@ -48,6 +54,9 @@ Scale = Literal["5min", "daily"]
 
 # Fewer names than this with a return over the same interval: no market to compare with.
 MIN_NAMES_FOR_MARKET = 5
+# The return of a holding in a name whose shares became worth nothing before the exit.
+# No other holding returns exactly this: a price does not reach zero while it trades.
+WRITTEN_OFF = -1.0
 
 
 @dataclass(frozen=True)
@@ -190,6 +199,7 @@ def forward_returns(
         return returns, stale
     entry = entry_bar[rows]
     entry_session = bars.session[entry]
+    lost = np.zeros(len(rows), dtype=bool)  # holdings in a name that failed before the exit
 
     if horizon.kind == "bars":
         target = bars.timestamps[entry] + horizon.count * BAR
@@ -199,18 +209,25 @@ def forward_returns(
     else:
         target_session = entry_session + horizon.count
         in_bars = target_session < len(session_final_time)
-        exit_bar = np.where(
-            in_bars,
-            bars.session_last_bar[np.minimum(target_session, len(session_final_time) - 1)],
-            -1,
-        )
-        measured = in_bars & (exit_bar > entry)
-        stale_exit = np.zeros(len(rows), dtype=bool)
+        target = np.minimum(target_session, len(session_final_time) - 1)
+        if bars.holds_to_last_close:
+            # The entry is a bar of the target's session or an earlier one, so the
+            # name's last bar through the target is the entry or a later bar.
+            exit_bar = np.where(in_bars, bars.last_bar_through[target], -1)
+            measured = in_bars
+            stale_exit = in_bars & (bars.session[np.maximum(exit_bar, 0)] < target_session)
+        else:
+            exit_bar = np.where(in_bars, bars.session_last_bar[target], -1)
+            measured = in_bars & (exit_bar > entry)
+            stale_exit = np.zeros(len(rows), dtype=bool)
+        if bars.worthless_after is not None:
+            lost = measured & (target_session > bars.worthless_after)
 
     exit_bar = np.where(measured, exit_bar, entry)  # a safe index where not measured
     price = bars.restated_close
     received = bars.dividends_paid[exit_bar] - bars.dividends_paid[entry]
     value = (price[exit_bar] + received) / price[entry] - 1.0
+    value = np.where(lost, WRITTEN_OFF, value)
     returns[rows] = np.where(measured, value, np.nan)
     stale[rows] = measured & stale_exit
     return returns, stale
@@ -230,6 +247,11 @@ class Panel:
     # Per name: which of its decisions are in a grid (observed session, a bar to trade
     # on, the name in force on the entry's session).
     counted: tuple[np.ndarray, ...]
+    # Every entry is the last bar of its session, so a return held h sessions is h
+    # one-session returns one after the other (a daily decision trades on its session's
+    # final bar; the daily history on the next session's only bar). Not so on 5-minute
+    # bars: an entry inside the session starts its return to a later close mid-session.
+    entries_at_close: bool = False
 
     @property
     def slots(self) -> int:
@@ -270,15 +292,50 @@ def build_panel(
 ) -> Panel:
     """``in_force[session, name]``: whether the name is on the list in force that
     session (names in the order given)."""
-    if in_force.shape != (len(sessions), len(names)):
-        raise ValueError("in_force must be sessions x names")
-    if not 0 <= first_observed < len(sessions):
-        raise ValueError("first_observed must be one of the sessions")
+    _check_panel_inputs(names, sessions, first_observed, in_force)
     final = session_final_times(names, len(sessions))
     decisions = tuple(
         five_minute_decisions(name) if scale == "5min" else daily_decisions(name, final)
         for name in names
     )
+    return assemble_panel(
+        scale=scale,
+        names=names,
+        sessions=sessions,
+        first_observed=first_observed,
+        in_force=in_force,
+        decisions=decisions,
+        entries_at_close=scale == "daily",
+    )
+
+
+def _check_panel_inputs(
+    names: Sequence[NameBars], sessions: Sequence[date], first_observed: int, in_force: np.ndarray
+) -> None:
+    if in_force.shape != (len(sessions), len(names)):
+        raise ValueError("in_force must be sessions x names")
+    if not 0 <= first_observed < len(sessions):
+        raise ValueError("first_observed must be one of the sessions")
+
+
+def assemble_panel(
+    *,
+    scale: Scale,
+    names: Sequence[NameBars],
+    sessions: Sequence[date],
+    first_observed: int,
+    in_force: np.ndarray,
+    decisions: Sequence[Decisions],
+    entries_at_close: bool = False,
+) -> Panel:
+    """A panel from decisions already made, one set per name: which of them are
+    counted (an observed session, a bar to trade on, the name in force on the entry's
+    session), and where each sits in a grid. ``entries_at_close``: what the builder
+    says of its own entries (``Panel``)."""
+    _check_panel_inputs(names, sessions, first_observed, in_force)
+    if len(decisions) != len(names):
+        raise ValueError("one set of decisions per name is needed")
+    final = session_final_times(names, len(sessions))
     counted = []
     for index, (name, made) in enumerate(zip(names, decisions, strict=True)):
         has_entry = made.entry_bar >= 0
@@ -292,9 +349,10 @@ def build_panel(
         first_observed=first_observed,
         symbols=tuple(name.symbol for name in names),
         names=tuple(names),
-        decisions=decisions,
+        decisions=tuple(decisions),
         session_final_time=final,
         counted=tuple(counted),
+        entries_at_close=entries_at_close,
     )
 
 
@@ -306,18 +364,25 @@ class ForwardGrid:
     raw: np.ndarray  # the name's own total return
     excess: np.ndarray  # less the mean of the names in force over the same interval
     measured: int
-    stale: int  # of the measured: exits with no trade since the entry
+    # Of the measured: exits with no trade since the entry (5-minute bars), or valued at
+    # a close from before the exit's session (a long daily history).
+    stale: int
+    # Of the measured: holdings in a name that failed before the exit, valued at nothing.
+    written_off: int = 0
 
 
 def forward_grid(panel: Panel, horizon: Horizon) -> ForwardGrid:
     columns = []
     stale_total = 0
+    written_off = 0
     for name, decisions, counted in zip(panel.names, panel.decisions, panel.counted, strict=True):
         returns, stale = forward_returns(
             name, decisions.entry_bar, horizon, panel.session_final_time
         )
         columns.append(returns)
         stale_total += int((stale & counted).sum())
+        if name.worthless_after is not None:
+            written_off += int(((returns == WRITTEN_OFF) & counted).sum())
     raw = panel.grid(columns)
     have = ~np.isnan(raw)
     names_with_return = have.sum(axis=2, keepdims=True)
@@ -330,4 +395,5 @@ def forward_grid(panel: Panel, horizon: Horizon) -> ForwardGrid:
         excess=raw - market,
         measured=int(have.sum()),
         stale=stale_total,
+        written_off=written_off,
     )

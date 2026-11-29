@@ -223,3 +223,109 @@ class TestBuildWindowCli:
         assert code == 0
         assert '"price_jump_count": 60' in out
         assert out.count('"previous_close"') == 50
+
+
+class TestBuildDailyHistoryCli:
+    """``atp datasets build-daily-history``: options, the result file, the exit codes."""
+
+    _BASE = ["datasets", "build-daily-history", "--start", "2020-07-27", "--end", "2026-05-15"]
+    result: Any
+
+    @pytest.fixture()
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """Replaces the service: records each call and returns ``self.result``."""
+        from autonomous_trading_platform.application.services import (
+            daily_history_service as history_service,
+        )
+
+        calls: list[dict[str, Any]] = []
+        test = self
+
+        class _Service:
+            def __init__(self, session: Any, *, base_path: Any = None) -> None:
+                calls.append({"base_path": base_path})
+
+            def build(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs)
+                if isinstance(test.result, Exception):
+                    raise test.result
+                return test.result
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(history_service, "DailyHistoryService", _Service)
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        return calls
+
+    def _result(self, status: str, **fields: Any) -> Any:
+        from autonomous_trading_platform.contracts.runtime.daily_history import (
+            DailyHistoryBuildResult,
+        )
+
+        return DailyHistoryBuildResult(
+            status=status,  # type: ignore[arg-type]
+            start=date(2020, 7, 27),
+            end=date(2026, 5, 15),
+            feed="iex",
+            index_name="sp500",
+            **fields,
+        )
+
+    def test_registered_and_needs_a_window_and_one_mode(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([*self._BASE, "--plan"])
+        assert args.func is datasets_cmd.handle_build_daily_history
+        assert (args.start, args.end) == (date(2020, 7, 27), date(2026, 5, 15))
+        assert (args.plan, args.enforce, args.output, args.data_root) == (True, False, None, None)
+        for incomplete in (
+            self._BASE,
+            [*self._BASE, "--plan", "--enforce"],
+            ["datasets", "build-daily-history", "--start", "2020-07-27", "--plan"],
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args(incomplete)
+
+    def test_a_plan_reads_no_bars_and_exits_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned", tickers=623, lookup_days=101)
+        args = build_parser().parse_args([*self._BASE, "--plan", "--data-root", "data"])
+        assert args.func(args) == 0
+        assert built[0]["base_path"] == Path("data") and built[0]["plan_only"] is True
+        assert (built[0]["start"], built[0]["end"]) == (date(2020, 7, 27), date(2026, 5, 15))
+        assert built[0]["now_utc"].tzinfo is UTC and isinstance(built[0]["now_utc"], datetime)
+        out = capsys.readouterr().out
+        assert '"status": "planned"' in out and '"tickers": 623' in out
+
+    def test_a_build_writes_its_result_to_the_output_file(
+        self, built: list[dict[str, Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        self.result = self._result(
+            "created", dataset_version_id="daily_history_x", tickers=623, content_hash="ab" * 32
+        )
+        output = tmp_path / "pull" / "result.json"
+        args = build_parser().parse_args([*self._BASE, "--enforce", "--output", str(output)])
+        assert args.func(args) == 0
+        assert built[0]["plan_only"] is False
+        written = json.loads(output.read_text(encoding="utf-8"))
+        assert (written["status"], written["dataset_version_id"]) == ("created", "daily_history_x")
+        assert written["end"] == "2026-05-15" and written["content_hash"] == "ab" * 32
+        assert '"dataset_version_id": "daily_history_x"' in capsys.readouterr().out
+
+    def test_a_refusal_or_a_bad_window_exits_one(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result(
+            "refused", errors=["the window ends on 2026-05-18; nothing from 2026-05-18 on"]
+        )
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        assert "Daily history not built: the window ends on 2026-05-18" in capsys.readouterr().out
+
+        self.result = ValueError("start must be on or before end")
+        assert args.func(args) == 1
+        assert "Daily history not built: start must be on or before end" in capsys.readouterr().out

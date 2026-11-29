@@ -7,9 +7,10 @@ A **cell** is one row at one horizon on one kind of return:
   name, or *when* to hold one, beyond holding them all.
 - ``raw``: the name's own return, beside it, to show what a strategy would have seen.
 
-Each cell gets an edge, the range luck gives, and a one-sided p-value from the block
-shuffle (``statistics.py``). Benjamini-Hochberg then runs once over every cell tested,
-so the number of rows, horizons and kinds of return tried is paid for in one place.
+Each cell gets an edge, the range luck gives, and a one-sided p-value from flipping
+the signs of whole blocks of sessions (``statistics.py``). Benjamini-Hochberg then
+runs once over every cell tested, so the number of rows, horizons and kinds of return
+tried is paid for in one place.
 
 Nothing here reads a file or a database: it is handed panels (``panel.py``) and returns
 a plain dict a report or a JSON file is written from.
@@ -32,12 +33,10 @@ from .reading import read_into_g10
 from .statistics import (
     MIN_FIRINGS,
     CellResult,
-    ShufflePlan,
     benjamini_hochberg,
-    block_sessions_for,
     name_edges,
     screen_cell,
-    shuffle_plan,
+    sessions_apart_for,
 )
 
 RETURN_KINDS = ("excess", "raw")
@@ -45,8 +44,8 @@ RETURN_KINDS = ("excess", "raw")
 
 @dataclass(frozen=True)
 class ScreenSettings:
-    # At most: a cell has as many as there are distinct ways to shuffle its blocks.
-    shuffles: int = 10_000
+    # Draws of luck, at most: a cell with few blocks has every sign pattern once.
+    flips: int = 10_000
     seed: int = 20261127
     # False discovery rate: of the cells that pass, about this share are luck.
     q: float = 0.10
@@ -63,13 +62,6 @@ def memory_sessions(row: Row) -> int:
 
 def _bp(value: float | None) -> float | None:
     return None if value is None else round(value * 1e4, 4)
-
-
-def _counts(condition: np.ndarray, returns: np.ndarray) -> tuple[int, int]:
-    measured = np.isfinite(returns)
-    defined = np.isfinite(condition)
-    fired = defined & (np.nan_to_num(condition) > 0)
-    return int((defined & measured).sum()), int((fired & measured).sum())
 
 
 def _cell(
@@ -110,8 +102,12 @@ def _cell(
         "edge_by_piece_bp": {name: _bp(edge) for name, edge in result.group_edges.items()},
         "names_measured": measured,
         "names_positive": round(positive / measured, 4) if measured else None,
-        "block_sessions": result.block_sessions,
-        "shuffles": result.shuffles,
+        "sessions_apart": result.sessions_apart,
+        "flips": result.flips,
+        "flip_blocks": result.flip_blocks,
+        "flip_block_sessions": result.flip_block_sessions,
+        "luck_parts": "days" if result.by_day else "sessions",
+        "step_coverage": (None if result.step_coverage is None else round(result.step_coverage, 4)),
     }
 
 
@@ -141,24 +137,15 @@ def run_screen(
     settings: ScreenSettings | None = None,
     horizons: Mapping[Scale, Sequence[Horizon]] = HORIZONS,
     progress: Callable[[str], None] | None = None,
+    read: Callable[..., dict[str, Any]] = read_into_g10,
 ) -> dict[str, Any]:
     """``groups``: named sets of observed sessions (one flag per session of a grid) to
     report every edge on, the selection and the evaluation piece for one. A scale the
-    library has rows on and no panel is given for is not run, and the report says so."""
+    library has rows on and no panel is given for is not run, and the report says so.
+    ``read``: the rule the result is read into G10 by, fixed before the run (stage 1:
+    ``reading.py``; a long daily history: ``reading_history.py``)."""
     settings = settings or ScreenSettings()
     groups = dict(groups or {})
-    plans: dict[tuple[int, int], ShufflePlan | str] = {}
-
-    def plan_for(sessions: int, block: int) -> ShufflePlan | str:
-        key = (sessions, block)
-        if key not in plans:
-            try:
-                plans[key] = shuffle_plan(
-                    sessions=sessions, block=block, shuffles=settings.shuffles, seed=settings.seed
-                )
-            except (ValueError, RuntimeError) as exc:
-                plans[key] = str(exc)
-        return plans[key]
 
     scales: dict[str, Any] = {}
     rows_out: list[dict[str, Any]] = []
@@ -172,6 +159,12 @@ def run_screen(
             if np.asarray(flags).shape != (sessions,):
                 raise ValueError(f"group {name!r} must be one flag per observed session")
         grids = {horizon.key: forward_grid(panel, horizon) for horizon in horizons[scale]}
+        # Where every entry is a close, a return held h sessions is h one-session
+        # returns added up, and luck is measured on those (``statistics.py``).
+        one_session = Horizon("sessions", 1)
+        steps = None
+        if panel.entries_at_close:
+            steps = grids.get(one_session.key) or forward_grid(panel, one_session)
         scales[scale] = {
             "sessions": sessions,
             "slots": panel.slots,
@@ -184,6 +177,7 @@ def run_screen(
                     "label": horizon.label,
                     "measured": grids[horizon.key].measured,
                     "stale": grids[horizon.key].stale,
+                    "written_off": grids[horizon.key].written_off,
                 }
                 for horizon in horizons[scale]
             ],
@@ -191,32 +185,29 @@ def run_screen(
         for index, row in enumerate(rows, start=1):
             if progress is not None:
                 progress(f"{scale} {index}/{len(rows)} {row.id}")
-            condition = panel.grid(
-                [row.column(decisions.indicator_input) for decisions in panel.decisions]
-            )
+            condition = row.grid(panel)
             rows_out.append(_row_facts(row, panel, condition))
             for horizon in horizons[scale]:
-                block = block_sessions_for(
+                apart = sessions_apart_for(
                     horizon_sessions=horizon.sessions_spanned,
                     memory_sessions=memory_sessions(row),
                 )
-                plan = plan_for(sessions, block)
                 for kind in RETURN_KINDS:
                     returns = getattr(grids[horizon.key], kind)
+                    result = screen_cell(
+                        condition,
+                        returns,
+                        direction=row.direction,
+                        apart=apart,
+                        flips=settings.flips,
+                        seed=settings.seed,
+                        hold_sessions=horizon.sessions_spanned,
+                        steps=None if steps is None else getattr(steps, kind),
+                        groups=groups,
+                    )
                     names = None
-                    if isinstance(plan, str):
-                        observations, firings = _counts(condition, returns)
-                        result = CellResult(
-                            tested=False, observations=observations, firings=firings, reason=plan
-                        )
-                    else:
-                        result = screen_cell(
-                            condition, returns, direction=row.direction, plan=plan, groups=groups
-                        )
-                        if result.tested:
-                            names = name_edges(
-                                condition, returns, direction=row.direction, block=block
-                            )
+                    if result.tested:
+                        names = name_edges(condition, returns, direction=row.direction, apart=apart)
                     cells.append(_cell(row, horizon, kind, result, names, settings.round_trip_cost))
 
     passes = benjamini_hochberg([cell["p_value"] for cell in cells], q=settings.q)
@@ -224,7 +215,7 @@ def run_screen(
         cell["passes"] = passed
 
     # Marks each cell a finding or not, by the rule fixed before the run.
-    reading = read_into_g10(
+    reading = read(
         cells=cells, rows=rows_out, cost_bp=settings.round_trip_cost * 1e4, pieces=groups
     )
 
@@ -241,7 +232,7 @@ def run_screen(
         },
         "settings": {
             **asdict(settings),
-            # False when a run changed the shuffles, the seed, the rate or the cost.
+            # False when a run changed the flips, the seed, the rate or the cost.
             "declared": settings == ScreenSettings(),
             "min_firings": MIN_FIRINGS,
             "returns": list(RETURN_KINDS),

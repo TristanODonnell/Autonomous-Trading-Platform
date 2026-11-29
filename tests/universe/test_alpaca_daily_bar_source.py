@@ -97,3 +97,19 @@ def test_empty_symbol_list_makes_no_request() -> None:
         == {}
     )
     assert client.requests == []
+
+
+def test_the_adjustment_and_the_look_up_day_are_passed_to_every_batch() -> None:
+    """A long daily history asks for adjusted prices, and for each ticker as of a day it
+    was an index member: a ticker reused by another company would otherwise return both."""
+    client = _FakeDataClient({"AAPL": [_bar(1, 100.0, 900)], "MSFT": [_bar(1, 300.0, 500)]})
+    source = AlpacaDailyBarSource(data_client=client, feed="iex", batch_size=1)
+    source.fetch_bars(["AAPL", "MSFT"], start=_START, end=_END, adjustment="all", asof="2022-06-08")
+    assert len(client.requests) == 2
+    assert all(str(r.adjustment.value) == "all" for r in client.requests)
+    assert all(r.asof == "2022-06-08" for r in client.requests)
+
+    # Not given, both are left to the provider: the request the scorer always made.
+    plain = _FakeDataClient({"AAPL": [_bar(1, 100.0, 900)]})
+    AlpacaDailyBarSource(data_client=plain, feed="iex").fetch_bars(["AAPL"], start=_START, end=_END)
+    assert plain.requests[0].adjustment is None and plain.requests[0].asof is None

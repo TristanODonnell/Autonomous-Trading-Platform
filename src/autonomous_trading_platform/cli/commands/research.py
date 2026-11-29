@@ -936,6 +936,11 @@ def _register_signal_screen(subparsers) -> None:
         "--universe-timeline", default=None, help="An exported universe timeline version"
     )
     parser.add_argument(
+        "--daily-history",
+        default=None,
+        help="A daily history version: what a library declared for one (v2) is run on",
+    )
+    parser.add_argument(
         "--scale",
         action="append",
         choices=["5min", "daily"],
@@ -943,7 +948,7 @@ def _register_signal_screen(subparsers) -> None:
         help="Run this scale only (repeatable). Without every scale the run is a rehearsal",
     )
     parser.add_argument(
-        "--shuffles", type=int, default=None, help="Rehearsal only: fewer shuffles than declared"
+        "--flips", type=int, default=None, help="Rehearsal only: fewer draws of luck than declared"
     )
     parser.add_argument("--seed", type=int, default=None, help="Rehearsal only: another seed")
     parser.add_argument("--output", default=None, help="Write the full result as JSON here")
@@ -960,7 +965,10 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
         run_signal_screen,
         signal_screen_source,
     )
-    from autonomous_trading_platform.research.signal_screen.libraries import library_named
+    from autonomous_trading_platform.research.signal_screen.libraries import (
+        RUNS_ON,
+        library_named,
+    )
     from autonomous_trading_platform.research.signal_screen.report import (
         describe_library,
         render_report,
@@ -979,29 +987,64 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
         else:
             print(describe_library(described))
         return 0
-    if not args.dataset_version or not args.universe_timeline:
-        print_error("--dataset-version and --universe-timeline are needed to run the screen")
-        return 2
+    # A library is run on the data it was declared for, and on no other.
+    on_history = RUNS_ON.get(library.name) == "daily_history"
+    if on_history:
+        if not args.daily_history:
+            print_error(f"--daily-history is needed to run library {library.name}")
+            return 2
+        if args.dataset_version or args.universe_timeline or args.scale:
+            print_error(
+                f"library {library.name} is run on a daily history: --dataset-version, "
+                "--universe-timeline and --scale do not apply"
+            )
+            return 2
+    else:
+        if args.daily_history:
+            print_error(
+                f"library {library.name} is run on a research-window dataset: "
+                "--daily-history does not apply"
+            )
+            return 2
+        if not args.dataset_version or not args.universe_timeline:
+            print_error("--dataset-version and --universe-timeline are needed to run the screen")
+            return 2
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
 
     declared = ScreenSettings()
     settings = ScreenSettings(
-        shuffles=declared.shuffles if args.shuffles is None else args.shuffles,
+        flips=declared.flips if args.flips is None else args.flips,
         seed=declared.seed if args.seed is None else args.seed,
     )
     session = get_session()
     try:
-        source = signal_screen_source(
-            session,
-            dataset_version=args.dataset_version,
-            universe_timeline=args.universe_timeline,
-        )
-        report = run_signal_screen(
-            source,
-            library=library,
-            scales=tuple(args.scale) if args.scale else SCALES,
-            settings=settings,
-            progress=lambda message: print(message, file=sys.stderr, flush=True),
-        )
+        if on_history:
+            from autonomous_trading_platform.application.services.history_screen_service import (
+                history_screen_source,
+                run_history_screen,
+            )
+
+            report = run_history_screen(
+                history_screen_source(session, daily_history=args.daily_history),
+                library=library,
+                settings=settings,
+                progress=say,
+            )
+        else:
+            source = signal_screen_source(
+                session,
+                dataset_version=args.dataset_version,
+                universe_timeline=args.universe_timeline,
+            )
+            report = run_signal_screen(
+                source,
+                library=library,
+                scales=tuple(args.scale) if args.scale else SCALES,
+                settings=settings,
+                progress=say,
+            )
     except (RuntimeError, ValueError, LookupError, OSError) as exc:
         # The loaders' own errors (a version not registered, a file that does not
         # match its hash) and the screen's: say why, report nothing.

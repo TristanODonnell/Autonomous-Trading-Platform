@@ -75,11 +75,17 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
     )
     for outcome in reading["applies"]:
         out.append(f"- {outcome['outcome']} ({outcome['findings']}): {outcome['direction']}")
-        for key in ("nothing_there", "not_enough_data"):
+        for key in ("nothing_there", "not_enough_data", "horizons"):
             if outcome.get(key):
                 out.append(f"    {key.replace('_', ' ')}: {', '.join(outcome[key])}")
     if reading["note"]:
         out.append(f"  ({reading['note']})")
+    means = reading.get("finding_means")
+    if means and reading["findings"]:
+        out.append(f"  {means[0].upper()}{means[1:]}.")
+    # A rule with a bar of its own per horizon (a long daily history) shows it; where the
+    # bar is the cost at every horizon the lines are as stage 1 printed them.
+    bar = reading.get("bar")
     out.append("")
     out += _table(
         [
@@ -88,7 +94,8 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
             "findings",
             "tradeable",
             "luck reaches (bp)",
-            "above every shuffle (bp)",
+            *(["bar (bp)"] if bar else []),
+            "above every draw (bp)",
             "reads",
         ],
         [
@@ -98,19 +105,29 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
                 str(h["findings"]),
                 str(h["tradeable"]),
                 _number(h["luck_reaches_bp"]),
-                _number(h["above_every_shuffle_bp"]),
+                *([_number(h["bar_bp"], "{:g}")] if bar else []),
+                _number(h["above_every_draw_bp"]),
                 h["reads"],
             ]
             for h in reading["by_horizon"]
         ],
     )
-    out += [
-        "A horizon with no finding reads 'nothing there' only where luck's upper end "
-        f"(97.5%) stays under the {reading['cost_bp']:g} bp cost; where it reaches the cost, "
-        "'not enough data'.",
-        "Passing the control on its own takes more: an edge above every shuffle, the "
-        "column beside it.",
-    ]
+    if bar:
+        out.append(
+            "A horizon with no finding reads 'nothing there' only where luck's upper end "
+            f"(97.5%) stays under its bar, {bar} at a {reading['cost_bp']:g} bp cost; where "
+            "it reaches the bar, 'not enough data'."
+        )
+    else:
+        out.append(
+            "A horizon with no finding reads 'nothing there' only where luck's upper end "
+            f"(97.5%) stays under the {reading['cost_bp']:g} bp cost; where it reaches the "
+            "cost, 'not enough data'."
+        )
+    out.append(
+        "Passing the control on its own takes more: an edge above every draw of luck, the "
+        "column beside it."
+    )
     return out
 
 
@@ -125,7 +142,7 @@ def render_report(report: Mapping[str, Any]) -> str:
     if not library["complete"]:
         out.append("NOT THE WHOLE LIBRARY: a rehearsal, not the declared run.")
     if not settings["declared"]:
-        out.append("NOT THE DECLARED SETTINGS (shuffles or seed changed): a rehearsal.")
+        out.append("NOT THE DECLARED SETTINGS (flips or seed changed): a rehearsal.")
     source = report.get("source")
     if source:
         out.append(
@@ -138,7 +155,8 @@ def render_report(report: Mapping[str, Any]) -> str:
         f"at a {settings['q']:.0%} false discovery rate "
         f"(about {summary['expected_luck_among_passed']} of them expected to be luck).",
         f"Edge: basis points over what the same firings find on other days, "
-        f"up to {settings['shuffles']} block shuffles, one-sided. * passes. n/t not tested.",
+        f"luck from up to {settings['flips']} sign flips of whole blocks of sessions, "
+        "one-sided. * passes. n/t not tested.",
     ]
     for reason, count in summary["not_tested"].items():
         out.append(f"  not tested, {count} cells: {reason}")
@@ -177,7 +195,9 @@ def render_report(report: Mapping[str, Any]) -> str:
             f"{_standing(cell)}",
             f"    edge {cell['edge_bp']:+.2f} bp (luck {cell['luck_low_bp']:+.2f} to "
             f"{cell['luck_high_bp']:+.2f}), p {cell['p_value']:.4f} over "
-            f"{cell['shuffles']} shuffles, "
+            f"{cell['flips']} flips of {cell['flip_blocks']} blocks "
+            f"({cell['flip_block_sessions']} sessions each, parts per "
+            f"{cell['luck_parts'][:-1]}), "
             f"{cell['firings']} firings ({cell['firing_share']:.1%} of bars)",
             f"    after a firing {cell['after_firing_bp']:+.2f} bp, on other days "
             f"{cell['on_other_days_bp']:+.2f} bp; right way {cell['hit_rate']:.1%} against "
