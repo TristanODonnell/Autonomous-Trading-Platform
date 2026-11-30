@@ -12,11 +12,14 @@ from autonomous_trading_platform.research.signal_screen.history import (
     FAILURES,
     HALVES,
     HISTORY_HORIZONS,
+    LEFT_OUT,
     HistoryBarsError,
+    LeftOut,
     build_history_bars,
     build_history_panel,
     halves,
     history_decisions,
+    left_out_sessions,
     members_in_force,
 )
 from autonomous_trading_platform.research.signal_screen.libraries import V2
@@ -274,6 +277,157 @@ def test_a_decision_is_counted_when_its_name_is_a_member_on_the_entrys_session()
     assert np.isnan(grid[0, 0, 1]) and grid[1:5, 0, 1].tolist() == [103.0, 104.0, 105.0, 106.0]
     # Bars from before a name joined still warm its indicators up.
     assert panel.decisions[1].indicator_input.close.tolist()[:4] == [20.0, 21.0, 22.0, 23.0]
+
+
+# ------------------------------------------------------------ bars the provider has wrong
+
+
+def _out(table) -> list[int]:
+    """The sessions a one-name table leaves the name out on."""
+    return [int(session) for session in np.flatnonzero(table[:, 0])]
+
+
+def _left_out(entries, names, sessions, *, hold=3, bars=5, back=4):
+    return left_out_sessions(
+        entries, names, sessions, longest_hold=hold, reach_bars=bars, reach_sessions=back
+    )
+
+
+def test_a_name_is_out_from_the_longest_hold_before_a_listed_day_until_no_look_back_reads_it():
+    sessions = _sessions(40)
+    name = _bars([10.0 + i for i in range(40)], sessions=sessions)
+    day = [LeftOut("AAA", sessions[20], sessions[20], "a false move")]
+    table, spans = _left_out(day, [name], sessions)
+    # A decision that trades on session 17 and holds 3 is valued at the close of the
+    # 20th. The decision 5 bars after the day is made on the 25th and trades on the
+    # 26th: the last that reads the day's bar. The sensitivity, fitted on 4 sessions,
+    # would let the name back a session sooner; the later of the two holds.
+    assert _out(table) == list(range(17, 27))
+    assert (spans[0].first_session, spans[0].last_session) == (17, 26)
+    # With a longer window for the sensitivity than the look-back, that one holds.
+    table, _ = _left_out(day, [name], sessions, back=9)
+    assert _out(table) == list(range(17, 31))
+
+
+def test_a_look_back_is_counted_in_the_names_own_bars_not_in_sessions():
+    sessions = _sessions(40)
+    # No bar on sessions 22, 23 and 24: the fifth bar after the 20th is on the 28th.
+    name = _bars([10.0 + i for i in range(40)], sessions=sessions, skip=(22, 23, 24))
+    table, _ = _left_out([LeftOut("AAA", sessions[20], sessions[20], "x")], [name], sessions)
+    assert _out(table) == list(range(17, 30))
+    # A stretch that ends on a day without a bar: counted from the name's last bar in
+    # it, the 21st, whose fifth bar after is on the 29th.
+    table, _ = _left_out([LeftOut("AAA", sessions[18], sessions[23], "x")], [name], sessions)
+    assert _out(table) == list(range(15, 31))
+    # Fewer bars after it than the look-back: every later decision reads it.
+    table, spans = _left_out([LeftOut("AAA", sessions[36], sessions[36], "x")], [name], sessions)
+    assert _out(table) == list(range(33, 40)) and spans[0].last_session == 39
+
+
+def test_a_stretch_can_run_from_the_first_session_or_to_the_last():
+    sessions = _sessions(40)
+    names = [
+        _bars([10.0] * 40, symbol="AAA", sessions=sessions),
+        _bars([20.0] * 40, symbol="BBB", sessions=sessions),
+    ]
+    table, spans = _left_out(
+        [
+            LeftOut("AAA", None, sessions[6], "another company's prices"),
+            LeftOut("BBB", sessions[30], None, "x"),
+        ],
+        names,
+        sessions,
+    )
+    assert np.flatnonzero(table[:, 0]).tolist() == list(range(0, 13))
+    assert np.flatnonzero(table[:, 1]).tolist() == list(range(27, 40))
+    assert [(span.first_session, span.last_session) for span in spans] == [(0, 12), (27, 39)]
+    # Two entries of one name: out on the sessions of either.
+    table, _ = _left_out(
+        [
+            LeftOut("AAA", sessions[5], sessions[5], "x"),
+            LeftOut("AAA", sessions[9], sessions[9], "y"),
+        ],
+        names,
+        sessions,
+    )
+    assert np.flatnonzero(table[:, 0]).tolist() == list(range(2, 16)) and not table[:, 1].any()
+
+
+def test_an_entry_the_history_does_not_hold_leaves_nothing_out():
+    sessions = _sessions(40)
+    name = _bars([10.0] * 40, sessions=sessions)
+    before, after = FIRST - timedelta(days=30), sessions[-1] + timedelta(days=30)
+    table, spans = _left_out(
+        [
+            LeftOut("ZZZ", sessions[20], sessions[20], "a ticker with no bar here"),
+            LeftOut("AAA", before, before, "a day before the history"),
+            LeftOut("AAA", after, None, "a stretch after it"),
+        ],
+        [name],
+        sessions,
+    )
+    assert not table.any()
+    assert [(span.first_session, span.last_session) for span in spans] == [(None, None)] * 3
+    assert [span.entry.symbol for span in spans] == ["ZZZ", "AAA", "AAA"]
+    # A stretch that starts before the history is held from its first session.
+    table, _ = _left_out([LeftOut("AAA", before, sessions[2], "x")], [name], sessions)
+    assert _out(table) == list(range(0, 9))
+
+
+def test_a_listed_day_that_is_not_a_session_is_refused():
+    """A day inside the history that names no session is a slip in the list: nothing
+    would be left out for it, and saying nothing would leave the wrong bar in."""
+    weekdays = [day for day in _sessions(40) if day.weekday() < 5]
+    name = _bars([10.0] * len(weekdays), sessions=weekdays)
+    saturday = next(day for day in _sessions(40) if day.weekday() == 5)
+    with pytest.raises(HistoryBarsError, match=f"AAA is left out from {saturday} to {saturday}"):
+        _left_out([LeftOut("AAA", saturday, saturday, "x")], [name], weekdays)
+    with pytest.raises(ValueError, match="left out from"):
+        LeftOut("AAA", weekdays[3], weekdays[2], "ends before it starts")
+    with pytest.raises(ValueError, match="a ticker and a reason"):
+        LeftOut("AAA", weekdays[3], weekdays[3], "")
+    with pytest.raises(ValueError, match="not negative"):
+        _left_out([], [name], weekdays, hold=-1)
+
+
+def test_the_bars_left_out_are_the_listed_days_and_stretches():
+    """Thirteen days and four stretches named with the user on 2026-11-29 (research
+    plan, "The SIP pull"); five more days by the same line, found on 2026-11-30 when the
+    user decided a name stays out until no look-back reads a listed day. A change here
+    changes which decisions every run on a long daily history counts."""
+    days = {
+        ("TGNA", date(2017, 6, 1)),
+        ("APTV", date(2017, 12, 5)),
+        ("KDP", date(2018, 7, 10)),
+        ("EQT", date(2018, 11, 13)),
+        ("DWDP", date(2019, 6, 3)),
+        ("IR", date(2020, 3, 2)),
+        ("ARNC", date(2020, 4, 1)),
+        ("UTX", date(2020, 4, 3)),
+        ("AIV", date(2020, 11, 3)),
+        ("AIV", date(2020, 12, 15)),
+        ("FTI", date(2021, 2, 16)),
+        ("MMM", date(2024, 4, 1)),
+        ("FTV", date(2025, 6, 30)),
+        # The five of 2026-11-30.
+        ("WRK", date(2016, 5, 16)),
+        ("XRX", date(2017, 1, 3)),
+        ("DD", date(2019, 6, 3)),
+        ("TT", date(2020, 3, 2)),
+        ("RTX", date(2020, 4, 3)),
+    }
+    stretches = {
+        ("IR", date(2017, 5, 12), date(2020, 3, 2)),
+        ("DD", None, date(2017, 8, 31)),
+        ("ARNC", date(2020, 4, 1), None),
+        ("KORS", None, date(2018, 9, 18)),
+    }
+    listed = {(entry.symbol, entry.first, entry.last) for entry in LEFT_OUT}
+    assert listed == {(symbol, day, day) for symbol, day in days} | stretches
+    assert len(LEFT_OUT) == len(listed) == 22
+    assert all(entry.why for entry in LEFT_OUT)
+    # A name that failed is written off, not left out: the two lists do not meet.
+    assert not {entry.symbol for entry in LEFT_OUT} & set(FAILURES)
 
 
 def test_the_grid_of_returns_counts_the_stale_and_the_written_off():

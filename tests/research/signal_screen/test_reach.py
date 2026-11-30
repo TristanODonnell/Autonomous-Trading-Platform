@@ -15,6 +15,7 @@ from autonomous_trading_platform.research.signal_screen.reach import (
     drift_after,
     found_share,
     moved_to_other_names,
+    placebos_a_row,
     reach_of,
 )
 from autonomous_trading_platform.research.signal_screen.statistics import (
@@ -151,6 +152,28 @@ def test_a_placebo_keeps_the_days_and_moves_every_names_firings_to_another():
     assert np.array_equal(again, placebo, equal_nan=True)
     with pytest.raises(ValueError, match="two names"):
         moved_to_other_names(condition[..., :1], rng)
+
+
+def test_up_to_one_placebo_a_row_is_drawn_as_it_always_was():
+    """A reach with no more placebos than rows (library v2's, 16 of 52) draws the rows
+    it drew before a row could have several, and leaves the draws after it where they
+    were: its saved result can be made again."""
+    for plants, rows in ((0, 5), (1, 1), (4, 4), (16, 52)):
+        rng, before = np.random.default_rng(3), np.random.default_rng(3)
+        each = placebos_a_row(plants, rows, rng)
+        chosen = sorted(before.choice(rows, size=min(plants, rows), replace=False).tolist())
+        assert np.flatnonzero(each).tolist() == chosen and set(each.tolist()) <= {0, 1}
+        assert rng.random() == before.random()
+
+
+def test_more_placebos_than_rows_are_spread_evenly_over_the_rows():
+    rng = np.random.default_rng(3)
+    assert placebos_a_row(20, 1, rng).tolist() == [20]
+    assert placebos_a_row(12, 4, rng).tolist() == [3, 3, 3, 3]
+    uneven = placebos_a_row(14, 4, rng)
+    assert uneven.sum() == 14 and sorted(uneven.tolist()) == [3, 3, 4, 4]
+    with pytest.raises(ValueError, match="plants cannot be negative"):
+        placebos_a_row(-1, 4, rng)
 
 
 def test_a_drift_after_a_firing_is_spread_over_the_sessions_it_is_held():

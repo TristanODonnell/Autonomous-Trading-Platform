@@ -976,7 +976,11 @@ def _register_signal_screen(subparsers) -> None:
         "--plants",
         type=int,
         default=0,
-        help="With --reach: plant a known drift on this many placebo rows and read it by the rule",
+        help=(
+            "With --reach: plant a known drift on this many placebos and read it by the rule. "
+            "One of each of that many rows; more of them than the library has rows: several "
+            "a row"
+        ),
     )
     parser.add_argument("--output", default=None, help="Write the full result as JSON here")
     parser.add_argument("--format", choices=["text", "json"], default="text")
