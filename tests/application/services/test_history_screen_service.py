@@ -20,12 +20,19 @@ from autonomous_trading_platform.application.services.daily_history_loader impor
 from autonomous_trading_platform.application.services.history_screen_service import (
     HistoryScreenError,
     HistoryScreenSource,
+    run_history_reach,
     run_history_screen,
 )
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
 from autonomous_trading_platform.research.signal_screen.history import HALVES
 from autonomous_trading_platform.research.signal_screen.libraries import V1, V2
 from autonomous_trading_platform.research.signal_screen.library import Library
+from autonomous_trading_platform.research.signal_screen.reach import (
+    PLANT_MULTIPLES,
+    READ_OUT_NOWHERE,
+    render_reach,
+    run_reach,
+)
 from autonomous_trading_platform.research.signal_screen.reading_history import (
     RULE_ON_ANOTHER_FEED,
     read_history_into_g10,
@@ -448,3 +455,230 @@ def test_a_named_failure_that_still_trades_stops_the_run():
         run_history_screen(
             _source(days, frame), library=_rows("d.above_sma20"), failures={"N03": days[100]}
         )
+
+
+# ------------------------------------------------------------ what the screen could see
+
+REACH_ROWS = ("r.rev_1w_top", "r.rev_1w_bottom", "r.mom_6_1_top", "d.above_sma20")
+REACH_SETTINGS = ScreenSettings(flips=2_000)
+
+
+def _reversal_source() -> HistoryScreenSource:
+    """The history of the ``planted`` fixture: 576 sessions of 50 names, the names that
+    rose most over five sessions falling after."""
+    days = _weekdays(576)
+    return _source(days, _frame(days, _closes(576, 50, seed=7, reversal=0.0015)))
+
+
+def _noise_source() -> HistoryScreenSource:
+    days = _weekdays(576)
+    return _source(days, _frame(days, _closes(576, 50, seed=21)))
+
+
+def _keys(value, found: set[str] | None = None) -> set[str]:
+    """Every key anywhere in a report."""
+    found = set() if found is None else found
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            found.add(str(key))
+            _keys(inner, found)
+    elif isinstance(value, list):
+        for inner in value:
+            _keys(inner, found)
+    return found
+
+
+@pytest.fixture(scope="module")
+def reach():
+    """What four rows could see on noise, on all three kinds of return, as one of 8
+    cells and of 48, with a drift planted on a placebo of every row."""
+    return run_history_reach(
+        _noise_source(),
+        library=_rows(*REACH_ROWS),
+        kinds=("excess", "raw", "residual"),
+        cells_tried=(8, 48),
+        plants=4,
+        settings=REACH_SETTINGS,
+    )
+
+
+def test_what_the_screen_could_see_reads_out_no_edge_and_no_p_value(reach):
+    keys = _keys(reach)
+    assert not {key for key in keys for word in READ_OUT_NOWHERE if word in key}
+    assert "no edge, p-value or hit rate" in reach["what"]
+    # Four rows at four horizons on three kinds of return, every one tested.
+    assert len(reach["cells"]) == 4 * 4 * 3 and all(cell["tested"] for cell in reach["cells"])
+    assert reach["library"]["rows_run"] == 4 and reach["settings"]["cells_tried"] == [8, 48]
+    assert reach["settings"]["returns"] == ["excess", "raw", "residual"]
+    # The same history, sessions and halves as a run reads.
+    source = reach["source"]
+    assert (source["warmup_sessions"], source["sessions"], source["names"]) == (126, 450, 50)
+    assert set(source["pieces"]) == set(HALVES)
+
+
+def test_the_reach_of_a_cell_is_in_bp_a_holding_and_percent_a_year(reach):
+    for cell in reach["cells"]:
+        few, many = cell["reach"]["8"], cell["reach"]["48"]
+        held = cell["sessions_held"]
+        for one in (few, many):
+            # Found four times in five takes more than passing alone does.
+            assert one["found_4_in_5_bp"] > one["passes_alone_bp"] > 0
+            assert one["found_4_in_5_a_year_pct"] == pytest.approx(
+                one["found_4_in_5_bp"] * 252 / held / 100, abs=0.001
+            )
+        # The more cells a run tests, the more each has to show.
+        assert many["passes_alone_bp"] > few["passes_alone_bp"]
+        assert cell["luck_sd_bp"] > 0 and cell["flips"] == 2_000
+    lines = {(line["returns"], line["horizon"]): line for line in reach["by_horizon"]}
+    assert len(lines) == 3 * 4
+    line = lines["excess", "sessions:5"]
+    assert (line["cells"], line["tested"]) == (4, 4)
+    # 2 bp for every session held is the same 5.04% a year at every horizon.
+    assert {line["bar_a_year_pct"] for line in reach["by_horizon"]} == {5.04}
+    found = line["found_4_in_5_a_year_pct"]["8"]
+    assert found["cannot_pass"] == 0
+    assert found["sharpest_quarter"] <= found["middle"] <= found["bluntest_quarter"]
+    values = sorted(
+        cell["reach"]["8"]["found_4_in_5_a_year_pct"]
+        for cell in reach["cells"]
+        if (cell["returns"], cell["horizon"]) == ("excess", "sessions:5")
+    )
+    assert found["middle"] == pytest.approx(np.median(values), abs=0.01)
+
+
+def test_a_run_holds_every_cell_to_the_number_its_reach_gave(planted):
+    """The screen is run and the reach worked out, apart, on the same history with an
+    effect planted in it. Every cell's p-value passes alone when, and only when, its
+    edge is above the number the reach gave it: on cells that pass and cells that do not."""
+    could = run_history_reach(
+        _reversal_source(),
+        library=_rows(*REACH_ROWS),
+        kinds=("excess", "raw"),
+        cells_tried=(32,),
+        settings=REACH_SETTINGS,
+    )
+    assert could["plants"]["placebos"] == [] and could["sensitivity"] is None
+    sides = set()
+    for cell in could["cells"]:
+        ran = _cell(planted, cell["row"], cell["horizon"], cell["returns"])
+        assert (cell["firings"], cell["flip_blocks"]) == (ran["firings"], ran["flip_blocks"])
+        passes_alone = ran["p_value"] <= 1 / 32 * 0.10
+        assert passes_alone == (ran["edge_bp"] > cell["reach"]["32"]["passes_alone_bp"])
+        sides.add(passes_alone)
+    assert sides == {True, False}
+
+
+def test_a_drift_planted_on_placebos_is_found_as_often_as_the_reach_says(reach):
+    plants = reach["plants"]
+    assert plants["cells"] == 8 and plants["multiples"] == list(PLANT_MULTIPLES)
+    # Never on raw returns: a placebo that keeps a row's days keeps its timing of the market.
+    assert plants["kinds"] == ["excess", "residual"]
+    assert len(plants["placebos"]) == 4 * 4 * 2
+    assert {record["firings_of"] for record in plants["placebos"]} == set(REACH_ROWS)
+    for record in plants["placebos"]:
+        if record["planted"]:
+            assert record["target_bp"] > 0 and record["share_of_drift_measured"] > 0.05
+            for read in record["multiples"].values():
+                assert read["finding"] <= read["passes_alone"]  # a finding passes first
+        else:
+            assert record["reason"] and record["multiples"] == {}
+    for summary in plants["summary"]:
+        count = summary["planted"]
+        assert count >= 12  # nearly every placebo could be planted on
+        half, whole, more = (summary["multiples"][str(m)] for m in PLANT_MULTIPLES)
+        # A drift of the reported size is expected to pass in four placebos of five,
+        # by the definition of the number; half of it in few, half as much again in
+        # nearly all. What the whole rule then found is near what was expected.
+        assert whole["expected_to_pass"] == pytest.approx(0.8 * count, abs=0.05 * count)
+        assert half["expected_to_pass"] < 0.45 * count < 0.95 * count < more["expected_to_pass"]
+        assert half["passes_alone"] <= whole["passes_alone"] <= more["passes_alone"]
+        assert more["passes_alone"] >= 0.85 * count and half["passes_alone"] <= 0.6 * count
+        assert abs(whole["passes_alone"] - whole["expected_to_pass"]) <= 0.3 * count
+        assert more["findings"] >= 0.7 * count
+
+
+def test_the_residual_return_says_how_many_decisions_have_a_sensitivity(reach):
+    known = reach["sensitivity"]
+    assert (known["window_sessions"], known["fewest_days"]) == (252, 126)
+    # Every name has 126 sessions of bars before the first one observed.
+    assert known["decisions_with_one"] == known["decisions_counted"] > 0
+    # Fifty names of noise each move with their own mean one for one, give or take.
+    assert 0.7 < known["spread"]["middle"] < 1.3
+    assert known["spread"]["5%"] < known["spread"]["middle"] < known["spread"]["95%"]
+    # On noise with no market in it, taking the market off at a slope changes little.
+    by = {(c["row"], c["horizon"], c["returns"]): c["luck_sd_bp"] for c in reach["cells"]}
+    for (row, horizon, kind), spread in by.items():
+        if kind == "residual":
+            assert spread == pytest.approx(by[row, horizon, "excess"], rel=0.25)
+
+
+def test_the_reach_is_shown_as_text(reach):
+    text = render_reach(reach)
+    assert text.startswith("What the screen could see: library v2, 4 of 4 rows")
+    assert "NOT the declared settings" in text  # 2,000 draws, not the 10,000 declared
+    assert "No edge, p-value or hit rate of any row is read out" in text
+    assert "daily_history_test (feed iex), 450 sessions" in text
+    assert (
+        "less the other names" in text and "less the market at the name's own sensitivity" in text
+    )
+    assert "if 8" in text and "if 48" in text
+    assert "The bar (the cost for every session held): 5.0% a year." in text
+    assert "Planted on the real returns, on placebos" in text and "as one of 8 cells" in text
+    assert len([line for line in text.splitlines() if "1.5" in line]) >= 2
+
+
+def test_too_few_draws_for_the_control_cannot_pass_and_say_so():
+    could = run_history_reach(
+        _noise_source(),
+        library=_rows("r.rev_1w_top"),
+        kinds=("excess",),
+        cells_tried=(5_000,),
+        plants=1,
+        settings=ScreenSettings(flips=500),
+    )
+    # 1 / 501 is the smallest p-value, and 0.1 / 5,000 is asked.
+    for cell in could["cells"]:
+        assert cell["reach"]["5000"] == {
+            "passes_alone_bp": None,
+            "found_4_in_5_bp": None,
+            "passes_alone_a_year_pct": None,
+            "found_4_in_5_a_year_pct": None,
+        }
+    line = could["by_horizon"][0]["found_4_in_5_a_year_pct"]["5000"]
+    assert line == {
+        "cannot_pass": 1,
+        "sharpest_quarter": None,
+        "middle": None,
+        "bluntest_quarter": None,
+    }
+    assert "cannot pass" in render_reach(could)
+    assert all(not record["planted"] for record in could["plants"]["placebos"])
+    assert "cannot pass among 5000 cells" in could["plants"]["placebos"][0]["reason"]
+
+
+def test_the_reach_reads_nothing_a_run_would_not():
+    days = _weekdays(300)
+    frame = _frame(days, _closes(300, 12, seed=2))
+    asked = {"library": _rows("d.above_sma20"), "kinds": ("excess",), "cells_tried": (8,)}
+    with pytest.raises(HistoryScreenError, match=f"nothing from {HOLDOUT_START} on may be read"):
+        run_history_reach(_source(days, frame, last_day=HOLDOUT_START), **asked)
+    with pytest.raises(HistoryScreenError, match="is not declared for a daily history"):
+        run_history_reach(_source(days, frame), **{**asked, "library": V1})
+
+
+def test_the_reach_refuses_what_it_cannot_measure():
+    days = _weekdays(300)
+    source = _source(days, _frame(days, _closes(300, 12, seed=2)))
+    library = _rows("d.above_sma20")
+    with pytest.raises(ValueError, match="the kinds of return are excess, raw, residual"):
+        run_history_reach(source, library=library, kinds=("net",), cells_tried=(8,))
+    with pytest.raises(ValueError, match="the kinds of return are"):
+        run_history_reach(source, library=library, kinds=(), cells_tried=(8,))
+    for cells_tried in ((), (0,), (2.5,)):
+        with pytest.raises(ValueError, match="whole numbers of cells"):
+            run_history_reach(source, library=library, kinds=("excess",), cells_tried=cells_tried)
+    with pytest.raises(ValueError, match="plants cannot be negative"):
+        run_history_reach(source, library=library, kinds=("excess",), cells_tried=(8,), plants=-1)
+    # Handed panels with no sensitivities, the residual return cannot be measured.
+    with pytest.raises(ValueError, match="needs each name's sensitivity"):
+        run_reach(panels={"daily": None}, library=library, kinds=("residual",), cells_tried=(8,))

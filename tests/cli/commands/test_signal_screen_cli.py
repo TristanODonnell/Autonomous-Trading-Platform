@@ -219,3 +219,60 @@ def test_a_v2_run_that_cannot_be_loaded_says_why_and_exits_one(monkeypatch, caps
         assert research_cmd.handle_signal_screen(build_parser().parse_args(_HISTORY)) == 1
         assert f"signal screen: {error}" in capsys.readouterr().out
         assert session.closed
+
+
+def test_reach_hands_the_service_its_options_and_prints_what_could_be_seen(
+    monkeypatch, capsys, tmp_path
+):
+    from autonomous_trading_platform.application.services import (
+        history_screen_service as history_service,
+    )
+    from autonomous_trading_platform.research.signal_screen import reach as reach_module
+    from autonomous_trading_platform.research.signal_screen.libraries import V2
+
+    session = _Session()
+    seen: dict = {}
+    report = {"what": "what the screen could see", "marker": 3}
+
+    def could(given, *, library, kinds, cells_tried, plants, settings, progress):
+        seen["reach"] = (given, library, kinds, cells_tried, plants, settings.flips)
+        progress("reach daily 1/52")
+        return report
+
+    monkeypatch.setattr(research_cmd, "get_session", lambda: session)
+    monkeypatch.setattr(history_service, "history_screen_source", lambda given, **k: "the history")
+    monkeypatch.setattr(history_service, "run_history_reach", could)
+    monkeypatch.setattr(
+        history_service, "run_history_screen", lambda *a, **k: pytest.fail("a result was read")
+    )
+    monkeypatch.setattr(reach_module, "render_reach", lambda given: f"rendered {given['marker']}")
+
+    # Left alone: the declared kinds of return, and the library's own number of cells.
+    output = tmp_path / "reach.json"
+    args = build_parser().parse_args([*_HISTORY, "--reach", "--output", str(output)])
+    assert (args.returns, args.reach_cells, args.plants) == (None, None, 0)
+    assert research_cmd.handle_signal_screen(args) == 0
+    assert seen["reach"] == ("the history", V2, ("excess", "raw"), (416,), 0, 10_000)
+    captured = capsys.readouterr()
+    assert captured.out.strip() == "rendered 3" and "reach daily 1/52" in captured.err
+    assert json.loads(output.read_text(encoding="utf-8")) == report and session.closed
+
+    asked = ["--reach", "--returns", "excess, residual", "--reach-cells", "416,40", "--plants", "6"]
+    args = build_parser().parse_args([*_HISTORY, *asked, "--format", "json"])
+    assert research_cmd.handle_signal_screen(args) == 0
+    assert seen["reach"][2:5] == (("excess", "residual"), (416, 40), 6)
+    assert json.loads(capsys.readouterr().out) == report
+
+
+def test_reach_is_asked_for_on_a_daily_history_and_its_options_go_with_it(monkeypatch, capsys):
+    monkeypatch.setattr(research_cmd, "get_session", lambda: pytest.fail("no session expected"))
+    parse = build_parser().parse_args
+    assert research_cmd.handle_signal_screen(parse([*_RUN, "--reach"])) == 2
+    assert "--reach reads a daily history; library v1 is not run on one" in capsys.readouterr().out
+    for option in (["--returns", "excess"], ["--reach-cells", "40"], ["--plants", "2"]):
+        assert research_cmd.handle_signal_screen(parse([*_HISTORY, *option])) == 2
+        assert "go with --reach" in capsys.readouterr().out
+    assert (
+        research_cmd.handle_signal_screen(parse([*_HISTORY, "--reach", "--reach-cells", "a"])) == 2
+    )
+    assert "--reach-cells is whole numbers" in capsys.readouterr().out

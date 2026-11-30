@@ -369,9 +369,17 @@ class ForwardGrid:
     stale: int
     # Of the measured: holdings in a name that failed before the exit, valued at nothing.
     written_off: int = 0
+    # Less the market's move times the name's own sensitivity to it (``sensitivity.py``);
+    # None where no sensitivity was handed in.
+    residual: np.ndarray | None = None
 
 
-def forward_grid(panel: Panel, horizon: Horizon) -> ForwardGrid:
+def forward_grid(
+    panel: Panel, horizon: Horizon, *, sensitivity: np.ndarray | None = None
+) -> ForwardGrid:
+    """``sensitivity``: one number per place of the grid, how much of the market's move
+    the name of a decision takes (1: all of it, as ``excess`` assumes of every name);
+    NaN where it is not known, and the ``residual`` return is then not measured."""
     columns = []
     stale_total = 0
     written_off = 0
@@ -389,6 +397,11 @@ def forward_grid(panel: Panel, horizon: Horizon) -> ForwardGrid:
     with np.errstate(invalid="ignore", divide="ignore"):
         market = np.where(have, raw, 0.0).sum(axis=2, keepdims=True) / names_with_return
     market = np.where(names_with_return >= MIN_NAMES_FOR_MARKET, market, np.nan)
+    residual = None
+    if sensitivity is not None:
+        if sensitivity.shape != raw.shape:
+            raise ValueError("sensitivity must be one number per place of the grid")
+        residual = raw - sensitivity * market
     return ForwardGrid(
         horizon=horizon,
         raw=raw,
@@ -396,4 +409,5 @@ def forward_grid(panel: Panel, horizon: Horizon) -> ForwardGrid:
         measured=int(have.sum()),
         stale=stale_total,
         written_off=written_off,
+        residual=residual,
     )

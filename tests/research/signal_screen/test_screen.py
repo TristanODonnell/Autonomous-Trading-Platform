@@ -453,3 +453,34 @@ def test_a_library_is_described_before_anything_is_read():
     assert text.splitlines()[0] == "Library planted: 5 rows"
     assert "z10_low_wrong_way" in text and "lower" in text
     assert text.splitlines()[-1] == f"hash {LIBRARY.content_hash()}"
+
+
+def test_the_kinds_of_return_are_the_runs_to_choose(market):
+    only = run_screen(
+        panels={"daily": market["daily"]},
+        library=LIBRARY,
+        settings=ScreenSettings(flips=50, seed=1),
+        horizons={"daily": (Horizon("sessions", 1),)},
+        kinds=("excess",),
+    )
+    assert {cell["returns"] for cell in only["cells"]} == {"excess"}
+    assert only["settings"]["returns"] == ["excess"]
+    # Left alone, a run measures what it always has.
+    both = run_screen(
+        panels={"daily": market["daily"]},
+        library=LIBRARY,
+        settings=ScreenSettings(flips=50, seed=1),
+        horizons={"daily": (Horizon("sessions", 1),)},
+    )
+    assert both["settings"]["returns"] == ["excess", "raw"]
+    assert [c for c in both["cells"] if c["returns"] == "excess"] == only["cells"]
+
+
+def test_a_kind_of_return_no_grid_holds_is_refused(market):
+    asked = {"panels": {"daily": market["daily"]}, "library": LIBRARY}
+    with pytest.raises(ValueError, match="the kinds of return are excess, raw, residual"):
+        run_screen(**asked, kinds=("net",))
+    with pytest.raises(ValueError, match="needs each name's sensitivity"):
+        run_screen(**asked, kinds=("residual",))
+    with pytest.raises(ValueError, match="one number per place"):
+        run_screen(**asked, kinds=("residual",), sensitivity={"daily": np.ones((2, 1, 2))})

@@ -951,6 +951,33 @@ def _register_signal_screen(subparsers) -> None:
         "--flips", type=int, default=None, help="Rehearsal only: fewer draws of luck than declared"
     )
     parser.add_argument("--seed", type=int, default=None, help="Rehearsal only: another seed")
+    parser.add_argument(
+        "--reach",
+        action="store_true",
+        help=(
+            "Work out what the library could see on a daily history, and stop: no edge and "
+            "no p-value of any row is read out"
+        ),
+    )
+    parser.add_argument(
+        "--returns",
+        default=None,
+        help="With --reach: the kinds of return, comma-separated (excess, raw, residual)",
+    )
+    parser.add_argument(
+        "--reach-cells",
+        default=None,
+        help=(
+            "With --reach: the numbers of cells a run might test in all, comma-separated "
+            "(default: this library's own)"
+        ),
+    )
+    parser.add_argument(
+        "--plants",
+        type=int,
+        default=0,
+        help="With --reach: plant a known drift on this many placebo rows and read it by the rule",
+    )
     parser.add_argument("--output", default=None, help="Write the full result as JSON here")
     parser.add_argument("--format", choices=["text", "json"], default="text")
     parser.set_defaults(func=handle_signal_screen)
@@ -1009,6 +1036,32 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
         if not args.dataset_version or not args.universe_timeline:
             print_error("--dataset-version and --universe-timeline are needed to run the screen")
             return 2
+    if not args.reach and (args.returns or args.reach_cells or args.plants):
+        print_error("--returns, --reach-cells and --plants go with --reach")
+        return 2
+    kinds: tuple[str, ...] = ()
+    cells_tried: tuple[int, ...] = ()
+    if args.reach:
+        from autonomous_trading_platform.research.signal_screen.history import HISTORY_HORIZONS
+        from autonomous_trading_platform.research.signal_screen.screen import RETURN_KINDS
+
+        if not on_history:
+            print_error(f"--reach reads a daily history; library {library.name} is not run on one")
+            return 2
+        kinds = tuple(k.strip() for k in (args.returns or ",".join(RETURN_KINDS)).split(","))
+        try:
+            cells_tried = tuple(
+                int(count)
+                for count in (
+                    args.reach_cells.split(",")
+                    if args.reach_cells
+                    # The library as it would be run on these kinds of return.
+                    else [len(library.on_scale("daily")) * len(HISTORY_HORIZONS) * len(kinds)]
+                )
+            )
+        except ValueError:
+            print_error("--reach-cells is whole numbers, comma-separated")
+            return 2
 
     def say(message: str) -> None:
         print(message, file=sys.stderr, flush=True)
@@ -1023,15 +1076,25 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
         if on_history:
             from autonomous_trading_platform.application.services.history_screen_service import (
                 history_screen_source,
+                run_history_reach,
                 run_history_screen,
             )
 
-            report = run_history_screen(
-                history_screen_source(session, daily_history=args.daily_history),
-                library=library,
-                settings=settings,
-                progress=say,
-            )
+            history_source = history_screen_source(session, daily_history=args.daily_history)
+            if args.reach:
+                report = run_history_reach(
+                    history_source,
+                    library=library,
+                    kinds=kinds,
+                    cells_tried=cells_tried,
+                    plants=args.plants,
+                    settings=settings,
+                    progress=say,
+                )
+            else:
+                report = run_history_screen(
+                    history_source, library=library, settings=settings, progress=say
+                )
         else:
             source = signal_screen_source(
                 session,
@@ -1056,6 +1119,10 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
     _emit_artifact_if_requested(payload=report, output=args.output)
     if args.format == "json":
         print_json(report)
+    elif args.reach:
+        from autonomous_trading_platform.research.signal_screen.reach import render_reach
+
+        print(render_reach(report))
     else:
         print(render_report(report))
     return 0
