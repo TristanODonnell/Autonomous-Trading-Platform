@@ -242,6 +242,9 @@ class CellResult:
     # The edge on named groups of sessions only (same convention); None where a group
     # has too few firings.
     group_edges: dict[str, float | None] = field(default_factory=dict)
+    # Every draw of luck (same sign convention), kept only when asked for: what the
+    # screen could see is read from these and from nothing else (``reach.py``).
+    luck: np.ndarray | None = None
 
 
 def screen_cell(
@@ -255,6 +258,7 @@ def screen_cell(
     hold_sessions: int = 0,
     steps: np.ndarray | None = None,
     groups: Mapping[str, np.ndarray] | None = None,
+    keep_luck: bool = False,
 ) -> CellResult:
     """``condition``: 1 where it held, 0 where it did not, NaN where the indicator has
     no value. ``returns``: NaN where not measured. Both sessions-first, same shape.
@@ -262,7 +266,8 @@ def screen_cell(
     many sessions after the entry's the return can reach. ``steps``: the one-session
     returns on the same grid, given only where a return held h sessions is h of them
     added up (every entry a close); luck is then measured per day. ``groups``: named
-    sets of sessions (a True per session) to report the edge on."""
+    sets of sessions (a True per session) to report the edge on. ``keep_luck``: hand
+    back every draw of luck with the result."""
     if condition.shape != returns.shape:
         raise ValueError("condition and returns must be the same shape")
     if steps is not None and steps.shape != returns.shape:
@@ -404,6 +409,7 @@ def screen_cell(
         sessions_apart=apart,
         step_coverage=step_coverage,
         group_edges=group_edges,
+        luck=luck if keep_luck else None,
         **base,
     )
 

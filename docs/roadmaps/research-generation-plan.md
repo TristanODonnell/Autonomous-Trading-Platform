@@ -280,7 +280,72 @@ Key: 🟢 done (shipped; anything left is a follow-up or waits on something else
 Keep this board in step with the boxes: when a box changes in section 3, change its row.
 "Done / open" counts checkboxes.
 
-**Signal screen, stage 2 on a longer history: SIP daily bars from 2016 (opened 2026-11-29; a screen-only exception to the one-feed rule)**
+**Signal screen, library v3: what the screen can see, worked out first (opened 2026-11-29)**
+
+Where this comes from: library v2 on ten years of SIP daily bars read "could not tell"
+at every horizon (section 5). Worked out after that run: a row had to beat the other
+names by about a tenth a year, alone, to pass. The user asked "maybe we have settings
+wrong?" and, shown three changes for a library v3 fixed before it runs, said "yes lets
+do this" (2026-11-29): fewer tests, each with a written reason; returns net of each
+stock's sensitivity to the market; and first, a known edge planted in the real bars, to
+measure the smallest one the screen finds. **New work, opened by that decision; not on
+the plan before it.** It stays inside US equities and the stack as it is (the user's
+steer, stage 2 board point 9).
+
+A plain picture: before weighing anything on a scale, put a known weight on it. If the
+scale cannot show a kilo, nothing it says about a kilo counts. v2 was weighed first and
+the scale checked after.
+
+Reused, unchanged: how an edge and luck are measured, the control over many tests, the
+reader's rules for bars, the reading rule's three tests of a finding, library v2 and its
+result. New: the reach (what a run could see, read from luck's draws alone, with no
+edge and no p-value read out); a third kind of return (the market's move taken off at
+each name's own sensitivity to it, from the past year only); a planted check on
+placebos. Untouched: v2's numbers (the same code path, a test holds it), the 5-minute
+dataset, the pipeline, the gates, the bench, Box A, the feeds, the holdout. Size: two
+new modules and about 30 tests on the laptop, one PR; then one run on B of about ten
+minutes; the library itself comes after, in decisions taken one at a time.
+
+**A correction of mine.** I told the user the target was "seeing 2 to 3% a year". My
+arithmetic from v2's own result says a usual cell will more likely reach 3 to 6%, and 2
+to 3% only the sharpest rows: nine years put a floor under any one test. Row 5 replaces
+that arithmetic with a measurement, before anything is designed to it.
+
+**What is known before row 5**, from v2's own result file (each cell's largest draw plus
+0.84 of luck's width: an upper bound on "found four times in five" as one of 416 cells;
+% a year; sharpest quarter / middle / bluntest quarter of the 52 rows):
+
+| Held | Less the other names | Raw |
+|---|---|---|
+| 1 session | 6.4 / 12.9 / 20.4 | 16.6 / 22.3 / 37.8 |
+| 5 sessions | 5.9 / 10.7 / 14.0 | 16.1 / 21.6 / 29.1 |
+| 10 sessions | 5.0 / 9.2 / 12.3 | 15.3 / 19.9 / 25.2 |
+| 21 sessions | 4.7 / 7.4 / 9.6 | 13.3 / 16.1 / 21.0 |
+
+So as v2 was set, a usual row needed a true edge of 7% to 13% a year over the other
+names to be found four times in five. Twenty cells in place of 416 lower each number by
+about a fifth (the same on made-up prices and by the arithmetic). What the residual
+return takes off the real bars is not known: on made-up prices with a market in them it
+is about three tenths, and the real bars are not made-up prices. Row 5 measures it.
+
+| # | To decide with the user, one at a time | State |
+|---|---|---|
+| 1 | The kind of return v3 reads: less the other names (as v2), less the market at the name's own sensitivity, or both | ⬜ after row 5's numbers |
+| 2 | How many cells, and which rows at which horizons, each with its reason (stage 2 board point 9's candidates; the user's reading notes only when they say) | ⬜ |
+| 3 | What a design has to be able to see before it is run, and what "nothing there" then says | ⬜ after row 5's numbers |
+| 4 | The listed bad days and stretches of the SIP history: how they are left out | ⬜ the rule is fixed (2026-11-29: in code before any later library reads the history) |
+
+| # | Item | State |
+|---|---|---|
+| 1 | Code: the reach (`research/signal_screen/reach.py`; `atp research signal-screen --library v2 --daily-history <version> --reach`, with `--returns`, `--reach-cells`, `--plants`). For every cell: the edge above which it passes the control alone, and the true edge found four times in five, a holding and a year. Read from luck's draws and the seed, so the run that follows holds each cell to exactly that number; no edge, p-value or hit rate is in the report (a test scans every key) | ✅ built 2026-11-29, local, not committed |
+| 2 | Code: the residual return (`sensitivity.py`): each name's slope on the market over the 252 sessions ending on the decision's day (at least 126 of them; else not measured), the market being the members' mean move. Nothing after the day is read (a test changes the future and the past's slopes do not move). In no declared library: only the reach measures it | ✅ built 2026-11-29, local, not committed |
+| 3 | Code: the planted check. A known drift is planted in the returns and read by the whole rule (control, both halves, half the names). On a **placebo** only: a row's firings moved to other names, so the row's own edge is never read out. Not on raw returns (a placebo keeps the row's days, and the days can time the market) | ✅ built 2026-11-29, local, not committed |
+| 4 | Rehearsal on the laptop on made-up prices with a market and a stormy stretch in them: small, then at the real size (time and peak memory against B's ceiling); suite and hooks; commit and push on the user's word; merge and deploy by the user | 🟡 rehearsed 2026-11-29 (`rehearse_reach.py`, rehearsal folder). Small (576 sessions, 50 names, four rows): the shares of the market put in, 0.4 to 1.8, come back 0.44 to 1.60; a drift of the reported size passes in 12 and 14 of 16 placebos where the arithmetic says 12.8. At the real size (2,607 sessions, 736 names, all 52 rows on three kinds of return, declared settings, as 416 / 104 / 40 / 20 cells, 8 rows' placebos): **247 seconds, peak 875 MiB** of B's 3,055; run twice, the same report; a drift of half the reported size passes in 2 of 32 placebos (2.8 expected), of the size in 25 and 23 (25.6), of half as much again in 32 (32.0), and every one that passes is a finding by the whole rule. **The sizes it prints there are of made-up noise and say nothing of the real bars** (v2's real luck was about three and a half times as wide); what carries over is that the machine does what the arithmetic says. **v2 is as it was**: its rehearsal at the real size (`rehearse_longer.py`, declared settings), run again on the changed code, gives the report saved before the change, the same in every field of all 416 cells. Suite, one folder at a time (`suite_reach/`): **6,721 passed, 0 failed** (5 skipped, 1 unexpected pass, 42 deselected; 6,672 before, 49 new cases). Hooks (ruff, format, mypy) pass. Not committed: the user's word |
+| 5 | The reach on B on the real SIP history (go-ahead needed): library v2's 52 rows on the three kinds of return, as one of 416, 104, 40 and 20 cells, placebos planted. Reads the same bars v2 read; nothing from the holdout; no result of any row. Numbers into section 5 | ⬜ |
+| 6 | The leave-out of the listed days and stretches, in code (own PR), before row 7 | ⬜ |
+| 7 | Library v3 declared (after decisions 1 to 3), rehearsed, run on a go-ahead | ⬜ |
+
+**Signal screen, stage 2 on a longer history: SIP daily bars from 2016 (done 2026-11-30 UTC: pulled and run on B, 416 cells tested, 0 pass, "could not tell" at every horizon, the last word for library v2; opened 2026-11-29; a screen-only exception to the one-feed rule)**
 
 Where this comes from: stage 2 read "not enough data" at every horizon, and the reading
 rule sends that outcome to the feed question (SIP daily bars, a longer history). A
@@ -315,12 +380,12 @@ decided then, not here.
 
 | # | Item | State |
 |---|---|---|
-| 1 | Code: `--feed` on `atp datasets build-daily-history`, reaching the provider call; the default stays the feed the platform trades on; the exception written in the pull's docstring and under D1; the printed report names the feed | 🟡 built locally 2026-11-29, not committed. `--feed iex\|sip`; before this the service's feed was a label only and never reached the provider call, now the feed named is the feed asked and the feed stored (a test holds the three together). With no feed named nothing changes. The report's "Bars" line names the feed, and says in capitals when it is not the feed the platform trades on |
-| 2 | Code for rows 2 and 3 above, if they need any | 🟡 built locally 2026-11-29, not committed. The rule (`reading_history.py`) is told the feed of the bars and the feed traded (the screen's service reads the second from the setting live ingestion uses); a row says whether it reads volume, off its indicators, outside what the library's hash covers (v1's and v2's hashes are unchanged; a test checks the hand-kept list of indicators by changing only the volume). 15 new tests (8 on the rule, 2 on the library, 5 on the screen's service), and 5 more on row 1 (4 on the pull, 1 on the command) |
+| 1 | Code: `--feed` on `atp datasets build-daily-history`, reaching the provider call; the default stays the feed the platform trades on; the exception written in the pull's docstring and under D1; the printed report names the feed | ✅ merged as PR #215 (`00a8ece92`). `--feed iex\|sip`; before this the service's feed was a label only and never reached the provider call, now the feed named is the feed asked and the feed stored (a test holds the three together). With no feed named nothing changes. The report's "Bars" line names the feed, and says in capitals when it is not the feed the platform trades on |
+| 2 | Code for rows 2 and 3 above, if they need any | ✅ merged as PR #215 (`00a8ece92`). The rule (`reading_history.py`) is told the feed of the bars and the feed traded (the screen's service reads the second from the setting live ingestion uses); a row says whether it reads volume, off its indicators, outside what the library's hash covers (v1's and v2's hashes are unchanged; a test checks the hand-kept list of indicators by changing only the volume). 15 new tests (8 on the rule, 2 on the library, 5 on the screen's service), and 5 more on row 1 (4 on the pull, 1 on the command) |
 | 3 | Rehearsal on the laptop at the new size (made-up prices, 736 names, 2,607 sessions): time and peak memory against B's ceiling | ✅ 2026-11-29, declared settings, bars labelled sip on a platform that trades on iex (`rehearse_longer.py`, rehearsal folder). **Noise: 137 s, peak 686 MiB**, 416 of 416 cells tested, 0 pass (smallest p 0.0033), 471 blocks, all four horizons "nothing there". At the IEX size the laptop took 385 MiB and B 584, so about 1.0 to 1.1 GiB on B against 3,055 (my estimate). Luck reaches 0.65, 2.78, 5.22 and 9.28 bp, 0.71 of the IEX-size rehearsal's: what the square root of 1.95 times the sessions gives, on made-up prices. **With 6 bp planted after a day of high volume: 26 cells pass, all 26 on rows that read volume; 17 findings wait for the feed, none is a candidate**, and the horizons read "nothing there" for what can be built |
-| 4 | Suite and hooks; commit and push on the user's word; merge and deploy by the user | 🟡 suite and hooks done 2026-11-29: **6,672 passed, 0 failed** (5 skipped, 1 unexpected pass and 42 deselected, as before), in 25 pieces on the laptop; 6,651 at the last full run, and the 21 more are this change's 20 and the one PR #214 added. ruff, ruff format and mypy clean. Not committed: waits for the user's word. One thing kept as it is and written here so it is not hidden: the rule knows the longer history by its feed's name (`sip`), not by its length, so a later SIP pull over a shorter window would also print "the last word" |
-| 5 | The pull on B: plan, then pull (go-ahead needed). Its report to the user before any screen, names that stopped trading between 2016 and 2020 first | ⬜ |
-| 6 | The run on B (go-ahead needed); results into section 5 | ⬜ |
+| 4 | Suite and hooks; commit and push on the user's word; merge and deploy by the user | ✅ suite and hooks done 2026-11-29: **6,672 passed, 0 failed** (5 skipped, 1 unexpected pass and 42 deselected, as before), in 25 pieces on the laptop; 6,651 at the last full run, and the 21 more are this change's 20 and the one PR #214 added. ruff, ruff format and mypy clean. Committed and pushed on the user's word (`63f5c335e` code, `4803faf4d` plan), merged by the user as **PR #215 (`00a8ece92`)**, on A and B, verified 2026-11-30 02:04 UTC (B: checkout clean, image built from the merge, job lock free, 3,103 MiB available; A: app healthy, scheduler running, both from the merge). One thing kept as it is and written here so it is not hidden: the rule knows the longer history by its feed's name (`sip`), not by its length, so a later SIP pull over a shorter window would also print "the last word" |
+| 5 | The pull on B: plan, then pull (go-ahead needed). Its report to the user before any screen, names that stopped trading between 2016 and 2020 first | ✅ 2026-11-30 02:06 UTC on the user's go-ahead ("Plan, then pull"): exit 0 in 162 seconds, `daily_history_20261130T020905Z_42a94959`, 734 of 736 tickers, 2,355 observed sessions from 2017-01-03, 99.60% of member days with a bar. IEX's thin sessions are gone. **Wrong in the new years:** 13 name-days with a wrong adjusted price on spin-offs and mergers (seven large: DWDP, ARNC, TGNA, APTV, UTX, EQT, AIV), IR carrying another company's prices for about 705 sessions, 0.40% of member days with no bar (DOW none at all, not explained), KORS counted twice. Brought to the user before any screen: **"Run as it stands"**, and a cell that passes is not a finding until it also passes with those left out. Section 5, "The SIP pull" |
+| 6 | The run on B (go-ahead needed); results into section 5 | ✅ ran 2026-11-30 02:21 UTC on the user's go-ahead ("Run as it stands"; exit 0, 131 seconds, peak about 1,057 MiB of 3,055): **416 of 416 cells tested, 0 pass; "could not tell" at every horizon.** By the rule of 2026-11-29 that is the last word for library v2. Luck reaches 3.1, 14.0, 25.6 and 46.1 bp against bars of 2, 10, 20 and 42: no sharper than the IEX run, against my arithmetic, because the added years hold 2020 (44% of all squared market moves in the nine years). Section 5, "The signal screen, library v2, on the SIP daily history" |
 
 **Signal screen, stage 2 (done 2026-11-30 UTC: built, rehearsed, the engine repaired, pulled and run on B; 416 cells tested, 0 pass, "not enough data" at every horizon, section 5; decided 2026-11-27, the engine repaired 2026-11-27 after the rehearsal and its last checks done 2026-11-28, see "The rehearsal on noise"; the reading rule amended and the coded rows confirmed by the user 2026-11-28; merged as PR #213)**
 
@@ -764,6 +829,20 @@ Put back to the user (one at a time, before any stage 2 bar is read):
    seen only on SIP can be traded only with SIP live (the paid plan), so this is also
    the question of what that plan would buy. New work, not started; with the user,
    after the longer daily run (my recommendation for the order).
+9. **G10's options start inside US equities and the stack as it is** (the user,
+   2026-11-29: "us equities our current setup i dont believe we just give up that fast
+   there has to be some other modification we can do as we go"). A "nothing there" from
+   library v2 would be a reading of 52 price-and-volume rules, each taken alone and
+   averaged over every day (counted from the library: 40 rows on one name, 12 that rank
+   names); it is not a reading of US equities. **Not tested by v2:** the overnight move
+   apart from the session's (the daily pull keeps no open; roadmap section 10); the days
+   around earnings (needs dates; roadmap lever 5); a rule conditioned on the market's
+   state (the platform has a regime join); ranking inside a sector; several weak rows
+   combined into one score (roadmap lever 3). Candidates for a library v3, each with a
+   written reason, declared before it is run and counted, because every analysis of the
+   same history is another look at it (roadmap section 7). Not decided, nothing started:
+   weighed with the user at G10, after the longer daily run. The order is mine:
+   overnight, earnings, market state, sector, combining.
 
 **Signal screen, stage 1 (done 2026-11-27: built, run, no findings; added 2026-11-27)**
 
@@ -7422,3 +7501,187 @@ March 2020.
 longer SIP daily history as a written exception to the one-feed rule; the simulations
 and Box A stay on IEX. The work is on the top board ("Signal screen, stage 2 on a longer
 history"), with why it cannot reach the simulations.
+
+### The SIP pull: daily bars from 2016 (2026-11-30 UTC, `feed=sip`)
+
+On B, through `worker_job.sh`, on the merge commit of PR #215 (`00a8ece92`), on the
+user's go-ahead ("Plan, then pull"). `atp datasets build-daily-history --start 2016-01-04
+--end 2026-05-15 --feed sip`. With `--plan`: 736 tickers, 171 look-up days. With
+`--enforce`: 02:06:26 to 02:09:08 UTC, exit 0, 162 seconds, 342 requests, no warning in
+the log. Dataset **`daily_history_20261130T020905Z_42a94959`** (content hash
+`db3506835f31…`); its report in
+`artifacts/signal_screen/daily_history_build_sip_20261130T020555Z.json`, the log in
+`~/rehearsals/daily_history_sip_20261130T020555Z/`. Copies of the report and of the two
+read-only looks at the file (`look_sip_history.py`, `look_sip_history_2.py`, with what
+they printed) are in the laptop's rehearsal folder, `b_pull_sip/` (not tracked).
+
+**What it holds.** 1,704,287 rows for 734 of 736 tickers over 2,607 sessions; nothing
+from the holdout. 1,700,515 rows have trades. The screen observes 2,355 sessions, from
+2017-01-03 (252 before it warm the indicators up); the halves meet at 2021-09-03 /
+2021-09-07. Of 1,315,030 member days, 1,309,710 have a traded bar (99.60%; the IEX pull
+99.90%): 98.1% in 2016, 99.2% in 2017, 99.8% to 99.9% in every year after.
+
+**Better than the IEX pull.** No thin session: the fewest members with a bar in any
+session is 492 (154 on IEX), and no observed session is under 499. 2024-12-23, whose
+IEX closes are wrong, is a usual day here (the middle name's volume 0.89 of its usual),
+and so is 2025-03-10. Two sessions are still built from a sliver of trading, as the SIP
+check found: 2021-10-25 and 2022-03-08 (volume 0.14 of usual, trade count 0.001 to
+0.002 of usual). The three named failures agree with the bars. Of the 115 names whose
+bars end early, none outside the named three falls like a failure while a member: the
+largest falls belong to names that had left the index years before (BBBY, MNK, ENDP,
+FTR) and to RTN, whose last 21 sessions are March 2020 (-41.9%, to the day before it
+merged into UTX).
+
+**Wrong in the new years** (found by the looks, not by the report's averages):
+
+| Found | Size | Does a counted decision read it |
+|---|---|---|
+| **An adjusted price that is wrong, on a spin-off, a merger or a reverse split.** The seven large ones, the day's move adjusted / as traded: DWDP 2019-06-03 +149.3% / +149.3% (asked as of the day before, the 1-for-3 reverse split is left in); ARNC 2020-04-01 -89.2% / -56.9%; TGNA 2017-06-01 -78.4% / -35.3%; APTV 2017-12-05 -71.6% / -14.9%; UTX 2020-04-03 -71.0% / -41.9%; EQT 2018-11-13 -57.1% / -46.4%; AIV 2020-11-03 +51.3% / -16.1%. In five of them the adjusted move is further from zero than the move as traded, which an adjustment for something handed to the holder cannot be | 7 name-days | Yes: each is inside the return of up to 21 decisions on that name |
+| The same, smaller (5 to 12 points off, by my reading of what the holder was handed): AIV 2020-12-15 +16.1% / -87.5%; KDP 2018-07-10 +11.5% / -82.1%; FTI 2021-02-16 +12.0% / -21.5%; MMM 2024-04-01 +10.5% / -11.4%; FTV 2025-06-30 +8.7% / -27.2%; IR 2020-03-02 -11.7% / 0.0% | 6 name-days | Yes |
+| **Another company's prices under a member's ticker.** IR from 2017-05-12 to 2020-03-02 is Gardner Denver (21 to 37 as traded), which took the ticker in March 2020; the member then was Ingersoll-Rand (55 to 133; its bars are under TT, a member from 2020-03-03). DD to 2017-08-31 is Dow Chemical's price (49.93, 66.65), not the old DuPont's. ARNC from 2020-04-01 is the new Arconic, three member days | about 705, 167 and 3 observed sessions | Yes: a real company's returns, but not the member's |
+| **Member days with no bar**: the provider does not follow these back through a change of ticker. All of AABA's (Yahoo, 367) and WYND's (Wyndham, 606); APTV before 2017-11-17 (474); BHGE before 2017-07-05 (378); IR before 2017-05-12 (342); FTI before 2017-01-17 (261); ARNC before 2016-11-01 (210); XL before 2016-07-25 (140); SNDK's first spell (90); UAA before 2016-04-08. **DOW has no bars at all** (2,211 member days in two spells), though it was asked as of 2026-05-15 like 500 others and the IEX pull holds its bars: not explained. CCEP has none either (the membership file lists the company as CCE too, which has bars) | 5,320 member days, 0.40% | Not read: the universe is one to four names short of about 505, one (DOW) from 2019 on |
+| **One company counted twice**: KORS and CPRI are one series and the membership file has both as members until 2018-09-18 | 430 observed sessions | Twice |
+| An adjusted series a thousand times the price as traded (PARA) or sixty times (POM), the same through the series | 2 tickers | No return changes; every row of v2 reads ratios |
+| 41 spells whose bars start late (new listings and spin-offs for the most part) | | Their slow rows fire late |
+
+**My estimate of it on a cell** (arithmetic, not a measurement): the thirteen name-days
+are among 1,187,024 a counted decision can hold, and carry about 1% of all the squared
+movement. A row that fires on a fifth of decisions or more: under 1 bp at any horizon.
+A row that fires on 1% to 5% of decisions (the crossings, the far z-scores), at 21
+sessions, if it fired on one of those names in those weeks: a few bp, against bars of
+2, 10, 20 and 42 bp. A horizon's reading rests on the middle cell and does not move. A
+pass in a rarely firing row could be one of these days.
+
+**Decided by the user 2026-11-29, before the run: "Run as it stands"**, with one rule
+fixed with it: **a cell that passes is not a finding until it also passes with the days
+and stretches in the table left out** (decisions on those tickers whose return holds a
+listed day; IR, DD and ARNC in their stretches; KORS while CPRI is a member). The rule
+can only take findings away. The leave-out is built in code before any later library
+reads this history, and at once if a cell passes. Not taken: cleaning first (about half
+a day: code, tests, one more PR and deploy). Not done: asking the provider again for DOW
+(two requests would say why).
+
+### The signal screen, library v2, on the SIP daily history (2026-11-30 UTC, `feed=sip`)
+
+G10's fourth measurement, and by the user's rule of 2026-11-29 the last one for library
+v2 (top board, "Signal screen, stage 2 on a longer history"). On B, through
+`worker_job.sh`, on the merge commit of PR #215 (`00a8ece92`), on the user's go-ahead
+("Run as it stands"): `atp research signal-screen --library v2 --daily-history
+daily_history_20261130T020905Z_42a94959`. 02:21:04 to 02:23:15 UTC, exit 0, 131
+seconds, peak about 1,057 MiB of the 3,055 MiB ceiling (26 samples). Library v2 (hash
+`f9097c0d1930…`, 52 of 52 rows) with the declared settings (10,000 sign flips of 471
+blocks of 5 sessions, seed 20261127, 10% false discovery rate, 2 bp round trip). Result
+file `artifacts/signal_screen/stage2_v2_sip_20261130T022104Z.json`, the log in
+`~/rehearsals/signal_screen_sip_20261130T022104Z/`; copies, and the third look, in the
+laptop's rehearsal folder (`b_run_sip/`, `b_pull_sip/`; not tracked). The library, the
+engine, the reading rule and the list of days above were fixed before the run.
+
+What was read: 2,355 sessions, 2017-01-03 to 2026-05-15, 734 names, 1,700,515 bars
+(3,772 without trades not read); nothing from 2026-05-18 on. A row fires on 12,961 to
+708,868 decisions at one session, 1.93 times the IEX run's (the middle row).
+
+**Result: 416 of 416 cells tested, 0 pass.** The smallest p-value is 0.0045; passing
+alone takes about 0.00024 (10% over 416 cells). 11 cells are under 0.05 (2.6%) and 2
+under 0.01 (0.5%): fewer than independent noise gives.
+
+| Horizon | Luck reaches (bp): this run / the IEX run | Bar (bp) | Above every draw (bp) | Largest edge of a row that predicts higher: less the other names / raw (bp) | Reads |
+|---|---|---|---|---|---|
+| 1 session | 3.12 / 2.96 | 2 | 5.50 | +2.16 / +1.89 | could not tell |
+| 5 sessions | 13.97 / 13.47 | 10 | 23.96 | +7.92 / +15.94 | could not tell |
+| 10 sessions | 25.59 / 23.86 | 20 | 44.26 | +7.64 / +18.83 | could not tell |
+| 21 sessions | 46.11 / 42.50 | 42 | 82.00 | +20.49 / +80.44 | could not tell |
+
+**Read by the rule: no findings, and "could not tell" at every horizon.** Luck's upper
+end reaches the cost for every session held at all four, on the longer history. By the
+amendment of 2026-11-29 that is the last word for library v2: it could not tell, which
+is not "nothing there"; no more history is pulled for it; the roadmap's other levers are
+weighed with the user. No cell passes, so the rule fixed before the run (a pass counts
+only if it holds with the listed days left out) has nothing to check. No finding waits
+for the feed.
+
+**The longer history did not make the screen sharper, and my arithmetic said it would.**
+I wrote (section "The signal screen, library v2, on the daily history", and "The SIP
+check") that 1.95 times the sessions would bring luck to about 2.1, 9.6, 17.1 and 30.4
+bp, under the bar at 5, 10 and 21 sessions. It reaches 3.1, 14.0, 25.6 and 46.1. The
+arithmetic took the added years to be as noisy as the ones already held, with a caution
+about March 2020 that it did not put a number on. Measured after the run:
+
+| Each cell's luck, this run over the IEX run (middle of the 52 rows) | 1 session | 5 | 10 | 21 |
+|---|---|---|---|---|
+| The return less the other names | 0.83 | 0.82 | 0.84 | 0.86 |
+| The raw return | 1.10 | 1.11 | 1.19 | 1.09 |
+
+(the square root of the sessions gives 0.72.) And from the bars (`look_sip_history_3.py`,
+read-only; "market": the mean of the members' daily returns; "spread": how far apart the
+members are on a day; it counts from 2017-01-04, one session fewer than the screen):
+
+| Year | Sessions | The market's day (bp, s.d.) | Share of all squared market moves | The spread on a usual day (bp) | Share of all the spread |
+|---|---|---|---|---|---|
+| 2017 | 250 | 46 | 1.5% | 137 | 6.2% |
+| 2018 | 251 | 99 | 7.3% | 155 | 8.0% |
+| 2019 | 252 | 81 | 4.9% | 148 | 7.3% |
+| **2020** | 253 | **244** | **44.1%** | **253** | **21.4%** |
+| 2021 | 252 | 87 | 5.6% | 163 | 8.9% |
+| 2022 | 251 | 147 | 15.9% | 187 | 11.7% |
+| 2023 | 250 | 91 | 6.1% | 164 | 8.9% |
+| 2024 | 252 | 73 | 3.9% | 167 | 9.4% |
+| 2025 | 250 | 110 | 8.8% | 187 | 11.6% |
+| 2026 | 93 | 81 | 1.8% | 229 | 6.5% |
+
+The 48 sessions from 2020-02-24 to 2020-04-30, 2.0% of those observed, carry 32.0% of
+the squared market moves and 10.3% of the spread; the ten largest market days carry
+23.9% (eight of them in March and April 2020). The first half of the observed window
+has 1.6 times the second half's market movement a day and the same spread (0.97). So a
+raw return is measured against a market that moved far more in the added years, and a
+return less the other names gains less than the sessions promise. My reading of the
+second: a row picks names that move together, so its return less the others still holds
+a share of the market's move. The thirteen name-days with a wrong adjusted price carry
+0.56% of the spread: they are not what limits the run.
+
+**Seen in the result and not findings**: none passed the control, and each was noticed
+after the run.
+
+- The eleven smallest p-values all belong to rows that predict a lower return after a
+  name is stretched high (its 10- or 20-session z-score over 1.5 or 2.0, its RSI high):
+  one idea seen through related rows. The largest: z-score of 10 sessions over 2.0, 5.09
+  bp less the other names over the next session (p 0.0045), 9.66 bp raw (p 0.0061).
+- The rows that rank by momentum show nothing. Twelve-month winners: +6.6 bp less the
+  other names over 21 sessions (p 0.41), -25.4 in the first half and +39.4 in the
+  second. On the IEX window the same cell read +40.0 (p 0.13).
+- The week's losers (bottom fifth by the 5-session return) have the largest edge of a
+  row that predicts higher on the return less the other names: +7.9 bp over 5 sessions
+  (p 0.11) and +20.5 over 21 (p 0.12), positive in both halves.
+- The names with the highest 60-session volatility, declared to do worse, did better
+  than the others by 39.9 bp over 21 sessions, in both halves (47.9 and 31.0). The
+  declared direction was wrong for these years; a market that rose pays the names that
+  move most with it (my reading). A question for a later library, not evidence.
+
+**For G10.**
+- Library v2 is finished. Ten years of daily bars for every member of the index, 52
+  rules of price and volume, four horizons: no finding, and the screen could not have
+  told a tradeable edge from luck at any of them.
+- More sessions is not what the screen lacks. A fiftieth of the sessions carries a
+  third of the market's movement. A return measured less the market's move scaled by
+  the name's own sensitivity to it, or scaled by the name's own volatility, would take
+  much of that out; that is a change to the measure, to be declared for a later library
+  and tried on noise first, not applied to v2 (mine, not decided, not started).
+- **What the screen could have seen, by the year** (worked out after the run, when the
+  user asked "maybe we have settings wrong?"; the holding period's bp times the periods
+  in a year). At the middle cell luck reaches 7.9%, 7.0%, 6.4% and 5.5% a year (1, 5, 10
+  and 21 sessions), the bar is 5.0%, and passing alone takes 13.9%, 12.1%, 11.2% and
+  9.8%. On the return less the other names the middle cell's luck is 5.6%, 4.7%, 3.8%
+  and 3.2% a year and the sharpest quarter of cells 2.6% to 2.0%; on the raw return the
+  middle is 10.5% to 7.3%. Nothing is broken: on made-up prices a planted edge is found
+  and noise passes nothing. But as set, the screen sees only a rule that, alone, beats
+  the other names by about 10% a year; an edge of 1% to 4% a year, the size usually
+  written up for one rule on large names (my reading, not checked here), is under it. I
+  did not put it in these terms before the run. Three choices make it so: 416 cells
+  under one control, returns that hold the market's move, and each row taken alone.
+  None is changed for v2: loosening after the result is how the baseline's survivors
+  came about. For a later library, declared first: fewer cells, each with a written
+  reason; the sharper measure; and before any run, the smallest planted edge the screen
+  finds on the real bars, so its reach is known before it is trusted.
+- Before any later library reads this history: the leave-out for the listed days and
+  stretches, in code; and why DOW has no bars.
+- The candidates of point 9 (stage 2 board): the overnight move, the days around
+  earnings, the market's state, ranking inside a sector, weak rows combined.

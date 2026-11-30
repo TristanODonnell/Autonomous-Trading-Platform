@@ -1,5 +1,7 @@
 """Loads what the stage 2 signal screen reads and runs it
-(``atp research signal-screen --library v2 --daily-history <version>``).
+(``atp research signal-screen --library v2 --daily-history <version>``), or works out
+what it could see there without reading any result (the same command with ``--reach``;
+``research/signal_screen/reach.py``).
 
 Stage 1 (``signal_screen_service.py``) reads the 24-month 5-minute dataset and the
 universe timeline. This reads a long daily history and the index members on each date,
@@ -47,10 +49,19 @@ from autonomous_trading_platform.research.signal_screen.history import (
 )
 from autonomous_trading_platform.research.signal_screen.libraries import RUNS_ON
 from autonomous_trading_platform.research.signal_screen.library import Library
+from autonomous_trading_platform.research.signal_screen.panel import Panel, Scale
+from autonomous_trading_platform.research.signal_screen.reach import run_reach
 from autonomous_trading_platform.research.signal_screen.reading_history import (
     read_history_into_g10,
 )
 from autonomous_trading_platform.research.signal_screen.screen import ScreenSettings, run_screen
+from autonomous_trading_platform.research.signal_screen.sensitivity import (
+    MIN_DAYS,
+    WINDOW,
+    daily_moves,
+    market_sensitivity,
+    sensitivity_grid,
+)
 
 Spells = Mapping[str, Sequence[tuple[date, date | None]]]
 
@@ -108,14 +119,29 @@ def history_screen_source(
     )
 
 
-def run_history_screen(
+@dataclass(frozen=True)
+class _Loaded:
+    """A daily history laid out as the screen reads it."""
+
+    panel: Panel
+    sessions: list[date]
+    # Sessions before the first one observed: the library's slowest reading.
+    warmup: int
+    names: list[NameBars]
+    in_force: np.ndarray
+    without_bars: list[str]
+    bars_not_read: int
+    # The two halves of the observed sessions.
+    groups: dict[str, np.ndarray]
+
+
+def _load(
     source: HistoryScreenSource,
     *,
     library: Library,
-    settings: ScreenSettings | None = None,
-    progress: Callable[[str], None] | None = None,
-    failures: Mapping[str, date] = FAILURES,
-) -> dict[str, Any]:
+    progress: Callable[[str], None] | None,
+    failures: Mapping[str, date],
+) -> _Loaded:
     history = source.history
     if RUNS_ON.get(library.name) != "daily_history":
         raise HistoryScreenError(
@@ -175,26 +201,30 @@ def run_history_screen(
     panel = build_history_panel(
         names=names, sessions=sessions, first_observed=warmup, in_force=in_force
     )
-    observed = sessions[warmup:]
-    groups = halves(len(observed))
-
-    report = run_screen(
-        panels={"daily": panel},
-        library=library,
-        groups=groups,
-        settings=settings,
-        horizons={"daily": HISTORY_HORIZONS},
-        progress=progress,
-        # The rule is told which feed the bars came from and which the platform trades on.
-        read=partial(
-            read_history_into_g10, history_feed=history.feed, traded_feed=source.traded_feed
-        ),
+    return _Loaded(
+        panel=panel,
+        sessions=sessions,
+        warmup=warmup,
+        names=names,
+        in_force=in_force,
+        without_bars=without_bars,
+        bars_not_read=bars_not_read,
+        groups=halves(len(sessions) - warmup),
     )
+
+
+def _source_facts(
+    source: HistoryScreenSource, loaded: _Loaded, failures: Mapping[str, date]
+) -> dict[str, Any]:
+    """What was read, for the report of a run or of what one could see."""
+    history, panel, sessions, warmup = source.history, loaded.panel, loaded.sessions, loaded.warmup
+    names, groups = loaded.names, loaded.groups
+    observed = sessions[warmup:]
     # Decisions counted per session: members with a bar that day and one the day after.
     counted = np.isfinite(panel.grid([np.ones(len(made)) for made in panel.decisions])).sum(
         axis=(1, 2)
     )
-    report["source"] = {
+    return {
         "dataset_version": history.dataset_version_id,
         "content_hash": history.content_hash,
         "feed": history.feed,
@@ -216,7 +246,7 @@ def run_history_screen(
         },
         "holdout_start": HOLDOUT_START.isoformat(),
         "names": len(names),
-        "names_without_bars": sorted(without_bars),
+        "names_without_bars": sorted(loaded.without_bars),
         "names_counted_per_session": {
             "fewest": int(counted.min()),
             "middle": float(np.median(counted)),
@@ -224,7 +254,7 @@ def run_history_screen(
         },
         "bars_read": int(sum(len(name) for name in names)),
         # Bars on days that are not sessions, with no trades, or with no price.
-        "bars_not_read": int(bars_not_read),
+        "bars_not_read": int(loaded.bars_not_read),
         "entry": "the name's close on the session after the decision's",
         # A holding still open after one of these days is valued at nothing.
         "failures": {
@@ -233,4 +263,91 @@ def run_history_screen(
             if name.worthless_after is not None
         },
     }
+
+
+def run_history_screen(
+    source: HistoryScreenSource,
+    *,
+    library: Library,
+    settings: ScreenSettings | None = None,
+    progress: Callable[[str], None] | None = None,
+    failures: Mapping[str, date] = FAILURES,
+) -> dict[str, Any]:
+    loaded = _load(source, library=library, progress=progress, failures=failures)
+    report = run_screen(
+        panels={"daily": loaded.panel},
+        library=library,
+        groups=loaded.groups,
+        settings=settings,
+        horizons={"daily": HISTORY_HORIZONS},
+        progress=progress,
+        # The rule is told which feed the bars came from and which the platform trades on.
+        read=partial(
+            read_history_into_g10,
+            history_feed=source.history.feed,
+            traded_feed=source.traded_feed,
+        ),
+    )
+    report["source"] = _source_facts(source, loaded, failures)
+    return report
+
+
+def run_history_reach(
+    source: HistoryScreenSource,
+    *,
+    library: Library,
+    kinds: Sequence[str],
+    cells_tried: Sequence[int],
+    plants: int = 0,
+    settings: ScreenSettings | None = None,
+    progress: Callable[[str], None] | None = None,
+    failures: Mapping[str, date] = FAILURES,
+) -> dict[str, Any]:
+    """What ``library`` could see on the history, on each of ``kinds`` of return, if the
+    run tested each of ``cells_tried`` cells in all; with ``plants`` placebos planted
+    on. No edge and no p-value of any row is in what comes back (``reach.py``). The
+    same history, sessions, names and halves as :func:`run_history_screen` reads."""
+    loaded = _load(source, library=library, progress=progress, failures=failures)
+    sensitivity: dict[Scale, np.ndarray] | None = None
+    known: dict[str, Any] | None = None
+    if "residual" in kinds:
+        if progress is not None:
+            progress("each name's sensitivity to the market")
+        slopes = market_sensitivity(
+            daily_moves(loaded.names, len(loaded.sessions)), loaded.in_force
+        )
+        grid = sensitivity_grid(slopes, loaded.warmup)
+        sensitivity = {"daily": grid}
+        # Of the decisions counted, how many have one, and how far the names differ.
+        counted = np.isfinite(
+            loaded.panel.grid([np.ones(len(made)) for made in loaded.panel.decisions])
+        )
+        have = grid[counted & np.isfinite(grid)]
+        quarters = np.percentile(have, [5, 25, 50, 75, 95]) if len(have) else [np.nan] * 5
+        known = {
+            "window_sessions": WINDOW,
+            "fewest_days": MIN_DAYS,
+            "decisions_counted": int(counted.sum()),
+            "decisions_with_one": int(len(have)),
+            "spread": {
+                label: round(float(value), 3)
+                for label, value in zip(
+                    ("5%", "25%", "middle", "75%", "95%"), quarters, strict=True
+                )
+            },
+        }
+    report = run_reach(
+        panels={"daily": loaded.panel},
+        library=library,
+        kinds=kinds,
+        cells_tried=cells_tried,
+        groups=loaded.groups,
+        settings=settings,
+        horizons={"daily": HISTORY_HORIZONS},
+        sensitivity=sensitivity,
+        plants=plants,
+        progress=progress,
+    )
+    report["source"] = _source_facts(source, loaded, failures)
+    report["sensitivity"] = known
     return report
