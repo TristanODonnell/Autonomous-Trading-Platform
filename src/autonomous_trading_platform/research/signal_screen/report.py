@@ -55,6 +55,24 @@ def describe_library(described: Mapping[str, Any]) -> str:
     return "\n".join(out)
 
 
+def left_out_lines(source: Mapping[str, Any]) -> list[str]:
+    """What a long daily history left out for bars the provider has wrong
+    (``history.LEFT_OUT``), in a line; the entries are in the JSON form. Nothing for a
+    source that has no such list (5-minute bars, a report from before there was one)."""
+    left_out = source.get("left_out")
+    if not left_out:
+        return []
+    names = left_out["by_name"]
+    if not names:
+        return ["Left out for bars the provider has wrong: nothing (no listed bar is read)."]
+    return [
+        f"Left out for bars the provider has wrong: {left_out['decisions_not_counted']:,} "
+        f"decisions ({left_out['share_of_decisions']:.2%}) of {len(names)} names "
+        f"({', '.join(names)}), each from {left_out['sessions_before']} sessions before a "
+        "listed bar until no look-back reads it."
+    ]
+
+
 def _standing(cell: Mapping[str, Any]) -> str:
     if cell.get("waits_for_feed"):
         return "a finding on volume the platform's feed does not carry: waits for the feed"
@@ -170,6 +188,7 @@ def render_report(report: Mapping[str, Any]) -> str:
                 f"NOT THE FEED THE PLATFORM TRADES ON ({traded}): a screen-only exception to "
                 "the one-feed rule. A finding on a row that reads volume waits for the feed."
             )
+        out += left_out_lines(source)
     out += [
         f"{summary['tested']} of {summary['cells']} cells tested; {summary['passed']} pass "
         f"at a {settings['q']:.0%} false discovery rate "

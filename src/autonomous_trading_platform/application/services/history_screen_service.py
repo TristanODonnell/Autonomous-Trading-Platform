@@ -13,7 +13,11 @@ by the rules fixed with the user on 2026-11-27 (``research/signal_screen/history
 - one observed window for every row: the sessions after the library's slowest reading
   has its first value. A row that could be read sooner is not, on purpose: its luck is
   then measured on the same days as its edge, whatever the market did before them;
-- the two halves of the observed sessions, which a finding has to show on.
+- the two halves of the observed sessions, which a finding has to show on;
+- not the names whose bars the provider has wrong, while a decision could read one of
+  those bars (``history.LEFT_OUT``, added with the user on 2026-11-30). There is no
+  switch for it: every run and every reach reads the history this way, and the report
+  says what was left out.
 
 **The holdout is not read.** A history whose window reaches ``HOLDOUT_START``, or that
 holds a bar dated there, stops the run. Returns that would end after the history's last
@@ -41,10 +45,14 @@ from autonomous_trading_platform.research.signal_screen.bars import NameBars
 from autonomous_trading_platform.research.signal_screen.history import (
     FAILURES,
     HISTORY_HORIZONS,
+    LEFT_OUT,
     HistoryBarsError,
+    LeftOut,
+    LeftOutSpan,
     build_history_bars,
     build_history_panel,
     halves,
+    left_out_sessions,
     members_in_force,
 )
 from autonomous_trading_platform.research.signal_screen.libraries import MEASURED_ONLY, RUNS_ON
@@ -128,7 +136,13 @@ class _Loaded:
     # Sessions before the first one observed: the library's slowest reading.
     warmup: int
     names: list[NameBars]
+    # ``[session, name]``: the name is counted that session. An index member, and not
+    # left out for a bar the provider has wrong.
     in_force: np.ndarray
+    # Where each entry of the list of wrong bars fell, and for each name it took
+    # decisions from, how many: observed, with a bar to trade on, the name a member.
+    left_out: list[LeftOutSpan]
+    not_counted: dict[str, int]
     without_bars: list[str]
     bars_not_read: int
     # The two halves of the observed sessions.
@@ -141,6 +155,7 @@ def _load(
     library: Library,
     progress: Callable[[str], None] | None,
     failures: Mapping[str, date],
+    left_out: Sequence[LeftOut],
 ) -> _Loaded:
     history = source.history
     if RUNS_ON.get(library.name) != "daily_history":
@@ -197,20 +212,54 @@ def _load(
     held = {name.symbol for name in names}
     without_bars += sorted(set(source.spells) - held - set(without_bars))
 
-    in_force = members_in_force(source.spells, [name.symbol for name in names], sessions)
+    members = members_in_force(source.spells, [name.symbol for name in names], sessions)
+    try:
+        benched, spans = left_out_sessions(
+            left_out,
+            names,
+            sessions,
+            longest_hold=max(horizon.sessions_spanned for horizon in HISTORY_HORIZONS),
+            # The slowest row's look-back, and the sessions a sensitivity is fitted on.
+            reach_bars=warmup,
+            reach_sessions=WINDOW,
+        )
+    except HistoryBarsError as exc:
+        raise HistoryScreenError(str(exc)) from exc
+    # One table says who is counted: the decisions, the market's move of a day and of a
+    # holding, and the names a rank is taken among all read it.
+    in_force = members & ~benched
     panel = build_history_panel(
         names=names, sessions=sessions, first_observed=warmup, in_force=in_force
     )
+    # What the list took: the decisions a panel of the members left out would count.
+    taken = build_history_panel(
+        names=names, sessions=sessions, first_observed=warmup, in_force=members & benched
+    )
+    not_counted = {
+        symbol: int(counted.sum())
+        for symbol, counted in zip(taken.symbols, taken.counted, strict=True)
+        if counted.any()
+    }
     return _Loaded(
         panel=panel,
         sessions=sessions,
         warmup=warmup,
         names=names,
         in_force=in_force,
+        left_out=spans,
+        not_counted=not_counted,
         without_bars=without_bars,
         bars_not_read=bars_not_read,
         groups=halves(len(sessions) - warmup),
     )
+
+
+def _sensitivity(loaded: _Loaded) -> np.ndarray:
+    """Each decision's sensitivity to the market, laid as the panel's grids are. The
+    market's move of a day is the mean move of the names counted that day: the table
+    that says whose decisions are counted says it here too."""
+    slopes = market_sensitivity(daily_moves(loaded.names, len(loaded.sessions)), loaded.in_force)
+    return sensitivity_grid(slopes, loaded.warmup)
 
 
 def _source_facts(
@@ -224,6 +273,7 @@ def _source_facts(
     counted = np.isfinite(panel.grid([np.ones(len(made)) for made in panel.decisions])).sum(
         axis=(1, 2)
     )
+    taken = sum(loaded.not_counted.values())
     return {
         "dataset_version": history.dataset_version_id,
         "content_hash": history.content_hash,
@@ -262,6 +312,37 @@ def _source_facts(
             for name in names
             if name.worthless_after is not None
         },
+        # Names not counted while a decision could read a bar the provider has wrong:
+        # from so many sessions before a listed bar, to the session after the name's
+        # bar so many bars on or so many sessions after it, the later of the two.
+        "left_out": {
+            "sessions_before": max(horizon.sessions_spanned for horizon in HISTORY_HORIZONS),
+            "bars_after": warmup,
+            "sessions_after": WINDOW + 1,
+            "decisions_not_counted": taken,
+            "share_of_decisions": round(taken / max(taken + int(counted.sum()), 1), 6),
+            "by_name": dict(sorted(loaded.not_counted.items())),
+            "entries": [
+                {
+                    "symbol": span.entry.symbol,
+                    "first": span.entry.first.isoformat() if span.entry.first else None,
+                    "last": span.entry.last.isoformat() if span.entry.last else None,
+                    "why": span.entry.why,
+                    # None: the history holds no bar of the ticker, or does not reach it.
+                    "not_counted_from": (
+                        None
+                        if span.first_session is None
+                        else sessions[span.first_session].isoformat()
+                    ),
+                    "not_counted_to": (
+                        None
+                        if span.last_session is None
+                        else sessions[span.last_session].isoformat()
+                    ),
+                }
+                for span in loaded.left_out
+            ],
+        },
     }
 
 
@@ -272,6 +353,7 @@ def run_history_screen(
     settings: ScreenSettings | None = None,
     progress: Callable[[str], None] | None = None,
     failures: Mapping[str, date] = FAILURES,
+    left_out: Sequence[LeftOut] = LEFT_OUT,
 ) -> dict[str, Any]:
     if library.name in MEASURED_ONLY:
         # Held here as well as at the command line: this is the function that reads
@@ -280,7 +362,7 @@ def run_history_screen(
             f"library {library.name} is declared to be measured, not yet to be run: "
             "run_history_reach works out what a run could see"
         )
-    loaded = _load(source, library=library, progress=progress, failures=failures)
+    loaded = _load(source, library=library, progress=progress, failures=failures, left_out=left_out)
     report = run_screen(
         panels={"daily": loaded.panel},
         library=library,
@@ -309,21 +391,19 @@ def run_history_reach(
     settings: ScreenSettings | None = None,
     progress: Callable[[str], None] | None = None,
     failures: Mapping[str, date] = FAILURES,
+    left_out: Sequence[LeftOut] = LEFT_OUT,
 ) -> dict[str, Any]:
     """What ``library`` could see on the history, on each of ``kinds`` of return, if the
     run tested each of ``cells_tried`` cells in all; with ``plants`` placebos planted
     on. No edge and no p-value of any row is in what comes back (``reach.py``). The
     same history, sessions, names and halves as :func:`run_history_screen` reads."""
-    loaded = _load(source, library=library, progress=progress, failures=failures)
+    loaded = _load(source, library=library, progress=progress, failures=failures, left_out=left_out)
     sensitivity: dict[Scale, np.ndarray] | None = None
     known: dict[str, Any] | None = None
     if "residual" in kinds:
         if progress is not None:
             progress("each name's sensitivity to the market")
-        slopes = market_sensitivity(
-            daily_moves(loaded.names, len(loaded.sessions)), loaded.in_force
-        )
-        grid = sensitivity_grid(slopes, loaded.warmup)
+        grid = _sensitivity(loaded)
         sensitivity = {"daily": grid}
         # Of the decisions counted, how many have one, and how far the names differ.
         counted = np.isfinite(

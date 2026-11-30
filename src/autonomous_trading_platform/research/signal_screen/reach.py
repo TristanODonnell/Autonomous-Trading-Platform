@@ -34,7 +34,9 @@ row would be found at the threshold less the row's real edge, which reads that e
 out. A placebo keeps the row's days, its runs and its share of names, and has no link
 left between a name's signal and that name's return; what it shows is luck and the
 plant. Only on returns the market is taken off: on raw returns the days a row fires on
-can time the market, and a placebo that keeps the days keeps that.
+can time the market, and a placebo that keeps the days keeps that. A row can have
+several placebos, each another handing-round of its firings (``placebos_a_row``): a
+library of one row has no other way to more than one.
 
 **The drift planted.** After each firing the name's return gains an amount over each of
 the sessions the holding runs (``drift_after``), so a held return and the one-session
@@ -55,6 +57,7 @@ import numpy as np
 from .library import Library, Row
 from .panel import HORIZONS, ForwardGrid, Horizon, Panel, Scale
 from .reading import is_finding
+from .report import left_out_lines
 from .screen import (
     ScreenSettings,
     cell_record,
@@ -144,6 +147,30 @@ def moved_to_other_names(condition: np.ndarray, rng: np.random.Generator) -> np.
     source = np.empty(names, dtype=np.int64)
     source[ring] = np.roll(ring, 1)  # each name takes the firings of the one before it
     return condition[..., source]
+
+
+def placebos_a_row(plants: int, rows: int, rng: np.random.Generator) -> np.ndarray:
+    """How many placebos are made of each row, ``plants`` in all.
+
+    Up to one a row: that many rows, drawn without a row twice. More than there are
+    rows: every row has the same number, and what is left over goes one each to rows
+    drawn the same way. A library of one row has all of them: one placebo is one draw
+    of luck at each horizon, and says nothing of how often a drift is found.
+
+    Several placebos of one row hand its firings round the names anew each time, and
+    keep its days. They are not as many separate checks as their number: what the names
+    do together on those days is in every one of them."""
+    if plants < 0 or rows < 1:
+        raise ValueError("plants cannot be negative, and there is at least one row")
+    # The first draw is the one made before a row could have several: a reach asked for
+    # with no more placebos than rows draws the same ones as it did then.
+    each = np.bincount(rng.choice(rows, size=min(plants, rows), replace=False), minlength=rows)
+    if plants > rows:
+        more, odd = divmod(plants - rows, rows)
+        each = each + more
+        if odd:
+            each[rng.choice(rows, size=odd, replace=False)] += 1
+    return each
 
 
 def drift_after(fired: np.ndarray, hold: int) -> tuple[np.ndarray, np.ndarray]:
@@ -270,6 +297,7 @@ def _plant_on(
     horizon: Horizon,
     kind: str,
     *,
+    number: int,
     grids: Mapping[str, ForwardGrid],
     steps: ForwardGrid | None,
     settings: ScreenSettings,
@@ -277,9 +305,11 @@ def _plant_on(
     cells: int,
 ) -> dict[str, Any]:
     """One placebo at one horizon on one kind of return: its own reach, then a drift of
-    each multiple of it planted and read by the whole rule."""
+    each multiple of it planted and read by the whole rule. ``number``: which of the
+    row's placebos it is (1, unless the row has several)."""
     record: dict[str, Any] = {
         "firings_of": row.id,
+        "placebo": number,
         "horizon": horizon.key,
         "horizon_label": horizon.label,
         "returns": kind,
@@ -390,9 +420,11 @@ def run_reach(
     progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """What ``library`` could see on ``panels``, on each of ``kinds`` of return, if the
-    run tested each of ``cells_tried`` cells in all. ``plants``: how many rows a placebo
-    is made of and planted on, at the first of ``cells_tried``; ``groups``: the pieces a
-    planted finding has to show on (the halves of a long history)."""
+    run tested each of ``cells_tried`` cells in all. ``plants``: how many placebos are
+    made and planted on, at the first of ``cells_tried``: one of each of that many rows,
+    and several a row when there are more of them than rows (``placebos_a_row``);
+    ``groups``: the pieces a planted finding has to show on (the halves of a long
+    history)."""
     settings = settings or ScreenSettings()
     groups = dict(groups or {})
     sensitivity = dict(sensitivity or {})
@@ -437,27 +469,32 @@ def run_reach(
                     cells.append(_reach_record(row, horizon, kind, result, cells_tried, settings.q))
 
         placebo_kinds = [kind for kind in kinds if kind in PLACEBO_KINDS]
-        chosen = sorted(rng.choice(len(rows), size=min(plants, len(rows)), replace=False).tolist())
-        for index, place in enumerate(chosen if placebo_kinds else [], start=1):
+        each = placebos_a_row(plants, len(rows), rng)
+        made = 0
+        for place in np.flatnonzero(each).tolist() if placebo_kinds else []:
             row = rows[place]
-            if progress is not None:
-                progress(f"plant {scale} {index}/{len(chosen)} on the firings of {row.id}")
-            placebo = moved_to_other_names(row.grid(panel), rng)
-            for horizon in horizons[scale]:
-                for kind in placebo_kinds:
-                    planted.append(
-                        _plant_on(
-                            row,
-                            placebo,
-                            horizon,
-                            kind,
-                            grids=grids,
-                            steps=steps,
-                            settings=settings,
-                            groups=groups,
-                            cells=int(cells_tried[0]),
+            condition = row.grid(panel)
+            for number in range(1, int(each[place]) + 1):
+                made += 1
+                if progress is not None:
+                    progress(f"plant {scale} {made}/{int(each.sum())} on the firings of {row.id}")
+                placebo = moved_to_other_names(condition, rng)
+                for horizon in horizons[scale]:
+                    for kind in placebo_kinds:
+                        planted.append(
+                            _plant_on(
+                                row,
+                                placebo,
+                                horizon,
+                                kind,
+                                number=number,
+                                grids=grids,
+                                steps=steps,
+                                settings=settings,
+                                groups=groups,
+                                cells=int(cells_tried[0]),
+                            )
                         )
-                    )
 
     return {
         "what": ("what the screen could see: no edge, p-value or hit rate of any row is read out"),
@@ -517,6 +554,7 @@ def render_reach(report: Mapping[str, Any]) -> str:
             f"Read: {source['dataset_version']} (feed {source['feed']}), {source['sessions']:,} "
             f"sessions {source['first_session']} to {source['last_session']}, "
             f"{source['names']} names",
+            *left_out_lines(source),
             "",
         ]
     lines += [

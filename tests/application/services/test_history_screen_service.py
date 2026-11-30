@@ -24,9 +24,16 @@ from autonomous_trading_platform.application.services.history_screen_service imp
     run_history_screen,
 )
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
-from autonomous_trading_platform.research.signal_screen.history import HALVES
+from autonomous_trading_platform.research.signal_screen.history import (
+    HALVES,
+    HISTORY_HORIZONS,
+    LEFT_OUT,
+    LeftOut,
+    left_out_sessions,
+)
 from autonomous_trading_platform.research.signal_screen.libraries import V1, V2, V3
 from autonomous_trading_platform.research.signal_screen.library import Library
+from autonomous_trading_platform.research.signal_screen.panel import forward_grid
 from autonomous_trading_platform.research.signal_screen.reach import (
     PLANT_MULTIPLES,
     READ_OUT_NOWHERE,
@@ -575,6 +582,7 @@ def test_a_drift_planted_on_placebos_is_found_as_often_as_the_reach_says(reach):
     assert plants["kinds"] == ["excess", "residual"]
     assert len(plants["placebos"]) == 4 * 4 * 2
     assert {record["firings_of"] for record in plants["placebos"]} == set(REACH_ROWS)
+    assert {record["placebo"] for record in plants["placebos"]} == {1}  # one a row
     for record in plants["placebos"]:
         if record["planted"]:
             assert record["target_bp"] > 0 and record["share_of_drift_measured"] > 0.05
@@ -752,3 +760,274 @@ def test_what_v3_could_see_is_four_cells_and_reads_out_no_result(reach_v3):
     text = render_reach(reach_v3)
     assert text.startswith("What the screen could see: library v3, 1 of 1 rows")
     assert "if 4" in text
+
+
+def test_a_library_of_one_row_can_have_several_placebos(reach_v3):
+    """One placebo is one draw of luck at each horizon. Asked for three, the one row has
+    three: its firings handed round the names three times over, each read on its own."""
+    could = run_history_reach(
+        _long_noise_source(),
+        library=V3,
+        kinds=("residual",),
+        cells_tried=(4,),
+        plants=3,
+        settings=ScreenSettings(flips=1_000),
+    )
+    placebos = could["plants"]["placebos"]
+    assert [(record["placebo"], record["horizon"]) for record in placebos] == [
+        (number, f"sessions:{held}") for number in (1, 2, 3) for held in (1, 5, 10, 21)
+    ]
+    assert {record["firings_of"] for record in placebos} == {"s.v2_ideas_top"}
+    assert could["plants"]["summary"][0]["placebos"] == 12
+    # The first is the one a reach asked for with a single placebo has, and the cells
+    # of the row itself do not move with the number of placebos.
+    assert placebos[:4] == reach_v3["plants"]["placebos"]
+    assert could["cells"] == reach_v3["cells"]
+    # The others are other placebos: other names fire, and luck is as wide for them
+    # give or take, not the same.
+    reaches = {
+        number: [r["target_bp"] for r in placebos if r["placebo"] == number] for number in (1, 2, 3)
+    }
+    assert all(all(reaches[number]) for number in reaches)
+    assert reaches[1] != reaches[2] != reaches[3] != reaches[1]
+    for one, other in zip(reaches[1], reaches[2], strict=True):
+        assert other == pytest.approx(one, rel=0.5)
+
+
+# ------------------------------------------------------------ bars the provider has wrong
+
+WRONG_SESSIONS, WRONG_NAMES = 760, 20
+
+
+def _wrong_bars():
+    """One made-up history twice: as it is, and with the bars of five names made wrong
+    in the ways the provider's are; and the list that names those bars.
+
+    The list does its work when nothing that is counted can tell the two apart."""
+    days = _weekdays(WRONG_SESSIONS)
+    right = _closes(WRONG_SESSIONS, WRONG_NAMES, seed=5)
+    wrong = right.copy()
+    other = np.random.default_rng(99)
+    # A false move on one day: every close before it in other terms. Twice is exact in
+    # floating point, so a reading wholly on one side of the day is the same to the bit.
+    wrong[:300, 3] *= 2.0
+    # Another company's prices over a stretch,
+    wrong[280:331, 5] = other.uniform(20.0, 400.0, 51)
+    # one wrong close, in a name with four weeks without a bar after it,
+    wrong[290, 7] *= 0.25
+    # another company's prices from the first session,
+    wrong[:271, 9] = other.uniform(20.0, 400.0, 271)
+    # and to the last.
+    wrong[700:, 11] = other.uniform(20.0, 400.0, WRONG_SESSIONS - 700)
+    listed = (
+        LeftOut("N03", days[300], days[300], "a false move"),
+        LeftOut("N05", days[280], days[330], "another company's prices"),
+        LeftOut("N07", days[290], days[290], "one wrong close"),
+        LeftOut("N09", None, days[270], "another company's prices from the first session"),
+        LeftOut("N11", days[700], None, "and to the last"),
+    )
+
+    def source(closes: np.ndarray) -> HistoryScreenSource:
+        frame = _frame(days, closes)
+        halted = (frame["symbol"] == "N07") & frame["session"].isin(days[400:421])
+        frame.loc[halted, "adjusted_volume"] = 0.0
+        return _source(days, frame)
+
+    return source(right), source(wrong), listed
+
+
+def _read(source, listed, *, library=V2, also=V3.rows) -> dict[str, np.ndarray]:
+    """Everything a counted decision reads, as the service lays it out: who is counted,
+    every row, each sensitivity to the market, each return over every horizon."""
+    loaded = history_screen_service._load(
+        source, library=library, progress=None, failures={}, left_out=listed
+    )
+    panel = loaded.panel
+    counted = np.isfinite(panel.grid([np.ones(len(made)) for made in panel.decisions]))
+    sensitivity = history_screen_service._sensitivity(loaded)
+    read = {"counted": counted, "sensitivity": np.where(counted, sensitivity, np.nan)}
+    for row in (*library.on_scale("daily"), *also):
+        read[f"row {row.id}"] = row.grid(panel)
+    for horizon in HISTORY_HORIZONS:
+        after = forward_grid(panel, horizon, sensitivity=sensitivity)
+        read[f"raw {horizon.key}"] = after.raw
+        read[f"excess {horizon.key}"] = after.excess
+        read[f"residual {horizon.key}"] = after.residual
+    return read
+
+
+# A sensitivity is fitted on sums over a year, each the difference of two running sums
+# (``sensitivity._over_window``). A running sum that has passed a wrong bar keeps its
+# dust in the last bits: 6e-14 at most here, where one wrong bar read moves a
+# sensitivity by a hundredth or more. Everything else is compared to the bit.
+DUST = 1e-9
+
+
+def _apart(one: dict[str, np.ndarray], other: dict[str, np.ndarray]) -> set[str]:
+    """What differs between two readings of a history."""
+    assert one.keys() == other.keys()
+    apart = set()
+    for key in one:
+        if key == "sensitivity" or key.startswith("residual "):
+            same = np.allclose(one[key], other[key], rtol=0.0, atol=DUST, equal_nan=True)
+        else:
+            same = np.array_equal(one[key], other[key], equal_nan=True)
+        if not same:
+            apart.add(key)
+    return apart
+
+
+def _one_short(margin: str):
+    """``left_out_sessions`` with one of its three margins a step shorter."""
+
+    def shorter(entries, names, sessions, **margins):
+        margins[margin] -= 1
+        return left_out_sessions(entries, names, sessions, **margins)
+
+    return shorter
+
+
+@pytest.fixture(scope="module")
+def wrong_bars():
+    return _wrong_bars()
+
+
+def test_nothing_that_is_counted_reads_a_bar_that_is_left_out(wrong_bars):
+    """All 52 rows of v2 and the score of v3, each name's sensitivity to the market, and
+    the three kinds of return over the four horizons: the same whether the listed bars
+    are right or wrong. To the last bit, but for the sensitivity and the residual return
+    made with it, which are the same to rounding (``DUST``)."""
+    right, wrong, listed = wrong_bars
+    as_it_is, with_wrong_bars = _read(right, listed), _read(wrong, listed)
+    assert len(as_it_is) == 2 + 53 + 4 * 3
+    assert _apart(as_it_is, with_wrong_bars) == set()
+    # The test can tell: with nothing left out, the wrong bars reach nearly everything.
+    seen = _apart(_read(right, ()), _read(wrong, ()))
+    assert {"sensitivity", "row s.v2_ideas_top", "row r.mom_12_1_top", "row d.above_sma20"} <= seen
+    assert {
+        f"{kind} {h.key}" for kind in ("raw", "excess", "residual") for h in HISTORY_HORIZONS
+    } <= seen
+    assert "counted" not in seen  # who is counted never depended on a price
+
+
+def test_a_name_comes_back_no_sooner_than_it_can(wrong_bars, monkeypatch):
+    """Each margin a step shorter lets a wrong bar through: the longest holding before a
+    listed bar, and the slowest row's look-back after it, in the name's own bars."""
+    right, wrong, listed = wrong_bars
+    monkeypatch.setattr(history_screen_service, "left_out_sessions", _one_short("longest_hold"))
+    seen = _apart(_read(right, listed), _read(wrong, listed))
+    # The decision that trades 21 sessions before a listed bar is valued on it.
+    assert "raw sessions:21" in seen and "raw sessions:10" not in seen
+    assert not {key for key in seen if key.startswith("row ")}
+
+    monkeypatch.setattr(history_screen_service, "left_out_sessions", _one_short("reach_bars"))
+    seen = _apart(_read(right, listed), _read(wrong, listed))
+    # The decision 252 bars after a wrong close reads it: a year's momentum starts there.
+    assert seen and all(key.startswith("row ") for key in seen)
+    assert {"row r.mom_12_1_top", "row r.mom_12_1_bottom", "row s.v2_ideas_top"} & seen
+
+
+def test_the_sensitivity_keeps_a_name_out_where_the_rows_would_let_it_back(wrong_bars, monkeypatch):
+    """Two rows that look back 20 bars at most. A name's sensitivity to the market is
+    fitted on a year of its moves, and that year is what keeps it out."""
+    right, wrong, listed = wrong_bars
+    quick = {"library": _rows("r.rev_1w_top", "d.above_sma20"), "also": ()}
+    assert _apart(_read(right, listed, **quick), _read(wrong, listed, **quick)) == set()
+    monkeypatch.setattr(history_screen_service, "left_out_sessions", _one_short("reach_sessions"))
+    seen = _apart(_read(right, listed, **quick), _read(wrong, listed, **quick))
+    assert "sensitivity" in seen and not {key for key in seen if key.startswith("row ")}
+    assert {key for key in seen if key.startswith("residual ")}
+    assert not {key for key in seen if key.startswith(("raw ", "excess "))}
+
+
+def test_a_reach_says_what_was_left_out_and_is_the_same_on_the_wrong_bars(wrong_bars):
+    right, wrong, listed = wrong_bars
+    asked = {
+        "library": _rows("r.mom_12_1_top", "r.rev_1w_bottom", "d.sma_20over100"),
+        "kinds": ("excess", "residual"),
+        "cells_tried": (24,),
+        "plants": 2,
+        "settings": ScreenSettings(flips=200),
+        "left_out": listed,
+    }
+    could, on_wrong_bars = run_history_reach(right, **asked), run_history_reach(wrong, **asked)
+    assert could == on_wrong_bars
+
+    left_out = could["source"]["left_out"]
+    assert (left_out["sessions_before"], left_out["bars_after"], left_out["sessions_after"]) == (
+        21,
+        252,
+        253,
+    )
+    days = _weekdays(WRONG_SESSIONS)
+    entries = {entry["symbol"]: entry for entry in left_out["entries"]}
+    assert list(entries) == ["N03", "N05", "N07", "N09", "N11"]
+    assert entries["N03"] == {
+        "symbol": "N03",
+        "first": days[300].isoformat(),
+        "last": days[300].isoformat(),
+        "why": "a false move",
+        "not_counted_from": days[279].isoformat(),
+        "not_counted_to": days[553].isoformat(),
+    }
+    assert (entries["N05"]["not_counted_from"], entries["N05"]["not_counted_to"]) == (
+        days[259].isoformat(),
+        days[583].isoformat(),
+    )
+    # 21 sessions without a bar: the 252nd bar after the wrong close is that much later.
+    assert entries["N07"]["not_counted_to"] == days[290 + 252 + 21 + 1].isoformat()
+    assert (entries["N09"]["first"], entries["N09"]["not_counted_from"]) == (
+        None,
+        days[0].isoformat(),
+    )
+    assert (entries["N11"]["last"], entries["N11"]["not_counted_to"]) == (
+        None,
+        days[-1].isoformat(),
+    )
+    # A decision is counted by the session it trades on, from the 253rd on; the last
+    # session's has no session to trade on.
+    by_name = left_out["by_name"]
+    assert by_name == {
+        "N03": 553 - 279 + 1,
+        "N05": 583 - 259 + 1,
+        # Less the decisions of the sessions without a bar, and the one before them.
+        "N07": 564 - 269 + 1 - 22,
+        "N09": 523 - 253 + 1,
+        "N11": 759 - 679 + 1,
+    }
+    taken = sum(by_name.values())
+    assert left_out["decisions_not_counted"] == taken
+    counted = could["sensitivity"]["decisions_counted"]
+    assert left_out["share_of_decisions"] == pytest.approx(taken / (taken + counted), abs=1e-6)
+    assert taken + counted == (WRONG_SESSIONS - 253) * WRONG_NAMES - 22
+    text = render_reach(could)
+    assert (
+        f"Left out for bars the provider has wrong: {taken:,} decisions "
+        f"({taken / (taken + counted):.2%}) of 5 names (N03, N05, N07, N09, N11), each from "
+        "21 sessions before a listed bar until no look-back reads it." in text
+    )
+
+
+def test_the_listed_bars_are_left_out_of_every_run_and_touch_no_made_up_history(planted, reach):
+    """There is no switch: a run and a reach read the history with the list of
+    ``history.LEFT_OUT``. No ticker of it is in a made-up history, so nothing is taken
+    from the other tests here."""
+    for report in (planted, reach):
+        left_out = report["source"]["left_out"]
+        assert [entry["symbol"] for entry in left_out["entries"]] == [e.symbol for e in LEFT_OUT]
+        assert all(entry["not_counted_from"] is None for entry in left_out["entries"])
+        assert left_out["decisions_not_counted"] == 0 and left_out["by_name"] == {}
+    line = "Left out for bars the provider has wrong: nothing (no listed bar is read)."
+    assert line in render_report(planted) and line in render_reach(reach)
+
+
+def test_a_slip_in_the_list_stops_the_run():
+    days = _weekdays(300)
+    source = _source(days, _frame(days, _closes(300, 12, seed=2)))
+    saturday = days[4] + timedelta(days=1)
+    with pytest.raises(HistoryScreenError, match="N03 is left out from .* no session"):
+        run_history_screen(
+            source,
+            library=_rows("d.above_sma20"),
+            left_out=[LeftOut("N03", saturday, saturday, "not a session")],
+        )

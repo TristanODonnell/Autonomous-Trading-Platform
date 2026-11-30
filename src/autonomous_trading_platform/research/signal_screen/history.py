@@ -30,12 +30,24 @@ Everything below was fixed with the user on 2026-11-27, before any daily bar was
 - **The horizons.** 1, 5, 10 and 21 sessions after the entry.
 - **The halves.** A finding has to show in the first half of the observed sessions and
   in the second, each on its own (``reading_history.py``).
+
+Added with the user on 2026-11-29 and 2026-11-30, after the bars were pulled and looked
+at (research plan, "The SIP pull" and the library v3 board, decision 4):
+
+- **Bars the provider has wrong.** On some days the adjusted close moves by something
+  no holder saw (a spin-off's share ratio read as a reverse split, for one), and under
+  some tickers sits another company's price. They are named in ``LEFT_OUT``. Taking the
+  bar out does not help: the false move is between the day before and the day after and
+  stays in the gap. So the *name* is not counted, from the first decision whose return
+  could hold a listed bar until no look-back reads one any more
+  (``left_out_sessions``). The bars themselves are read as they are.
 """
 
 from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 
 import numpy as np
@@ -68,6 +80,194 @@ FAILURES: dict[str, date] = {
 
 class HistoryBarsError(ValueError):
     """The bars of a name do not fit what was declared about it; nothing is built."""
+
+
+@dataclass(frozen=True)
+class LeftOut:
+    """Bars of one ticker that are wrong in the provider's adjusted daily series: one
+    day whose move is false (``first == last``), or a stretch of days. ``None`` for
+    ``first``: from the first session there is; for ``last``: to the last."""
+
+    symbol: str
+    first: date | None
+    last: date | None
+    why: str
+
+    def __post_init__(self) -> None:
+        if not self.symbol or not self.why:
+            raise ValueError("what is left out has a ticker and a reason")
+        if self.first is not None and self.last is not None and self.first > self.last:
+            raise ValueError(f"{self.symbol}: left out from {self.first} to {self.last}")
+
+
+def _false_move(
+    symbol: str, day: date, *, traded: float, adjusted: float, note: str = ""
+) -> LeftOut:
+    why = f"the adjusted close moves {adjusted:+.1%} on the day, the close as traded {traded:+.1%}"
+    return LeftOut(symbol=symbol, first=day, last=day, why=f"{why}; {note}" if note else why)
+
+
+# What is not counted in a long daily history. Found by read-only looks at the bars
+# pulled on 2026-11-30 (research plan, "The SIP pull"; the scripts and what they printed
+# are kept with the plan's other outputs). The adjustment is the provider's, whatever
+# the feed: the three of these days the IEX history was looked at for (AIV twice, MMM)
+# are wrong there too. So one list stands for a history of either feed.
+#
+# The line a day is listed by: its adjusted close moves 8% or more and stands 10 points
+# or more from the move of the close as traded, and the day is not a plain split (ODFL
+# 2020-03-25, 3 for 2, and TSLA 2020-08-31, 5 for 1, are on the line and right as they
+# are). In the largest (TGNA, APTV, ARNC, UTX and RTX, WRK) the two moves stand in the
+# ratio of a spin-off's shares, one new share for 3, 3, 4, 2 and 6 old ones, with the
+# adjusted move the larger: by that reading the ratio was used as a reverse split.
+LEFT_OUT: tuple[LeftOut, ...] = (
+    # The thirteen days named with the user on 2026-11-29: each is in the return of a
+    # counted decision.
+    _false_move("TGNA", date(2017, 6, 1), traded=-0.353, adjusted=-0.784),
+    _false_move("APTV", date(2017, 12, 5), traded=-0.149, adjusted=-0.716),
+    _false_move("KDP", date(2018, 7, 10), traded=-0.821, adjusted=0.115),
+    _false_move("EQT", date(2018, 11, 13), traded=-0.464, adjusted=-0.571),
+    _false_move(
+        "DWDP",
+        date(2019, 6, 3),
+        traded=1.493,
+        adjusted=1.493,
+        note="a 1-for-3 reverse split left in the series asked for as of the day before",
+    ),
+    _false_move("IR", date(2020, 3, 2), traded=0.000, adjusted=-0.117),
+    _false_move("ARNC", date(2020, 4, 1), traded=-0.569, adjusted=-0.892),
+    _false_move("UTX", date(2020, 4, 3), traded=-0.419, adjusted=-0.710),
+    _false_move("AIV", date(2020, 11, 3), traded=-0.161, adjusted=0.513),
+    _false_move("AIV", date(2020, 12, 15), traded=-0.875, adjusted=0.161),
+    _false_move("FTI", date(2021, 2, 16), traded=-0.215, adjusted=0.120),
+    _false_move("MMM", date(2024, 4, 1), traded=-0.114, adjusted=0.105),
+    _false_move("FTV", date(2025, 6, 30), traded=-0.272, adjusted=0.087),
+    # Five more by the same line, found on 2026-11-30 once the user had decided that a
+    # name stays out until no look-back reads a listed day: no counted return holds
+    # these, and a counted decision's look-back does.
+    _false_move(
+        "WRK", date(2016, 5, 16), traded=-0.069, adjusted=-0.845, note="in the year that warms up"
+    ),
+    _false_move(
+        "XRX", date(2017, 1, 3), traded=-0.211, adjusted=0.198, note="the first session observed"
+    ),
+    _false_move(
+        "DD", date(2019, 6, 3), traded=1.493, adjusted=0.178, note="its first day as a member again"
+    ),
+    _false_move(
+        "TT", date(2020, 3, 2), traded=-0.221, adjusted=-0.114, note="the day before it is a member"
+    ),
+    _false_move(
+        "RTX",
+        date(2020, 4, 3),
+        traded=-0.419,
+        adjusted=-0.710,
+        note="one series with UTX; its first day as a member",
+    ),
+    # Stretches, named with the user on 2026-11-29.
+    LeftOut(
+        "IR",
+        date(2017, 5, 12),
+        date(2020, 3, 2),
+        "Gardner Denver's prices, which took the ticker in March 2020; the member then was "
+        "Ingersoll-Rand, whose bars are under TT",
+    ),
+    LeftOut("DD", None, date(2017, 8, 31), "Dow Chemical's prices, not the old DuPont's"),
+    LeftOut("ARNC", date(2020, 4, 1), None, "the new Arconic's prices from its first day"),
+    LeftOut(
+        "KORS",
+        None,
+        date(2018, 9, 18),
+        "one series with CPRI, and both are members to this day: the company is counted "
+        "once, as CPRI",
+    ),
+)
+
+
+@dataclass(frozen=True)
+class LeftOutSpan:
+    """Where one entry of the list fell in a history: the sessions the name is not
+    counted on, first and last (both included), as places in the sessions. ``None``:
+    the history holds no bar of the ticker, or its sessions do not reach the entry."""
+
+    entry: LeftOut
+    first_session: int | None
+    last_session: int | None
+
+
+def left_out_sessions(
+    entries: Sequence[LeftOut],
+    names: Sequence[NameBars],
+    sessions: Sequence[date],
+    *,
+    longest_hold: int,
+    reach_bars: int,
+    reach_sessions: int,
+) -> tuple[np.ndarray, list[LeftOutSpan]]:
+    """``[session, name]``: the name is not counted that session, and where each entry
+    fell. A table of the same shape and meaning as ``members_in_force``, to be taken
+    off it: a decision is counted by the session it trades on, and the market's move of
+    a session is the mean move of the names counted on it.
+
+    An entry covers the sessions ``a`` to ``b`` (one day: ``a == b``). Its closes, or
+    the move into ``a`` and the move out of ``b``, are not to be read by anything
+    counted. Three things read them, and the name is out for all three:
+
+    - **A return.** A decision that trades on session ``e`` holds to ``e + h``, and its
+      return is the close there over the close of ``e``. It reaches the entry when
+      ``e + h >= a``: out from ``a - longest_hold``.
+    - **A look-back.** A decision reads its own bar and the ``reach_bars`` bars of the
+      name before it. The name's bars are counted, not the sessions: a name with days
+      without a trade reaches further back in time. The last decision to read a bar of
+      the entry is the one ``reach_bars`` bars after the name's last bar on or before
+      ``b``, and it trades the session after: out to there.
+    - **The sensitivity to the market.** It is fitted on the moves of
+      ``reach_sessions`` sessions, the decision's own the last of them
+      (``sensitivity.py``): out to ``b + reach_sessions + 1``.
+
+    The name is out to the later of the last two. One session more than a single false
+    move needs, so that one rule does for a day and for a stretch.
+
+    Raises HistoryBarsError when an entry lies inside the sessions and names none of
+    them: a day that is not a session is a slip in the list."""
+    if longest_hold < 0 or reach_bars < 0 or reach_sessions < 0:
+        raise ValueError("the hold and the two reaches are not negative")
+    days = np.asarray(sessions, dtype="datetime64[D]")
+    count = len(days)
+    table = np.zeros((count, len(names)), dtype=bool)
+    column = {name.symbol: index for index, name in enumerate(names)}
+    spans: list[LeftOutSpan] = []
+    for entry in entries:
+        index = column.get(entry.symbol)
+        first = (
+            0
+            if entry.first is None
+            else int(np.searchsorted(days, np.datetime64(entry.first), side="left"))
+        )
+        last = (
+            count - 1
+            if entry.last is None
+            else int(np.searchsorted(days, np.datetime64(entry.last), side="right")) - 1
+        )
+        if index is None or first >= count or last < 0:
+            spans.append(LeftOutSpan(entry, None, None))
+            continue
+        if first > last:
+            raise HistoryBarsError(
+                f"{entry.symbol} is left out from {entry.first} to {entry.last}, and no "
+                "session of the history is in that"
+            )
+        bars = names[index].session
+        # The name's last bar on or before the entry's last session; -1: it has none.
+        through = int(np.searchsorted(bars, last, side="right")) - 1
+        stop = last + reach_sessions + 1
+        if through >= 0:
+            reads_it = through + reach_bars
+            # Fewer bars than that after it: every later decision of the name reads it.
+            stop = max(stop, count - 1 if reads_it >= len(bars) else int(bars[reads_it]) + 1)
+        start, stop = max(first - longest_hold, 0), min(stop, count - 1)
+        table[start : stop + 1, index] = True
+        spans.append(LeftOutSpan(entry, start, stop))
+    return table, spans
 
 
 def build_history_bars(
