@@ -276,3 +276,67 @@ def test_reach_is_asked_for_on_a_daily_history_and_its_options_go_with_it(monkey
         research_cmd.handle_signal_screen(parse([*_HISTORY, "--reach", "--reach-cells", "a"])) == 2
     )
     assert "--reach-cells is whole numbers" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------- library v3
+
+_V3 = [*_BASE, "--library", "v3", "--daily-history", "daily_history_z"]
+
+
+def test_describe_prints_library_v3_and_reads_nothing(monkeypatch, capsys):
+    from autonomous_trading_platform.research.signal_screen.libraries import V3
+
+    monkeypatch.setattr(research_cmd, "get_session", lambda: pytest.fail("no session expected"))
+    args = build_parser().parse_args([*_BASE, "--library", "v3", "--describe"])
+    assert research_cmd.handle_signal_screen(args) == 0
+    text = capsys.readouterr().out
+    assert text.splitlines()[0] == "Library v3: 1 rows"
+    assert "s.v2_ideas_top" in text and f"hash {V3.content_hash()}" in text
+
+
+def test_a_library_that_is_only_measured_is_not_run(monkeypatch, capsys):
+    from autonomous_trading_platform.application.services import (
+        history_screen_service as history_service,
+    )
+
+    monkeypatch.setattr(research_cmd, "get_session", lambda: pytest.fail("no session expected"))
+    monkeypatch.setattr(
+        history_service, "run_history_screen", lambda *a, **k: pytest.fail("a result was read")
+    )
+    assert research_cmd.handle_signal_screen(build_parser().parse_args(_V3)) == 2
+    said = capsys.readouterr().out
+    assert "library v3 is declared to be measured, not yet to be run" in said
+    assert "--reach" in said
+
+
+def test_the_reach_of_v3_is_on_the_return_it_is_declared_for(monkeypatch, capsys):
+    from autonomous_trading_platform.application.services import (
+        history_screen_service as history_service,
+    )
+    from autonomous_trading_platform.research.signal_screen import reach as reach_module
+    from autonomous_trading_platform.research.signal_screen.libraries import V3
+
+    session = _Session()
+    seen: dict = {}
+
+    def could(given, *, library, kinds, cells_tried, plants, settings, progress):
+        seen["reach"] = (library, kinds, cells_tried, plants)
+        return {"marker": 4}
+
+    monkeypatch.setattr(research_cmd, "get_session", lambda: session)
+    monkeypatch.setattr(history_service, "history_screen_source", lambda given, **k: "the history")
+    monkeypatch.setattr(history_service, "run_history_reach", could)
+    monkeypatch.setattr(
+        history_service, "run_history_screen", lambda *a, **k: pytest.fail("a result was read")
+    )
+    monkeypatch.setattr(reach_module, "render_reach", lambda given: f"rendered {given['marker']}")
+
+    # Left alone: the residual return alone, and one row at four horizons is 4 cells.
+    args = build_parser().parse_args([*_V3, "--reach", "--plants", "1"])
+    assert research_cmd.handle_signal_screen(args) == 0
+    assert seen["reach"] == (V3, ("residual",), (4,), 1)
+    assert capsys.readouterr().out.strip() == "rendered 4" and session.closed
+    # Another kind can still be asked for, to lay the two side by side.
+    args = build_parser().parse_args([*_V3, "--reach", "--returns", "excess,residual"])
+    assert research_cmd.handle_signal_screen(args) == 0
+    assert seen["reach"] == (V3, ("excess", "residual"), (8,), 0)

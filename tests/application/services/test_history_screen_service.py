@@ -25,7 +25,7 @@ from autonomous_trading_platform.application.services.history_screen_service imp
 )
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
 from autonomous_trading_platform.research.signal_screen.history import HALVES
-from autonomous_trading_platform.research.signal_screen.libraries import V1, V2
+from autonomous_trading_platform.research.signal_screen.libraries import V1, V2, V3
 from autonomous_trading_platform.research.signal_screen.library import Library
 from autonomous_trading_platform.research.signal_screen.reach import (
     PLANT_MULTIPLES,
@@ -682,3 +682,73 @@ def test_the_reach_refuses_what_it_cannot_measure():
     # Handed panels with no sensitivities, the residual return cannot be measured.
     with pytest.raises(ValueError, match="needs each name's sensitivity"):
         run_reach(panels={"daily": None}, library=library, kinds=("residual",), cells_tried=(8,))
+
+
+# --------------------------------------------------------------------- library v3
+
+
+def test_library_v3_is_measured_and_is_not_run():
+    with pytest.raises(ValueError, match="library v3 is declared to be measured, not yet to be"):
+        run_history_screen(_noise_source(), library=V3)
+
+
+def _long_noise_source() -> HistoryScreenSource:
+    """1,100 sessions of 30 names. The score reaches back a year, and a firing is set
+    against the same name's days more than a year away: a short history has none."""
+    days = _weekdays(1_100)
+    return _source(days, _frame(days, _closes(1_100, 30, seed=21)))
+
+
+def test_a_history_too_short_for_the_score_is_measured_as_not_tested():
+    could = run_history_reach(
+        _noise_source(),
+        library=V3,
+        kinds=("residual",),
+        cells_tried=(4,),
+        settings=ScreenSettings(flips=200),
+    )
+    assert [cell["tested"] for cell in could["cells"]] == [False] * 4
+    assert (
+        "324 sessions are too few for other days 254 sessions away" in (could["cells"][0]["reason"])
+    )
+
+
+@pytest.fixture(scope="module")
+def reach_v3():
+    """What v3's one row could see on noise, on the return it is declared for, as one
+    of its own 4 cells, with a drift planted on its placebo."""
+    return run_history_reach(
+        _long_noise_source(),
+        library=V3,
+        kinds=("residual",),
+        cells_tried=(4,),
+        plants=1,
+        settings=ScreenSettings(flips=1_000),
+    )
+
+
+def test_what_v3_could_see_is_four_cells_and_reads_out_no_result(reach_v3):
+    keys = _keys(reach_v3)
+    assert not {key for key in keys for word in READ_OUT_NOWHERE if word in key}
+    assert reach_v3["library"]["name"] == "v3" and reach_v3["library"]["rows_run"] == 1
+    cells = reach_v3["cells"]
+    assert [(c["row"], c["returns"], c["tested"]) for c in cells] == [
+        ("s.v2_ideas_top", "residual", True)
+    ] * 4
+    assert [c["sessions_held"] for c in cells] == [1, 5, 10, 21]
+    # The score reaches back a year: 1,100 sessions less 252 are observed, on 30 names,
+    # and a fifth of them are in the top each session.
+    source = reach_v3["source"]
+    assert (source["warmup_sessions"], source["sessions"], source["names"]) == (252, 848, 30)
+    assert cells[0]["firings"] == pytest.approx(0.2 * 848 * 30, rel=0.05)
+    for cell in cells:
+        found = cell["reach"]["4"]
+        assert 0 < found["passes_alone_bp"] < found["found_4_in_5_bp"]
+        assert found["found_4_in_5_a_year_pct"] > 0
+    # A drift is planted on the row's placebo at each horizon, and read by the rule.
+    plants = reach_v3["plants"]
+    assert plants["kinds"] == ["residual"] and len(plants["placebos"]) == 4
+    assert {record["firings_of"] for record in plants["placebos"]} == {"s.v2_ideas_top"}
+    text = render_reach(reach_v3)
+    assert text.startswith("What the screen could see: library v3, 1 of 1 rows")
+    assert "if 4" in text

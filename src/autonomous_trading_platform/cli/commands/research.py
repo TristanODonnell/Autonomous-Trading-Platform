@@ -993,6 +993,8 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
         signal_screen_source,
     )
     from autonomous_trading_platform.research.signal_screen.libraries import (
+        MEASURED_ONLY,
+        RETURNS,
         RUNS_ON,
         library_named,
     )
@@ -1039,6 +1041,12 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
     if not args.reach and (args.returns or args.reach_cells or args.plants):
         print_error("--returns, --reach-cells and --plants go with --reach")
         return 2
+    if library.name in MEASURED_ONLY and not args.reach:
+        print_error(
+            f"library {library.name} is declared to be measured, not yet to be run: "
+            "--reach works out what a run could see and reads out no result"
+        )
+        return 2
     kinds: tuple[str, ...] = ()
     cells_tried: tuple[int, ...] = ()
     if args.reach:
@@ -1048,7 +1056,9 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
         if not on_history:
             print_error(f"--reach reads a daily history; library {library.name} is not run on one")
             return 2
-        kinds = tuple(k.strip() for k in (args.returns or ",".join(RETURN_KINDS)).split(","))
+        # The kinds this library is declared to be read on, unless others are asked for.
+        own_kinds = RETURNS.get(library.name, RETURN_KINDS)
+        kinds = tuple(k.strip() for k in (args.returns or ",".join(own_kinds)).split(","))
         try:
             cells_tried = tuple(
                 int(count)
