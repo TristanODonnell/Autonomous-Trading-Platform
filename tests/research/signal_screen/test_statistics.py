@@ -543,6 +543,40 @@ def test_the_cell_reports_counts_means_and_hit_rates():
     assert falls.p_value > 0.99
 
 
+def test_groups_change_nothing_the_cell_reports_but_their_own_edges():
+    """Found in the stage 2 run's result file (2026-11-29): with groups given, the hit
+    rate on other days read a number left over from the last group (0.0005 where 0.51
+    was right). Every real run gives groups, the two halves. No test gave groups and
+    looked at that number closely; the edge, luck and the p-value were never touched."""
+    rng = np.random.default_rng(7)
+    returns = rng.normal(0.0003, 0.01, (SESSIONS, SLOTS, NAMES))
+    condition = (rng.random((SESSIONS, SLOTS, NAMES)) < 0.3).astype(float)
+    first_half = np.arange(SESSIONS) < SESSIONS // 2
+    plain = _cell(condition, returns)
+    grouped = _cell(condition, returns, groups={"first": first_half, "second": ~first_half})
+    assert set(grouped.group_edges) == {"first", "second"}
+    for field in (
+        "observations",
+        "firings",
+        "after_firing",
+        "on_other_days",
+        "all_bars",
+        "edge",
+        "luck_low",
+        "luck_high",
+        "luck_top",
+        "p_value",
+        "hit_rate",
+        "hit_rate_on_other_days",
+        "flips",
+        "flip_blocks",
+        "sessions_apart",
+    ):
+        assert getattr(grouped, field) == getattr(plain, field), field
+    # A share of returns, near the share of all returns that rose.
+    assert grouped.hit_rate_on_other_days == pytest.approx(float((returns > 0).mean()), abs=0.03)
+
+
 def test_the_edge_is_also_reported_on_named_groups_of_sessions():
     rng = np.random.default_rng(8)
     condition = (rng.random((SESSIONS, SLOTS, NAMES)) < 0.3).astype(float)

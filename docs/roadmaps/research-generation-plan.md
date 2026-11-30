@@ -45,13 +45,13 @@ and the evidence for every line are in section 3.
 > tested, 0 pass.** By the rule fixed before the run: no findings; "nothing there" at
 > horizons up to an hour, "not enough data" from the close on; so stage 2 (long daily
 > history, ranking rows) before any generator build (section 5, "The signal screen,
-> library v1"; results merged as PR #212). **Stage 2: every decision is in and it is built
-> locally** (board "Signal screen, stage 2" below; 2026-11-27, committed 2026-11-28, not merged): IEX daily
+> library v1"; results merged as PR #212). **Stage 2 built** (board "Signal screen, stage 2"
+> below; 2026-11-27, merged as PR #213): IEX daily
 > bars from 2020-07-27, every index member on each date, library v2 (52 rows) and its
-> reading rule. Nothing is pulled and nothing is run. **Held there on purpose:** the
+> reading rule. **Held before any pull, on purpose:** the
 > rehearsal on made-up prices at the real size found four faults in the engine (three in
-> the measure of luck, one in the edge itself), so it is repaired before any stage 2 bar
-> is read. **Repaired locally 2026-11-27** ("The rehearsal on noise" on that board): luck
+> the measure of luck, one in the edge itself), so it was repaired before any stage 2 bar
+> was read. **Repaired locally 2026-11-27** ("The rehearsal on noise" on that board): luck
 > is now the signs of whole weeks flipped, and each firing is compared with its own other
 > days. Checked since: 43 of 43 planted faults caught; 60 markets of noise honest overall
 > (even 5.3% and 5.0% in the tails, stormy 5.6% and 4.1%, 20 fresh even 5.0% and 5.2%).
@@ -61,9 +61,12 @@ and the evidence for every line are in section 3.
 > 2026-11-28:** the bar of a "no findings" reading is the cost for every session held
 > (2, 10, 20 and 42 bp); a finding is a candidate that the pipeline's gates confirm; the
 > 52 coded rows of v2 confirmed. Full suite 6,651 pass, the hooks clean. Stage 1's result
-> stands. **Committed and pushed 2026-11-28 on the user's word** (branch
-> `research/signal-screen-stage2`). Next: the merge and the deploy to B, then the pull
-> and the run on B (a go-ahead each), G10's direction.
+> stands. **Merged as PR #213, deployed, then pulled and run on B on 2026-11-30 UTC, each
+> on the user's go-ahead: 416 cells tested, 0 pass.** By the rule fixed and amended
+> before the pull: no findings, and "not enough data" at all four horizons (luck reaches
+> 2.96, 13.47, 23.86 and 42.50 bp against bars of 2, 10, 20 and 42), so the feed question
+> is reopened (SIP daily bars, a longer history): section 5, "The signal screen, library
+> v2". Next, with the user: that question and G10's direction.
 
 ### Where this plan joins the pre-launch plan (added 2026-11-25)
 
@@ -270,7 +273,7 @@ Key: 🟢 done (shipped; anything left is a follow-up or waits on something else
 Keep this board in step with the boxes: when a box changes in section 3, change its row.
 "Done / open" counts checkboxes.
 
-**Signal screen, stage 2 (the current work; decided 2026-11-27 and built locally the same day; nothing pulled, nothing run; the engine repaired locally 2026-11-27 after the rehearsal and its last checks done 2026-11-28, see "The rehearsal on noise"; the reading rule amended and the coded rows confirmed by the user 2026-11-28; committed and pushed 2026-11-28 on the user's word, not merged)**
+**Signal screen, stage 2 (done 2026-11-30 UTC: built, rehearsed, the engine repaired, pulled and run on B; 416 cells tested, 0 pass, "not enough data" at every horizon, section 5; decided 2026-11-27, the engine repaired 2026-11-27 after the rehearsal and its last checks done 2026-11-28, see "The rehearsal on noise"; the reading rule amended and the coded rows confirmed by the user 2026-11-28; merged as PR #213)**
 
 Stage 1 could not read horizons of a session and longer ("not enough data", section 5):
 18 months of about 20 names are too few. Stage 2 gives the same engine a long daily
@@ -413,13 +416,13 @@ Build (2026-11-27; the order is mine: the rows first, since they need no data an
 
 | # | Item | State |
 |---|---|---|
-| 1 | The daily pull: IEX daily bars for the 623 tickers into a versioned dataset on B, with a report (coverage by name, bars that end early, a price that has stopped moving, large moves) | 🟡 built locally 2026-11-27, committed 2026-11-28, not merged: `atp datasets build-daily-history --start --end (--plan or --enforce)`, dataset `daily_history`, kept by a worker reset; each ticker asked for as of its last member day, as traded and adjusted; 17 tests on a made-up provider. Not run against the provider |
-| 2 | The screen reads daily bars: index members by date, the entry above, the value of a holding whose name stops trading | 🟡 built locally 2026-11-27, committed 2026-11-28, not merged (`research/signal_screen/history.py`, `application/services/history_screen_service.py`): 17 tests on the reader, 11 end to end |
-| 3 | Rows that rank names | 🟡 built locally 2026-11-27, committed 2026-11-28, not merged (`Rank` in `research/signal_screen/library.py`); with row 4, 16 tests |
-| 4 | Library v2 and its reading rule, both approved by the user before any run; controls in the tests | 🟡 coded locally 2026-11-27, committed 2026-11-28, not merged: v2 (hash above) and the rule (26 tests). Controls end to end: a planted one-week reversal is found among the ranking rows, in both halves, and read as "tradeable findings among the rows that rank names"; five years of noise through all 52 rows pass nothing. `atp research signal-screen --library v2 --daily-history <version>`; a library runs only on the data it was declared for. 58 of 58 planted faults caught when built (not run again since the engine changed); with rows 4a and 4b the branch has 120 new tests; ruff and the mypy hook clean. **Amended 2026-11-28** (the bar of a "no findings" reading; a finding is a candidate): the rule, the report's lines for a long daily history, 4 more tests; stage 1's rule and printed lines held as they were by a test |
+| 1 | The daily pull: IEX daily bars for the 623 tickers into a versioned dataset on B, with a report (coverage by name, bars that end early, a price that has stopped moving, large moves) | 🟡 built locally 2026-11-27, merged as PR #213: `atp datasets build-daily-history --start --end (--plan or --enforce)`, dataset `daily_history`, kept by a worker reset; each ticker asked for as of its last member day, as traded and adjusted; 17 tests on a made-up provider. Not run against the provider |
+| 2 | The screen reads daily bars: index members by date, the entry above, the value of a holding whose name stops trading | 🟡 built locally 2026-11-27, merged as PR #213 (`research/signal_screen/history.py`, `application/services/history_screen_service.py`): 17 tests on the reader, 11 end to end |
+| 3 | Rows that rank names | 🟡 built locally 2026-11-27, merged as PR #213 (`Rank` in `research/signal_screen/library.py`); with row 4, 16 tests |
+| 4 | Library v2 and its reading rule, both approved by the user before any run; controls in the tests | 🟡 coded locally 2026-11-27, merged as PR #213: v2 (hash above) and the rule (26 tests). Controls end to end: a planted one-week reversal is found among the ranking rows, in both halves, and read as "tradeable findings among the rows that rank names"; five years of noise through all 52 rows pass nothing. `atp research signal-screen --library v2 --daily-history <version>`; a library runs only on the data it was declared for. 58 of 58 planted faults caught when built (not run again since the engine changed); with rows 4a and 4b the branch has 120 new tests; ruff and the mypy hook clean. **Amended 2026-11-28** (the bar of a "no findings" reading; a finding is a candidate): the rule, the report's lines for a long daily history, 4 more tests; stage 1's rule and printed lines held as they were by a test |
 | 4a | The rehearsal: the finished code on made-up prices at the real size, before any real bar | ✅ run locally 2026-11-27 ("The rehearsal on noise" below): four faults found in the engine, none in the data pull, the reader or the library |
-| 4b | **The engine repaired** (new work, found by 4a; **decided by the user 2026-11-27: "Repair it first"**, before any pull or run). Luck: sign flips of whole weeks (faults 1 to 3). The edge: each firing against its own other days (fault 4, **found by this row's own acceptance test and not known when the user decided**; flagged to the user) | 🟡 built locally 2026-11-27, committed 2026-11-28, not merged. Accepted so far: the declared run on noise (0 of 416 pass, 80 s, 385 MiB), a planted 6 bp reversal found at every horizon, noise with names that leave earning less (0 cells pass in 4 markets, where the engine as it was passed 84). Checked on the user's word ("Run all, one at a time"): **43 of 43 planted faults caught**; **20 markets of even noise: 5.3% and 5.0% in the tails**, 1 market passes a cluster. On the user's "go" (memory freed, one market per process, each saved): **20 stormy markets with drift: 5.6% and 4.1%**, 1 market passes a cluster; **20 fresh even markets: 5.0% and 5.2%**, none passes. **Closed 2026-11-28**: the small edge on noise for rows that read only volume was an accident of the draw (below: -0.015 bp on 400 fresh markets; the engine equal to a plain-table oracle to 0.0 bp); nothing in the code changes for it. **The full suite, 2026-11-28, on the code as amended that day**: 25 pieces, one folder a process, **6,651 pass, none fails** (the signal-screen files and the files beside them: 260); ruff, the mypy hook and the other pre-commit hooks clean on the branch's 39 files |
-| 5 | The pull on B (go-ahead needed), its report to the user; the run on B (go-ahead needed); results into section 5 | 🔴 committed and pushed 2026-11-28 on the user's word ("Commit and push"). Next: the merge, the deploy to B; then the pull (go-ahead), its report to the user, and the run (go-ahead) |
+| 4b | **The engine repaired** (new work, found by 4a; **decided by the user 2026-11-27: "Repair it first"**, before any pull or run). Luck: sign flips of whole weeks (faults 1 to 3). The edge: each firing against its own other days (fault 4, **found by this row's own acceptance test and not known when the user decided**; flagged to the user) | 🟡 built locally 2026-11-27, merged as PR #213. Accepted so far: the declared run on noise (0 of 416 pass, 80 s, 385 MiB), a planted 6 bp reversal found at every horizon, noise with names that leave earning less (0 cells pass in 4 markets, where the engine as it was passed 84). Checked on the user's word ("Run all, one at a time"): **43 of 43 planted faults caught**; **20 markets of even noise: 5.3% and 5.0% in the tails**, 1 market passes a cluster. On the user's "go" (memory freed, one market per process, each saved): **20 stormy markets with drift: 5.6% and 4.1%**, 1 market passes a cluster; **20 fresh even markets: 5.0% and 5.2%**, none passes. **Closed 2026-11-28**: the small edge on noise for rows that read only volume was an accident of the draw (below: -0.015 bp on 400 fresh markets; the engine equal to a plain-table oracle to 0.0 bp); nothing in the code changes for it. **The full suite, 2026-11-28, on the code as amended that day**: 25 pieces, one folder a process, **6,651 pass, none fails** (the signal-screen files and the files beside them: 260); ruff, the mypy hook and the other pre-commit hooks clean on the branch's 39 files |
+| 5 | The pull on B (go-ahead needed), its report to the user; the run on B (go-ahead needed); results into section 5 | ✅ merged as PR #213 (`72fa8e470`), on A and B, verified. **The pull** on the user's go-ahead ("Plan, then pull"), 2026-11-30 00:18 UTC: exit 0 in 85 seconds, `daily_history_20261130T001934Z_c0a1069d`, 623 of 623 tickers, 863,547 rows, 99.90% of member-days with a traded bar; its report read to the user with what a closer look found (two thin sessions, one session built from a tenth of a day, two tickers used again by another security, three days where the adjusted price is wrong). **The run** on the user's go-ahead ("Run on it as it stands"), 00:30 UTC: exit 0 in 74 seconds, peak about 584 MiB of 3,055: **416 of 416 cells tested, 0 pass.** By the rule: no findings; "not enough data" at 1, 5, 10 and 21 sessions; the feed question is reopened. Section 5, "The signal screen, library v2" |
 
 Found while building (2026-11-27; small read-only checks on B, IEX daily, same fetcher):
 
@@ -660,6 +663,13 @@ Put back to the user (one at a time, before any stage 2 bar is read):
    row (the code compared them); rows 41 to 52 match the table approved 2026-11-27. The
    commit pins the hash.
 5. Later: whether stage 1 is run again under the repaired engine.
+6. ✅ **The three damaged sessions in the pulled bars** (2021-10-25, 2022-03-08,
+   2024-12-23; section 5): decided 2026-11-29 ("Run on it as it stands"). The reader's
+   rules fixed on 2026-11-27 cover a day without a bar. Not taken: leaving the three out
+   by name first, which needs an option the daily screen does not have.
+7. **The rule's outcome: the feed question is reopened** (SIP daily bars, a longer
+   history). Open, with the user, beside G10's direction. Section 5 has the arithmetic of
+   what more sessions would buy.
 
 **Signal screen, stage 1 (done 2026-11-27: built, run, no findings; added 2026-11-27)**
 
@@ -7058,3 +7068,157 @@ the 5-minute side: no edge in the survivors, and none in the indicators they are
 from at horizons up to an hour. By the rule the next step is stage 2 before any generator
 build. What stage 2 has to settle is what this run could not: horizons of a session and
 longer, where 18 months of about 20 names are too few.
+
+### The signal screen, library v2, on the daily history (2026-11-30 UTC, `feed=iex`)
+
+G10's third measurement (top board, "Signal screen, stage 2"). On B on 2026-11-30 UTC
+(the evening of 2026-11-29 for the user), through `worker_job.sh` on the merge commit of
+PR #213 (`72fa8e470`), each step on the user's go-ahead. The library, the engine and the
+reading rule were fixed before the pull; nothing below changes any of them.
+
+- **The pull** ("Plan, then pull"): `atp datasets build-daily-history --start 2020-07-27
+  --end 2026-05-15`. With `--plan`: 623 tickers, 85 look-up days, the count worked out by
+  hand on the board. With `--enforce`: 00:18:11 to 00:19:36 UTC, exit 0, 85 seconds.
+  Dataset `daily_history_20261130T001934Z_c0a1069d` (content hash `9f63407acda8…`); its
+  report in `artifacts/signal_screen/daily_history_build_20261130T001730Z.json`, the log
+  in `~/rehearsals/daily_history_20261130T001730Z/`.
+- **The run** ("Run on it as it stands"): `atp research signal-screen --library v2
+  --daily-history` that version. 00:30:24 to 00:31:38 UTC, exit 0, 74 seconds, peak about
+  584 MiB of the 3,055 MiB ceiling (10 samples). Library v2 (hash `f9097c0d1930…`, 52 of
+  52 rows) with the declared settings (10,000 sign flips of 241 blocks of 5 sessions,
+  seed 20261127, 10% false discovery rate, 2 bp round trip). Result file
+  `artifacts/signal_screen/stage2_v2_20261130T003024Z.json`, the log in
+  `~/rehearsals/signal_screen_stage2_20261130T003024Z/`. Copies of both result files, the
+  log and the scripts used below are in the laptop's rehearsal folder (`b_pull/`,
+  `b_run/`; not tracked).
+
+**What the pull holds.** 863,547 rows for 623 of 623 tickers over 1,459 sessions
+(2020-07-27 to 2026-05-15); nothing from the holdout. 862,604 rows have trades; the 943
+without are not read (SBNY 509, INFO 335, TPL 74, ERIE 7, BIO 3, fifteen names 1 each).
+The fetch as traded and the adjusted one agree on every day. Of 734,790 member-days,
+734,035 have a traded bar (99.90%); two names are listed as under-covered (NBL 49 of
+54, ETFC 48 of 51: member days after their last trade, both in the first year, which
+only warms the indicators up). 47 names' bars end before the window does. The
+three named failures agree with the bars (SIVB 2023-03-09, SBNY 2023-03-10, FRC
+2023-04-28); of the other 44, the largest fall over the last 21 sessions is 17.6% (DRE),
+so none reads as a failure that was not named. No price that stopped moving. 64 sessions
+where the price as traded moved a quarter or more and the adjusted one under a tenth
+(splits and spin-offs taken out). FISV is the only name with two spells.
+
+**Found by looking past the report** (read-only looks at the file on B, under the job
+lock; `look_daily_history_1.py` to `_3.py`). The report's coverage is an average, and
+its fewest members with a bar in a session, 154, is what pointed here.
+
+| Found | Size | Does a counted decision read it |
+|---|---|---|
+| **Two thin sessions.** 2021-10-25: 179 of 505 members have a bar; 2022-03-08: 154 of 505. The sessions either side have 505 of 505, both fetches agree, and the names that are there are spread over the alphabet with a usual day's volume: the feed, not the pull (my reading) | 2 of 1,207 observed sessions | Yes, by the reader's rule: a name without a bar makes no decision that day, the decision of the day before has no entry, and a holding that ends that day is valued at its close of the day before |
+| **A session built from a tenth of a day.** 2024-12-23: 496 of 503 members have a bar, and the middle name's volume is 0.10 of its usual (the next lowest session, a half day, is 0.29). It is the IEX hole left out of the 5-minute dataset by name; its close is probably an early price (my reading of the volume). The other hole, 2025-03-10, is a whole day in daily bars (1.70 of usual) | 1 session | Yes: every name's close that day |
+| **A ticker used again by another security.** INFO: IHS Markit to 2022-02-25 (107.61), then a fund's bars from 2024-11-08 (20.75). LB: L Brands to 2021-08-02 (78.71), then LandBridge from 2024-06-28 (22.72). Asked as of the last member day, the provider did not keep to the member here as it did for FB | 2 tickers | No: both start after the name left the index, 0 member days after the gap, and a holding open at the end is valued at the last close before it |
+| **One company under two tickers**, by design (the bars follow the company through a new ticker): 17 pairs (FB and META, FISV and FI, CTL and LUMN, ...) | 17 pairs | Once: on no session are both tickers of a pair members |
+| **An adjusted price that is wrong.** AIV: +51.4% on 2020-11-03 (as traded -16.0%) and +16.3% on 2020-12-15 (as traded -87.5%, its spin-off) | 2 name-days | No: AIV left the index on 2020-12-21 and the first observed session is 2021-07-27 |
+| The same, MMM on 2024-04-01 (Solventum split off): adjusted +10.6%; a holder had about +5.0% (94.05 and a quarter of a Solventum share at 69.12, against 106.04; my arithmetic) | 1 name-day | Yes: one member day in the second half, about 5.6 points too high |
+| **No bars from before a new ticker.** VTRS, BBWI, WBD, DAY and PSKY start on or just before the day they joined: the provider does not link the company they came from. (Eleven more start late because they are new: spin-offs and listings) | 5 names | Their slow rows fire late; no price is wrong |
+
+My estimate of all of it on a cell: under 0.1 bp, and up to about 0.4 bp at 21 sessions
+on a row that fires on one bar in twenty (MMM), against bars of 2 to 42 bp. **Decided by
+the user 2026-11-29: "Run on it as it stands"**; the three sessions stay in, by the
+reader's rules fixed on 2026-11-27 ("a day the feed has no trade"). Not taken: leaving
+them out by name first, which needs an option the daily screen does not have.
+
+**What the screen read.** Decisions from 2021-07-27 to 2026-05-15, 1,207 sessions (first
+half 603, to 2023-12-15; second half 604, from 2023-12-18), with 252 sessions of bars
+before them for the indicators; nothing from 2026-05-18 on. 623 names, 503 in force in
+the middle session. 862,604 bars read. A cell counts 592,113 to 605,029 decisions; its
+row fires on 6,795 to 336,131 of them (the middle cell: 119,546), in 366 to 602 names.
+(The fewest names counted in a session is 0: the last session, whose decisions have no
+next session to enter on. The made-up rehearsal shows the same.)
+
+**Result: 416 of 416 cells tested, 0 pass.** The smallest p-value is 0.0156
+(`d.vol20_strong_up`, 21 sessions, raw); passing alone takes 0.00024 (10% over 416
+cells).
+
+| Horizon | Luck reaches (bp) | Bar (bp) | Above every draw (bp) | Cells whose own luck stays under the bar | Largest edge of a row that predicts higher: less the other names / raw (bp) | Reads |
+|---|---|---|---|---|---|---|
+| 1 session | 2.96 | 2 | 5.93 | 24 of 104 | +3.40 / +9.20 | not enough data |
+| 5 sessions | 13.47 | 10 | 26.98 | 29 of 104 | +14.39 / +47.47 | not enough data |
+| 10 sessions | 23.86 | 20 | 47.06 | 39 of 104 | +24.92 / +62.61 | not enough data |
+| 21 sessions | 42.50 | 42 | 81.14 | 51 of 104 | +40.04 / +119.70 | not enough data |
+
+"Luck reaches": the upper end (97.5%) of what the sign flips give, at the horizon's
+middle cell; this is what the rule compares with the bar, the 2 bp cost for every
+session held. "Above every draw": the edge it takes to pass the control alone. The
+largest edges are `r.mom_12_1_top` less the other names and `d.wilder14_low` raw, at
+every horizon.
+
+**Read by the rule: no findings, and "not enough data" at every horizon.** The outcome
+that applies is "no findings, and luck reaches the cost for every session held: the feed
+question is reopened (SIP daily bars, a longer history)".
+
+- **The result looks like the made-up markets with nothing in them.** 20 of 416 p-values
+  are under 0.05 (4.8%), 42 under 0.10 (10.1%), none under 0.01; 5 edges stand above
+  their own luck range where chance gives about 10.
+- **Luck is about three times what the rehearsal's made-up prices gave** (0.9, 4.0, 7.4
+  and 13.0 bp there). My reading, not measured: made-up names shared one market move and
+  otherwise moved alone; real names move in groups, and a block's sign flips them
+  together.
+- **It is close at 21 sessions** (42.50 against 42) and furthest at one (2.96 against
+  2). The middle cell decides, by the rule. Rows that fire often have less luck: 24 to 51
+  of the 104 cells at a horizon have their own luck under the bar, and none of those
+  passes either.
+- **The amendment of 2026-11-28 did not change this reading.** Against the bare 2 bp
+  cost, as first adopted, all four horizons read "not enough data" too.
+
+**What more sessions would buy** (my arithmetic, not a measurement: luck shrinks with the
+square root of the sessions, if the added years are no rougher than these). For the
+middle cell to come under its bar it takes 2.2 times the observed sessions at one
+session, 1.8 at 5, 1.4 at 10 and 1.02 at 21. IEX daily bars start on 2020-07-27, so more
+sessions mean another feed. If one reaches back to the start of 2016 (about 2,350
+observed sessions, 1.95 times), luck at the middle cell would be near 2.1, 9.6, 17.1 and
+30.4 bp: under the bar at 5, 10 and 21 sessions and not quite at one. How far back
+another feed's daily bars go has not been checked.
+
+Seen in the result and **not findings**: none of it passed the control, and each was
+noticed after the run, so each is a question for a later library, not evidence.
+
+- **The most volatile fifth of the names did better, where the row says worse.**
+  `r.vol_60_top` (declared to predict lower) is higher than its own other days by 2.6,
+  13.0, 24.5 and 46.3 bp at the four horizons, less the other names; in both halves; in
+  63% of names. Its p-values are 0.998 to 1.000: the wrong way, further than all but 1 to
+  18 of 10,000 draws of luck. A row is tested one way, the way declared before the run,
+  so this is not a pass; declared the other way it would have passed, at 1 and 5
+  sessions at least (my arithmetic on the same draws). The calm
+  fifth, declared higher, is lower by 0.8 to 14.2 bp (p 0.90 to 0.95). My reading, not
+  tested: the names rose 3.7 bp a session on average over these years, the most volatile
+  names carry more of the market's move, and "less the other names" takes off the plain
+  mean, not each name's share of that move. Asked again, it would be with the market's
+  move taken out name by name.
+- **Twelve-month winners**: `r.mom_12_1_top` has the largest edge of any row that
+  predicts higher, less the other names, at every horizon (+3.4, +14.4, +24.9 and +40.0
+  bp; both halves, the second two to four times the first; about half the names). Its
+  p-values are 0.025, 0.047, 0.073 and 0.125, and its own luck reaches 3.4 to 67 bp. The
+  losers' row has the same sign and half the size (p 0.13 to 0.26).
+- **Oversold rows are large raw and nothing less the other names**: `d.wilder14_low`
+  +9.2, +47.5, +62.6 and +119.7 bp raw (p 0.019 to 0.118; in 68% to 75% of names),
+  against +1.6, -0.1, +1.7 and +5.9. That is when, not which name (my reading: prices
+  rose after they had fallen together), and luck there is as large (45 bp at 5
+  sessions).
+- **Trend rows ran the other way on the raw return**: a name above its 50-day average
+  did worse afterwards (-2.0 to -50.1 bp), and one below it better, in a quarter to a
+  third of names; p 0.92 to 0.97, inside luck.
+- Rows asked both ways came out as exact mirrors of each other, as built.
+
+**A defect found in the result file, fixed, the run not repeated.** `hit_rate_on_other_days`
+is wrong in every cell (0.00002 where about 0.5 is right): with the halves given, the
+engine read a number left over from the last half in place of the weights of the other
+days. It is a description, printed for a cell that passes; the edge, luck, the p-value
+and the reading never read it. Checked: the same made-up cell with and without halves
+agrees to the last digit in every other number. Fixed in `statistics.py` with a test
+that holds every reported number the same with and without groups. The one test that
+gave groups and looked at this number asked only that it be well under the hit rate,
+which a number near nothing is.
+
+**For G10** (the direction is taken with the user): three measurements now. The
+survivors have no edge; library v1 finds nothing in today's indicators up to an hour;
+library v2, on almost five years of daily decisions over every index member, passes
+nothing, and by the rule's middle cell cannot rule out an edge the size of the bar at
+any horizon. By the rule the feed question is reopened. Not decided.
