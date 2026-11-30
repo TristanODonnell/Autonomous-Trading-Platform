@@ -8,12 +8,14 @@ nothing through the whole of v2.
 
 from __future__ import annotations
 
+import copy
 from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from autonomous_trading_platform.application.services import history_screen_service
 from autonomous_trading_platform.application.services.daily_history_loader import DailyHistory
 from autonomous_trading_platform.application.services.history_screen_service import (
     HistoryScreenError,
@@ -21,8 +23,13 @@ from autonomous_trading_platform.application.services.history_screen_service imp
     run_history_screen,
 )
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
+from autonomous_trading_platform.research.signal_screen.history import HALVES
 from autonomous_trading_platform.research.signal_screen.libraries import V1, V2
 from autonomous_trading_platform.research.signal_screen.library import Library
+from autonomous_trading_platform.research.signal_screen.reading_history import (
+    RULE_ON_ANOTHER_FEED,
+    read_history_into_g10,
+)
 from autonomous_trading_platform.research.signal_screen.report import render_report
 from autonomous_trading_platform.research.signal_screen.screen import ScreenSettings
 
@@ -71,20 +78,23 @@ def _frame(days: list[date], closes: np.ndarray, *, seed: int = 1) -> pd.DataFra
     )
 
 
-def _source(days, frame, *, spells=None, last_day=None) -> HistoryScreenSource:
+def _source(
+    days, frame, *, spells=None, last_day=None, feed="iex", traded_feed=None
+) -> HistoryScreenSource:
     symbols = sorted(frame["symbol"].unique())
     return HistoryScreenSource(
         history=DailyHistory(
             dataset_version_id="daily_history_test",
             first_day=days[0],
             last_day=last_day or days[-1],
-            feed="iex",
+            feed=feed,
             index_name="sp500",
             content_hash="c" * 64,
             frame=frame,
         ),
         spells=spells if spells is not None else {symbol: ALWAYS for symbol in symbols},
         sessions_between=lambda first, last: [day for day in days if first <= day <= last],
+        traded_feed=traded_feed,
     )
 
 
@@ -209,6 +219,90 @@ def test_what_the_screen_read_is_reported(planted):
     assert all(h["stale"] == 0 and h["written_off"] == 0 for h in daily["horizons"])
     assert planted["settings"]["pieces"] == ["first_half", "second_half"]
     assert planted["settings"]["declared"] is False  # 2,000 flips: a rehearsal
+
+
+# --------------------------------------------------------------------- another feed
+#
+# Decided by the user on 2026-11-29: the screen, and nothing else, reads SIP daily bars
+# from 2016, on a platform that trades on IEX.
+
+
+def test_the_feeds_reach_the_reading_and_what_was_read_names_both():
+    days = _weekdays(200)
+    library = _rows("d.vol20_strong_up", "d.above_sma20", "r.rev_1w_top")
+    source = _source(days, _frame(days, _closes(200, 30, seed=11)), feed="sip", traded_feed="iex")
+    # 200 draws of luck: the smallest p-value there can be is 1 in 201, and passing
+    # alone among 24 cells takes 1 in 240. Nothing passes, whatever the noise holds.
+    report = run_history_screen(source, library=library, settings=ScreenSettings(flips=200))
+    assert report["summary"]["cells"] == 24 and report["summary"]["passed"] == 0
+    assert (report["source"]["feed"], report["source"]["traded_feed"]) == ("sip", "iex")
+    reading = report["reading"]
+    assert (reading["history_feed"], reading["traded_feed"]) == ("sip", "iex")
+    assert reading["rule"] == RULE_ON_ANOTHER_FEED
+    # The rows say which of them read volume: the rule holds those findings back.
+    assert {row["id"]: row["reads_volume"] for row in report["rows"]} == {
+        "d.vol20_strong_up": True,
+        "d.above_sma20": False,
+        "r.rev_1w_top": False,
+    }
+    assert reading["waiting_for_feed"] == 0 and reading["found_waiting"] == []
+    # On the longer history no horizon reads "not enough data": it is the last word.
+    assert reading["short_reads"] == "could not tell"
+    assert {h["reads"] for h in reading["by_horizon"]} <= {"nothing there", "could not tell"}
+    text = render_report(report)
+    assert "Bars daily_history_test (feed sip), " in text
+    assert "NOT THE FEED THE PLATFORM TRADES ON (iex): a screen-only exception" in text
+    # No finding waits, so the table has no column for them.
+    assert "wait for the feed" not in text
+
+
+def test_on_the_platforms_own_feed_the_report_says_nothing_of_another(planted):
+    assert planted["source"]["traded_feed"] is None
+    assert planted["reading"]["waiting_for_feed"] == 0
+    assert all(not cell["waits_for_feed"] for cell in planted["cells"])
+    text = render_report(planted)
+    assert "Bars daily_history_test (feed iex), " in text
+    assert "NOT THE FEED" not in text and "wait for the feed" not in text
+
+
+def test_a_finding_held_back_for_the_feed_is_shown_as_waiting(planted):
+    """The planted reversal, read again as if its bottom-fifth row read volume and the
+    bars were SIP's on a platform that trades on IEX. The row is still found; it is
+    marked, and what is built from is what is left."""
+    report = copy.deepcopy(planted)
+    rows = [{**row, "reads_volume": row["id"] == "r.rev_1w_bottom"} for row in report["rows"]]
+    report["reading"] = read_history_into_g10(
+        cells=report["cells"],
+        rows=rows,
+        cost_bp=2.0,
+        pieces=HALVES,
+        history_feed="sip",
+        traded_feed="iex",
+    )
+    report["source"] = {**report["source"], "feed": "sip", "traded_feed": "iex"}
+    reading = report["reading"]
+    assert {entry["row"] for entry in reading["found_waiting"]} == {"r.rev_1w_bottom"}
+    assert {entry["row"] for entry in reading["found"]} == {"r.rev_1w_top"}
+    assert reading["waiting_for_feed"] >= 1 and reading["predicting_higher"] == 0
+    # The top fifth predicts lower: with the bottom fifth held back there is an exit
+    # and no direction, where the same result on IEX read a ranking family.
+    assert [outcome["key"] for outcome in reading["applies"]] == ["only_lower", "waits_for_feed"]
+    held = _cell(report, "r.rev_1w_bottom")
+    assert held["finding"] and held["waits_for_feed"] and not held["tradeable"]
+    text = render_report(report)
+    assert "a finding on volume the platform's feed does not carry: waits for the feed" in text
+    assert "findings on rows that read volume, on a feed the platform does not trade on" in text
+    assert "    rows: r.rev_1w_bottom at " in text
+    # The table by horizon gains a column for them.
+    assert "wait for the feed" in text
+    # The run it was read from is as it was.
+    assert _cell(planted, "r.rev_1w_bottom")["tradeable"]
+
+
+@pytest.mark.parametrize("feed", ["iex", "sip"])
+def test_the_feed_the_platform_trades_on_is_its_setting(monkeypatch, feed):
+    monkeypatch.setenv("ALPACA_DATA_FEED", feed)
+    assert history_screen_service._traded_feed() == feed
 
 
 def test_noise_passes_nothing_through_the_whole_of_v2():

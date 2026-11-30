@@ -21,6 +21,8 @@ from autonomous_trading_platform.application.services.daily_history_loader impor
 from autonomous_trading_platform.application.services.daily_history_service import (
     ADJUSTED,
     AS_TRADED,
+    BATCH_SIZE,
+    FEEDS,
     DailyHistoryService,
     daily_history_content_hash,
     history_table,
@@ -220,6 +222,83 @@ def test_bars_are_asked_for_twice_per_look_up_day_and_never_past_the_window(
     (window,) = source.windows
     assert window[0] == datetime(2023, 3, 1, tzinfo=UTC)
     assert window[1].date() == END and window[1] < _stamp(END + timedelta(days=1))
+
+
+# --------------------------------------------------------------------- the feed
+
+
+class _RecordingSource(_FakeSource):
+    """Stands in for the provider's client where the service builds its own: keeps how
+    each one was built."""
+
+    built: list[dict[str, Any]] = []
+
+    def __init__(self, *, batch_size: int, feed: Any = None) -> None:
+        super().__init__(_world())
+        type(self).built.append({"batch_size": batch_size, "feed": feed})
+
+
+@pytest.fixture
+def provider(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    from autonomous_trading_platform.universe.providers import alpaca_daily_bar_source
+
+    _RecordingSource.built = []
+    monkeypatch.setattr(alpaca_daily_bar_source, "AlpacaDailyBarSource", _RecordingSource)
+    monkeypatch.setenv("ALPACA_DATA_FEED", "iex")
+    return _RecordingSource.built
+
+
+def _own_source(session: Session, base_path: Path, **more: Any) -> DailyHistoryService:
+    """The service as the command builds it: no source handed in."""
+    return DailyHistoryService(
+        session,
+        base_path=base_path,
+        constituents=parse_membership_csv(MEMBERSHIP, index_name="test500"),
+        trading_days=_weekdays,
+        **more,
+    )
+
+
+def test_a_named_feed_is_the_feed_asked_and_the_feed_stored(
+    db_session: Session, base_path: Path, provider: list[dict[str, Any]]
+):
+    """Decided by the user on 2026-11-29: the screen, and nothing else, may read SIP
+    daily bars. The label stored with the version has to be the feed that was asked."""
+    from alpaca.data.enums import DataFeed
+
+    result = _own_source(db_session, base_path, feed="sip").build(start=START, end=END, now_utc=NOW)
+    assert provider == [{"batch_size": BATCH_SIZE, "feed": DataFeed.SIP}]
+    assert result.status == "created" and result.feed == "sip"
+    version_id = result.dataset_version_id
+    assert version_id is not None
+    row = _row(db_session, version_id)
+    assert row.metadata_json["feed"] == "sip" and row.source_manifest["feed"] == "sip"
+    assert load_daily_history(db_session, version_id, base_path=base_path).feed == "sip"
+
+
+def test_with_no_feed_named_the_platforms_feed_is_asked(
+    db_session: Session, base_path: Path, provider: list[dict[str, Any]]
+):
+    result = _own_source(db_session, base_path).build(start=START, end=END, now_utc=NOW)
+    # No feed is handed to the client: it reads the platform's own from the settings.
+    assert provider == [{"batch_size": BATCH_SIZE, "feed": None}]
+    assert result.status == "created" and result.feed == "iex"
+
+
+def test_a_plan_names_the_feed_and_builds_no_client(
+    db_session: Session, base_path: Path, provider: list[dict[str, Any]]
+):
+    result = _own_source(db_session, base_path, feed="sip").build(
+        start=START, end=END, now_utc=NOW, plan_only=True
+    )
+    assert (result.status, result.feed) == ("planned", "sip")
+    assert provider == []
+
+
+def test_a_feed_that_is_not_known_is_an_error(db_session: Session, base_path: Path):
+    assert FEEDS == ("iex", "sip")
+    with pytest.raises(ValueError, match="a feed is one of iex, sip"):
+        DailyHistoryService(db_session, base_path=base_path, feed="otc")
 
 
 # --------------------------------------------------------------------- a build

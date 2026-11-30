@@ -325,6 +325,11 @@ INDICATORS: dict[str, Callable[..., Column]] = {
     "volume_spike": volume_spike,
 }
 
+# The indicators whose value changes with the volume column. A feed that sees another
+# share of the market's trading reads these differently (IEX carries about 4% of the
+# volume SIP does), so a row built on one is bound to the feed it was screened on.
+READS_VOLUME: frozenset[str] = frozenset({"average_volume", "volume_ratio", "volume_spike"})
+
 
 def indicator_column(name: str, data: IndicatorInput, **parameters: float) -> Column:
     """The named indicator on every bar of ``data``."""

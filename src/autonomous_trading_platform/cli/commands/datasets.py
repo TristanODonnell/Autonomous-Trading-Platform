@@ -119,6 +119,16 @@ def register(subparsers) -> None:
     )
     history_mode.add_argument("--enforce", action="store_true", help="Fetch, check and register.")
     history.add_argument(
+        "--feed",
+        choices=["iex", "sip"],
+        default=None,
+        help=(
+            "The provider feed to ask. Default: the feed the platform trades on. Another "
+            "feed is the screen-only exception to the one-feed rule; the version is "
+            "labelled with it."
+        ),
+    )
+    history.add_argument(
         "--output", type=Path, default=None, help="Also write the result, report included, here."
     )
     history.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
@@ -211,10 +221,12 @@ def handle_build_daily_history(args: argparse.Namespace) -> int:
         DailyHistoryService,
     )
 
-    print_header(f"Daily history {args.start} to {args.end}")
+    feed = f", feed {args.feed}" if args.feed else ""
+    print_header(f"Daily history {args.start} to {args.end}{feed}")
     try:
         with session_scope() as session:
-            result = DailyHistoryService(session, base_path=args.data_root).build(
+            # No feed named: the service asks the feed the platform trades on.
+            result = DailyHistoryService(session, base_path=args.data_root, feed=args.feed).build(
                 start=args.start,
                 end=args.end,
                 now_utc=datetime.now(UTC),

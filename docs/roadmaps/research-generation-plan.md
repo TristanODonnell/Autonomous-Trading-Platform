@@ -67,6 +67,13 @@ and the evidence for every line are in section 3.
 > 2.96, 13.47, 23.86 and 42.50 bp against bars of 2, 10, 20 and 42), so the feed question
 > is reopened (SIP daily bars, a longer history): section 5, "The signal screen, library
 > v2". Next, with the user: that question and G10's direction.
+> **A free, read-only SIP check ran on B on 2026-11-30 UTC (the user's go-ahead):** SIP
+> daily bars are served on the free plan from 2016-01-04 (2,355 observed sessions against
+> 1,207), an IEX close is a middle 2.7 bp from SIP's, volume does not carry over:
+> section 5, "The SIP check". **Decided by the user 2026-11-29: the screen reads the
+> longer SIP daily history, for the screen only** (the simulations and Box A stay on IEX):
+> top board, "Signal screen, stage 2 on a longer history". Next there: two points of the
+> reading with the user, then the feed option on the pull.
 
 ### Where this plan joins the pre-launch plan (added 2026-11-25)
 
@@ -273,6 +280,48 @@ Key: 🟢 done (shipped; anything left is a follow-up or waits on something else
 Keep this board in step with the boxes: when a box changes in section 3, change its row.
 "Done / open" counts checkboxes.
 
+**Signal screen, stage 2 on a longer history: SIP daily bars from 2016 (opened 2026-11-29; a screen-only exception to the one-feed rule)**
+
+Where this comes from: stage 2 read "not enough data" at every horizon, and the reading
+rule sends that outcome to the feed question (SIP daily bars, a longer history). A
+read-only check on B found the free plan serves SIP daily bars from 2016-01-04, about
+twice the sessions (section 5, "The SIP check"). The user then decided the screen reads
+them. **New work, opened by that decision; not on the plan before it.**
+
+Reused, unchanged: library v2 (52 rows, the same hash), the engine, the reader's rules,
+the reading rule, the pull and its report. New: a feed option on the pull; the exception
+written where the one-feed rule is written; the feed named in the printed report; two
+points of the reading settled before the pull (rows 2 and 3). Untouched: the 5-minute
+IEX dataset, the pipeline, the gates, the bench re-sim, Box A and the feed it trades
+on, the IEX daily history and its result, the holdout.
+
+**Why it cannot reach the simulations** (the user's question, 2026-11-29: "does this
+corrupt the sims if the screener uses sip but nothing else"; checked in the code the same
+day). The screen's code is imported only by its own two services and its command. A
+daily-history dataset is read only by the screen's loader, by its version id. A dataset
+stores its feed and the screen copies it into its result. What the screen writes is a
+file a person reads. The risk is a wrong pointer, not a wrong number: a finding that
+shows only on SIP would be built and then fail the pipeline's gates on IEX. That costs a
+build, and cannot pass a strategy. The question returns if a finding has to be confirmed
+on a long daily history, because then a simulation would read SIP: that is D1's switch,
+decided then, not here.
+
+| # | Decision | State |
+|---|---|---|
+| 1 | Whether the screen reads SIP daily bars | ✅ decided 2026-11-29 (user: "Yes, for the screen only"): a written exception to D1 for the screen alone. Not taken: waiting for the full switch at go-live (stage 2 stays at "not enough data"); a wider read-only look first (the pull's report shows the same before any screen runs) |
+| 2 | The 9 rows that read volume (IEX's volume is 4% of SIP's and a busy day agrees 0.73) | ✅ decided 2026-11-29 (user: "Keep all 52, label them"): library v2 stays as fixed, the same 416 cells, so this run is the IEX run's test on more data. A volume row that passes is reported and marked as waiting for the feed switch; it is not a candidate to build while Box A trades on another feed. Told to the user before the choice: the row nearest to passing on IEX was a volume row (`d.vol20_strong_up`, p 0.0156). Not taken: a library v3 of 43 rows (the list would change after a run was seen); all 52 with no label (G10 could be pointed at what Box A cannot see) |
+| 3 | What "not enough data" sends G10 to on this run: the rule's text says "the feed question is reopened", and this run is that question's answer | ✅ decided 2026-11-29 (user: "The last word for this library"): a horizon that still reads "not enough data" on SIP is recorded as **"could not tell"**, not "nothing there"; no more history is pulled for library v2; G10's direction is weighed with the user from the roadmap's other levers, as for "nothing there". Fixed before the pull so the choice is not made with the result in view (looking again each time the data is short is a way for luck to pass). Not taken: reopening the data question again (paid history from before 2016); deciding when the result is seen |
+| 4 | The window | 2016-01-04 to 2026-05-15: everything SIP has before the holdout, which is what "a longer history" says and what the arithmetic in section 5 assumed. It holds the sessions the IEX run read; nothing passed there and the library is unchanged, so nothing was chosen from that run. Stated, not asked; the user can change it |
+
+| # | Item | State |
+|---|---|---|
+| 1 | Code: `--feed` on `atp datasets build-daily-history`, reaching the provider call; the default stays the feed the platform trades on; the exception written in the pull's docstring and under D1; the printed report names the feed | 🟡 built locally 2026-11-29, not committed. `--feed iex\|sip`; before this the service's feed was a label only and never reached the provider call, now the feed named is the feed asked and the feed stored (a test holds the three together). With no feed named nothing changes. The report's "Bars" line names the feed, and says in capitals when it is not the feed the platform trades on |
+| 2 | Code for rows 2 and 3 above, if they need any | 🟡 built locally 2026-11-29, not committed. The rule (`reading_history.py`) is told the feed of the bars and the feed traded (the screen's service reads the second from the setting live ingestion uses); a row says whether it reads volume, off its indicators, outside what the library's hash covers (v1's and v2's hashes are unchanged; a test checks the hand-kept list of indicators by changing only the volume). 15 new tests (8 on the rule, 2 on the library, 5 on the screen's service), and 5 more on row 1 (4 on the pull, 1 on the command) |
+| 3 | Rehearsal on the laptop at the new size (made-up prices, 736 names, 2,607 sessions): time and peak memory against B's ceiling | ✅ 2026-11-29, declared settings, bars labelled sip on a platform that trades on iex (`rehearse_longer.py`, rehearsal folder). **Noise: 137 s, peak 686 MiB**, 416 of 416 cells tested, 0 pass (smallest p 0.0033), 471 blocks, all four horizons "nothing there". At the IEX size the laptop took 385 MiB and B 584, so about 1.0 to 1.1 GiB on B against 3,055 (my estimate). Luck reaches 0.65, 2.78, 5.22 and 9.28 bp, 0.71 of the IEX-size rehearsal's: what the square root of 1.95 times the sessions gives, on made-up prices. **With 6 bp planted after a day of high volume: 26 cells pass, all 26 on rows that read volume; 17 findings wait for the feed, none is a candidate**, and the horizons read "nothing there" for what can be built |
+| 4 | Suite and hooks; commit and push on the user's word; merge and deploy by the user | 🟡 suite and hooks done 2026-11-29: **6,672 passed, 0 failed** (5 skipped, 1 unexpected pass and 42 deselected, as before), in 25 pieces on the laptop; 6,651 at the last full run, and the 21 more are this change's 20 and the one PR #214 added. ruff, ruff format and mypy clean. Not committed: waits for the user's word. One thing kept as it is and written here so it is not hidden: the rule knows the longer history by its feed's name (`sip`), not by its length, so a later SIP pull over a shorter window would also print "the last word" |
+| 5 | The pull on B: plan, then pull (go-ahead needed). Its report to the user before any screen, names that stopped trading between 2016 and 2020 first | ⬜ |
+| 6 | The run on B (go-ahead needed); results into section 5 | ⬜ |
+
 **Signal screen, stage 2 (done 2026-11-30 UTC: built, rehearsed, the engine repaired, pulled and run on B; 416 cells tested, 0 pass, "not enough data" at every horizon, section 5; decided 2026-11-27, the engine repaired 2026-11-27 after the rehearsal and its last checks done 2026-11-28, see "The rehearsal on noise"; the reading rule amended and the coded rows confirmed by the user 2026-11-28; merged as PR #213)**
 
 Stage 1 could not read horizons of a session and longer ("not enough data", section 5):
@@ -411,6 +460,30 @@ pull the screen refuses today; and the pipeline scores every strategy on those d
 last, so a family picked for looking good there would no longer be tested by them);
 and a control of 5% in place of 10% (the 13 cells would not have passed in the
 rehearsal, which is indicative only: it drew luck 1,000 times, the declared run 10,000).
+
+**Amended 2026-11-29, for a history on another feed** (two points; both after the first
+run, on IEX daily bars, was read, and before any SIP bar was pulled; the top board,
+"Signal screen, stage 2 on a longer history", has the choices not taken). Neither
+changes what is tested: the 52 rows, the 416 cells and the control over all of them are
+as they were, and a history on the feed the platform trades on reads exactly as before
+(checked: the IEX result file from B, read again by the amended rule, is the same in
+every key it had and in all 416 cells).
+
+**3: a finding on a row that reads volume waits for the feed** (user: "Keep all 52,
+label them"). Where the bars come from a feed the platform does not trade on, such a
+finding is reported and marked. It is not a candidate to build, it is not counted
+tradeable, and it picks none of the outcomes in the table; it is listed beside whichever
+outcome applies. A horizon is read on the findings that can be built. Which rows read
+volume is read off their indicators (9 of the 52), not kept as a list of rows. The label
+follows the two feeds, so it ends by itself on the day the platform trades on the feed
+the bars came from.
+
+**4: "not enough data" on the longer history is the last word for this library** (user:
+"The last word for this library"). The table sends that outcome to the feed question,
+and the longer history is the question's answer: the provider has none longer. A horizon
+where luck still reaches its bar reads **"could not tell"**, which is not "nothing
+there". No more history is pulled for library v2, and the roadmap's other levers are
+weighed with the user, as for "nothing there".
 
 Build (2026-11-27; the order is mine: the rows first, since they need no data and the user checks them before the hash is pinned):
 
@@ -669,7 +742,28 @@ Put back to the user (one at a time, before any stage 2 bar is read):
    by name first, which needs an option the daily screen does not have.
 7. **The rule's outcome: the feed question is reopened** (SIP daily bars, a longer
    history). Open, with the user, beside G10's direction. Section 5 has the arithmetic of
-   what more sessions would buy.
+   what more sessions would buy. **Looked at first, read-only, on the user's go-ahead
+   (2026-11-30 UTC; section 5, "The SIP check"):** the free plan serves SIP daily bars
+   from 2016-01-04 (2,355 observed sessions against 1,207); an IEX close is a middle
+   2.7 bp from SIP's with no lean; volume does not carry over (correlation 0.73);
+   2024-12-23's IEX closes are wrong by a middle 57 bp. ✅ **Decided 2026-11-29: "Yes,
+   for the screen only"**; the work is on the board above this one.
+8. **Whether the 5-minute results are the feed's** (the user, 2026-11-29: "could
+   everything still be failing because we are using IEX overall?"). **Not measured.**
+   Stage 1's "nothing there" up to an hour is a reading of IEX 5-minute bars, about 20
+   names over 18 months, and no wider. At daily horizons the feed is not the reason,
+   volume apart: an IEX close is a middle 2.7 bp from SIP's where a usual daily move is
+   95 (section 5, "The SIP check"). For 5-minute bars nothing has been set against SIP.
+   What is known points both ways: 6.7% of stage 1's 5-minute returns end on a price
+   from before the entry, and three names (CRM, COST, DIA) had 39% to 61% of their
+   5-minute bars over 21 live sessions, six more 66% to 86% (D1); and the
+   largest edges stage 1 saw there were 0.5 to 1.7 bp against a 2 bp cost. A read-only
+   look like the daily one would size it (whether the free plan serves SIP 5-minute
+   history, which is D1's deferred probe; bars IEX lacks; closes; stale bars); if the
+   gap is large, stage 1 run again on SIP 5-minute bars is the direct test. A signal
+   seen only on SIP can be traded only with SIP live (the paid plan), so this is also
+   the question of what that plan would buy. New work, not started; with the user,
+   after the longer daily run (my recommendation for the order).
 
 **Signal screen, stage 1 (done 2026-11-27: built, run, no findings; added 2026-11-27)**
 
@@ -921,7 +1015,7 @@ work. Its note stays in section 3.
 
 | Item | What it is | Status | Done / open | What is left |
 |---|---|---|---|---|
-| ⚪ D1 | One feed everywhere (IEX now, SIP at go-live) | Rule and trigger agreed. The free-tier probe has not been run; deferred by the user 2026-11-15 until the other updates are done | 0 / 13 | Nothing now. The probe and the rest come with the switch |
+| ⚪ D1 | One feed everywhere (IEX now, SIP at go-live) | Rule and trigger agreed. The free-tier probe (a two-day 5-minute backfill on SIP) has not been run; deferred by the user 2026-11-15 until the other updates are done. Daily bars only were looked at on 2026-11-30 UTC, read-only (section 5, "The SIP check"): served on the free plan from 2016-01-04 | 0 / 13 | Nothing now. The probe and the rest come with the switch |
 | ⚪ D2 | Parquet integrity for research reads | Not started (the four defects re-confirmed in the code 2026-11-15). **Deferred by the user 2026-11-24**, see the Deferred table above | 0 / 4 | A trace of what the defects can reach in the 24-month dataset; then compaction deleting unread fragments comes first |
 
 🟡 **Steps 1 to 5 (generator and plumbing): Step 1 started 2026-11-22, the rest not.** Step 1 baseline 6 / 6 since 2026-11-24, when its last box, the composite-grid baseline, moved to Step 1b by the user's decision (Step 1b: 9 done, 11 open since 2026-11-24, task list at its top; the audit's six boxes read, task 1 and task 3 done, findings G1 to G9 each decided, their build rows on the Step 1b board above; G10, the kind of search, left open on purpose). Before that 6 / 7 (rewritten for the long window; first job decided, fixture on B, both conditions decided; the run finished 2026-11-23 06:06 UTC, exit 0: 30 candidates in, 8 through every stage, all 8 negative on the holdout; found on reading it: the job kept no stage's verdict on any strategy, so a gate report was built and merged as PR #198, and the baseline rerun with it on B 2026-11-23, exit 0: the same run, its gates' evidence now readable; open: the composite-grid baseline), Step 1b generation system review 0 / 7 (added 2026-11-15), Step 2
@@ -3741,6 +3835,15 @@ worst-coverage names).
 strategy on SIP bars and trading it on IEX bars scores signals it will never see live; a
 SIP-ranked pool promotes names the live loop cannot follow; a SIP backfill under IEX daily
 versions puts a seam in the rolling window on 10/09. So no half-measures:
+- **One written exception (user, 2026-11-29: "Yes, for the screen only").** The signal
+  screen may read SIP daily bars from 2016, because IEX's daily history is too short for
+  it to tell an edge from luck (section 5, "The signal screen, library v2" and "The SIP
+  check"). It does not break the reason for the rule: no simulation and no trading reads
+  a daily history or the screen's result (checked in the code), a finding is a candidate
+  that the pipeline confirms on the tape that is traded, and a finding on volume, which
+  the two feeds see differently, waits for the switch. The feed is stored with the
+  dataset and printed on the screen's report. Nothing else may read SIP before the
+  switch below. Top board, "Signal screen, stage 2 on a longer history".
 - The probe below has not been run (user, 2026-11-15), and SIP work waits until the
   other updates are done: the switch is mostly on the data provider's side, not in our
   code. Longer history for research (package B) is loaded on IEX and does not wait on it.
@@ -7222,3 +7325,100 @@ survivors have no edge; library v1 finds nothing in today's indicators up to an 
 library v2, on almost five years of daily decisions over every index member, passes
 nothing, and by the rule's middle cell cannot rule out an edge the size of the bar at
 any horizon. By the rule the feed question is reopened. Not decided.
+
+### The SIP check: daily bars on the other feed (2026-11-30 UTC, read-only)
+
+Stage 2 read "not enough data", and the stage 2 board's row 1 reopens SIP daily bars on
+that outcome. The user asked whether this is the live-against-backtest problem (research
+on one tape, trading on another) and gave the go-ahead for a look first ("Yes, run the
+check", 2026-11-29). **A measurement of the other feed: no research and no trading reads
+it, and nothing is decided by it.**
+
+On B at 01:05 UTC, in a throw-away worker container under the job lock, through the
+project's own daily-bar client with the feed given to that one object
+(`AlpacaDailyBarSource(feed=DataFeed.SIP)`). No setting changed, no dataset written,
+nothing from 2026-05-18 on asked for, three requests, 24 tickers. Exit 0. The script and
+its output are in the laptop's rehearsal folder (`b_sip_check/`; not tracked).
+
+**1. The free plan serves SIP daily history, and it starts on 2016-01-04.** AAPL, asked
+from 2015-01-01 to 2026-05-15: 2,607 bars, the first on 2016-01-04, every full year 250
+to 253 sessions, none without volume; 1,148 sessions before IEX's first day. Adjusted
+prices are served back there too (the first close is 105.35 as traded and 23.67
+adjusted). With the same 252 sessions before the first decision, that is **2,355
+observed sessions against stage 2's 1,207 (1.95 times)**. Index membership is not the
+limit: the file the repo ships reaches back to 1996, and 736 tickers were members at
+some time from 2016-01-04 to 2026-05-15 (623 from 2020-07-27; counted on the laptop).
+
+**2. The three damaged sessions, on SIP** (24 tickers: eight large names, the seven
+without an IEX bar on 2024-12-23, five without one on each thin session; looked up as
+of 2026-05-15 as the pull did).
+
+| Session | With a bar on IEX | With a bar on SIP | SIP volume against the name's usual | IEX close against SIP's where both: middle, largest |
+|---|---|---|---|---|
+| 2021-10-25 | 8 of 24 | 24 of 24 | 0.15 | 1.3 bp, 4.1 bp (8 names) |
+| 2022-03-08 | 5 of 24 | 24 of 24 | 0.13 | 6.5 bp, 9.6 bp (5 names) |
+| 2024-12-23 | 17 of 24 | 24 of 24 | 0.85 | 56.8 bp, 131.1 bp (17 names) |
+
+- **2024-12-23 is a whole day on SIP, and IEX's closes that day are wrong**: a middle
+  57 bp from SIP's, against 2.7 bp on a usual day. The entry above read it from the
+  volume ("probably an early price"); this measures it. It was a counted session in the
+  stage 2 run. My estimate of its effect on a cell stays under 0.1 bp: one session of
+  1,207, and a return that ends on that day and one that starts on it err in opposite
+  directions.
+- **The two thin sessions are not whole on SIP either.** Every name has a bar, with about
+  a seventh of a usual day's volume. The provider's record of those two days is short on
+  both feeds (my reading; the cause is not known). Where both feeds have a bar the closes
+  agree as on any day (few names).
+
+**3. How far an IEX close is from a SIP close** (the same ticker and session, as traded;
+34,833 name-days. SIP has a bar for every one of the 24 names on every one of the 1,459
+sessions; IEX lacks 183, of which 143 are TPL).
+
+| | |
+|---|---|
+| The same to the cent | 7.8% |
+| Within 1 bp / 5 bp / 10 bp / 25 bp | 22.5% / 71.5% / 88.4% / 96.8% |
+| Difference, either way: middle / 90% / 99% / largest | 2.7 bp / 11.0 bp / 67 bp / 714 bp (TPL) |
+| Mean difference with its sign | +0.15 bp (IEX above) |
+| By ticker, middle difference | 1.6 to 2.9 bp for 17 names; 4.0 to 7.9 bp for six (BKNG, CMG, MLM, ZBRA, WST, FICO); TPL 27 bp |
+| One-session returns: correlation between the feeds | 0.9938 |
+| One-session returns: difference, middle / 95% / 99% | 4.0 bp / 25 bp / 92 bp, where a usual move is 95 bp |
+
+**4. Volume does not carry over.** IEX's volume is a middle 4.1% of SIP's (1.7% for AAPL
+to 7.1% for BKNG). Volume against its own 20-session average, which is what a volume row
+reads: the correlation between the feeds is 0.73 at the middle ticker (0.59 to 0.81). A
+busy day on one feed is often not a busy day on the other.
+
+**What it says about live against backtest** (my reading of the numbers; the one-feed
+rule D1 is the user's and stands until the user changes it).
+
+- **A row that reads prices.** The two feeds' closes differ by a few bp either way with
+  no lean. The reader enters at the next session's close (fixed 2026-11-27), so an error
+  in the close a row decided on is not in the return it is scored on. The difference
+  adds a little noise (4 bp where a usual move is 95) and cannot make an edge by
+  itself. For most names a result on SIP closes should hold on IEX closes; not for a
+  name IEX sees as little of as TPL.
+- **A row that reads volume** (9 of the 52, counted from the library: the seven of the
+  volume family and the two "on volume" rows) does not carry: on SIP it would be scored
+  on something the trading box does not see.
+- **Fills.** An order fills at the market's price, not at IEX's last trade. Of the two
+  closes, SIP's is the nearer to a fill at the close (my reading; not measured).
+- D1's reasons were 5-minute bars (IEX has holes there and SIP does not) and a pool
+  ranked on volume. Neither is measured here.
+
+**Not checked.** More than 24 tickers (seven of them chosen because IEX lacked them, so
+the sample leans to names IEX sees little of). Names that left the index or stopped
+trading between 2016 and 2020: whether SIP has their bars, which a pull's report would
+show. 5-minute bars on SIP, which is D1's probe as it is written (a two-day backfill):
+not run, D1's box stays open. Whether SIP's close is the official closing price. Why the
+two thin sessions are thin.
+
+**For the feed question.** The start the arithmetic above assumed (2016) is now measured.
+Its luck figures (about 2.1, 9.6, 17.1 and 30.4 bp at the middle cell, under the bar at
+5, 10 and 21 sessions) stay arithmetic, with one more caution: the added years hold
+March 2020.
+
+**Decided by the user 2026-11-29: "Yes, for the screen only."** The screen reads the
+longer SIP daily history as a written exception to the one-feed rule; the simulations
+and Box A stay on IEX. The work is on the top board ("Signal screen, stage 2 on a longer
+history"), with why it cannot reach the simulations.

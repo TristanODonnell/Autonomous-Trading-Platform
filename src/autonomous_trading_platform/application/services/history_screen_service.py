@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +69,19 @@ class HistoryScreenSource:
     spells: Spells
     # The exchange's sessions between two days, both included.
     sessions_between: Callable[[date, date], Iterable[date]]
+    # The feed the platform trades on. Where the history's bars come from another one
+    # (the screen-only exception to the one-feed rule, plan decision D1), a finding on
+    # a row that reads volume waits for the feed (``reading_history.py``).
+    traded_feed: str | None = None
+
+
+def _traded_feed() -> str:
+    from autonomous_trading_platform.ingestion.market_data.clients.alpaca_market_data_client import (
+        get_data_feed,
+    )
+
+    feed = get_data_feed()
+    return str(getattr(feed, "value", feed))
 
 
 def history_screen_source(
@@ -90,6 +104,7 @@ def history_screen_source(
         history=history,
         spells={symbol: [(s.start, s.end) for s in spells] for symbol, spells in found.items()},
         sessions_between=RealMarketCalendar().trading_days,
+        traded_feed=_traded_feed(),
     )
 
 
@@ -170,7 +185,10 @@ def run_history_screen(
         settings=settings,
         horizons={"daily": HISTORY_HORIZONS},
         progress=progress,
-        read=read_history_into_g10,
+        # The rule is told which feed the bars came from and which the platform trades on.
+        read=partial(
+            read_history_into_g10, history_feed=history.feed, traded_feed=source.traded_feed
+        ),
     )
     # Decisions counted per session: members with a bar that day and one the day after.
     counted = np.isfinite(panel.grid([np.ones(len(made)) for made in panel.decisions])).sum(
@@ -180,6 +198,7 @@ def run_history_screen(
         "dataset_version": history.dataset_version_id,
         "content_hash": history.content_hash,
         "feed": history.feed,
+        "traded_feed": source.traded_feed,
         "index": history.index_name,
         "first_bar_day": sessions[0].isoformat(),
         "warmup_sessions": warmup,

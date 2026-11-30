@@ -56,6 +56,8 @@ def describe_library(described: Mapping[str, Any]) -> str:
 
 
 def _standing(cell: Mapping[str, Any]) -> str:
+    if cell.get("waits_for_feed"):
+        return "a finding on volume the platform's feed does not carry: waits for the feed"
     if cell["tradeable"]:
         return "a finding, tradeable as is"
     if cell["finding"]:
@@ -75,7 +77,7 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
     )
     for outcome in reading["applies"]:
         out.append(f"- {outcome['outcome']} ({outcome['findings']}): {outcome['direction']}")
-        for key in ("nothing_there", "not_enough_data", "horizons"):
+        for key in ("nothing_there", "not_enough_data", "horizons", "rows"):
             if outcome.get(key):
                 out.append(f"    {key.replace('_', ' ')}: {', '.join(outcome[key])}")
     if reading["note"]:
@@ -86,6 +88,8 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
     # A rule with a bar of its own per horizon (a long daily history) shows it; where the
     # bar is the cost at every horizon the lines are as stage 1 printed them.
     bar = reading.get("bar")
+    # Findings held back on another feed's volume get a column where there are any.
+    waiting = bool(reading.get("waiting_for_feed"))
     out.append("")
     out += _table(
         [
@@ -93,6 +97,7 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
             "cells tested",
             "findings",
             "tradeable",
+            *(["wait for the feed"] if waiting else []),
             "luck reaches (bp)",
             *(["bar (bp)"] if bar else []),
             "above every draw (bp)",
@@ -104,6 +109,7 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
                 str(h["cells_tested"]),
                 str(h["findings"]),
                 str(h["tradeable"]),
+                *([str(h.get("waiting_for_feed", 0))] if waiting else []),
                 _number(h["luck_reaches_bp"]),
                 *([_number(h["bar_bp"], "{:g}")] if bar else []),
                 _number(h["above_every_draw_bp"]),
@@ -113,10 +119,16 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
         ],
     )
     if bar:
+        short = reading.get("short_reads", "not enough data")
+        last_word = (
+            " (the last word for this library: no longer history is pulled for it)"
+            if short != "not enough data"
+            else ""
+        )
         out.append(
             "A horizon with no finding reads 'nothing there' only where luck's upper end "
             f"(97.5%) stays under its bar, {bar} at a {reading['cost_bp']:g} bp cost; where "
-            "it reaches the bar, 'not enough data'."
+            f"it reaches the bar, '{short}'{last_word}."
         )
     else:
         out.append(
@@ -145,11 +157,19 @@ def render_report(report: Mapping[str, Any]) -> str:
         out.append("NOT THE DECLARED SETTINGS (flips or seed changed): a rehearsal.")
     source = report.get("source")
     if source:
+        feed = source.get("feed")
         out.append(
-            f"Bars {source['dataset_version']}, {source['first_session']} to "
+            f"Bars {source['dataset_version']}{f' (feed {feed})' if feed else ''}, "
+            f"{source['first_session']} to "
             f"{source['last_session']} ({source['sessions']} sessions, "
             f"{source['names']} names); nothing from {source['holdout_start']} on is read."
         )
+        traded = source.get("traded_feed")
+        if feed and traded and str(feed).lower() != str(traded).lower():
+            out.append(
+                f"NOT THE FEED THE PLATFORM TRADES ON ({traded}): a screen-only exception to "
+                "the one-feed rule. A finding on a row that reads volume waits for the feed."
+            )
     out += [
         f"{summary['tested']} of {summary['cells']} cells tested; {summary['passed']} pass "
         f"at a {settings['q']:.0%} false discovery rate "
