@@ -379,10 +379,11 @@ def screen_cell(
         if fired_here < MIN_GROUP_FIRINGS or pairs_here <= 0:
             group_edges[name] = None
             continue
-        # The group's own returns: after its firings, and under the far firings.
-        after = own_sums[members].sum() / fired_here
-        other = other_sums[members].sum() / pairs_here
-        group_edges[name] = float(direction * (after - other))
+        # The group's own returns: after its firings, and under the far firings. (Named
+        # apart from ``other``, the weights of the other days, which is read again below.)
+        after_here = own_sums[members].sum() / fired_here
+        other_here = other_sums[members].sum() / pairs_here
+        group_edges[name] = float(direction * (after_here - other_here))
 
     return CellResult(
         tested=True,
