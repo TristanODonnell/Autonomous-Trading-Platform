@@ -47,7 +47,7 @@ from typing import Any, Literal
 
 import numpy as np
 
-from .indicators import INDICATORS, IndicatorInput, indicator_column
+from .indicators import INDICATORS, READS_VOLUME, IndicatorInput, indicator_column
 from .panel import Panel, Scale
 from .statistics import Direction
 
@@ -264,6 +264,12 @@ class Row:
     @property
     def predicts(self) -> str:
         return "higher" if self.direction == 1 else "lower"
+
+    @property
+    def reads_volume(self) -> bool:
+        """One of its readings changes with the volume column: the row is bound to the
+        feed it was screened on. Not part of what the hash covers (``tested``)."""
+        return any(r.indicator in READS_VOLUME for r in self.readings)
 
     def column(self, data: IndicatorInput) -> np.ndarray:
         """1.0 where every condition holds, 0.0 where one does not, NaN where a

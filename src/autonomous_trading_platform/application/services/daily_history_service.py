@@ -18,8 +18,13 @@ How the bars are asked for:
   its bars follow that company through a later change of ticker.
 - **Twice**: as traded, and adjusted for splits, dividends and spin-offs. The screen
   reads the adjusted pair; the prices as traded are kept to check it against.
-- **One feed**: the feed the platform trades on (research, the universe and trading read
-  one tape; plan decision D1).
+- **One feed**: the feed the platform trades on, unless the caller names another.
+  Research, the universe and trading read one tape (plan decision D1). The one written
+  exception is the signal screen on a longer history (decided by the user on
+  2026-11-29: SIP daily bars from 2016, for the screen only; research plan, "Signal
+  screen, stage 2 on a longer history"). It is safe because no simulation reads a daily
+  history or the screen's result, and it stays visible: the feed asked for is the feed
+  stored with the version, and the screen copies it into what it writes.
 
 **Nothing from the holdout is asked for.** A window that ends on or after
 ``HOLDOUT_START`` is refused, and so is a bar dated there in what comes back.
@@ -85,6 +90,8 @@ ADJUSTED = "all"
 # Tickers per request: six years of one is about 1,500 bars, and a response is held in
 # memory whole.
 BATCH_SIZE = 50
+# The feeds a build may be asked for by name (module docstring, "One feed").
+FEEDS = ("iex", "sip")
 # Columns of ``dataset_versions`` that mean nothing for this dataset (module docstring).
 REGISTRY_STAND_INS = ["price_basis"]
 _NEW_YORK = ZoneInfo("America/New_York")
@@ -115,6 +122,11 @@ class DailyHistoryService:
         constituents: IndexConstituents | None = None,
         trading_days: Callable[[date, date], Iterable[date]] | None = None,
     ) -> None:
+        """``feed``: the provider feed the bars are asked from and the version is
+        labelled with. Not given, it is the feed the platform trades on. A ``source``
+        handed in (a test's) is asked as it is, and ``feed`` only says what it serves."""
+        if feed is not None and feed not in FEEDS:
+            raise ValueError(f"a feed is one of {', '.join(FEEDS)}, got {feed!r}")
         self._session = session
         self._base_path = Path(base_path) if base_path is not None else get_data_root()
         self._source = source
@@ -247,7 +259,13 @@ class DailyHistoryService:
             AlpacaDailyBarSource,
         )
 
-        return AlpacaDailyBarSource(batch_size=BATCH_SIZE)
+        if self._feed is None:
+            # The feed the platform trades on, which the source reads from the settings.
+            return AlpacaDailyBarSource(batch_size=BATCH_SIZE)
+        from alpaca.data.enums import DataFeed
+
+        # A named feed is the feed asked, so the label stored with the version is true.
+        return AlpacaDailyBarSource(batch_size=BATCH_SIZE, feed=DataFeed(self._feed))
 
     def _fetch(
         self, lookups: dict[str, date], *, start: date, end: date

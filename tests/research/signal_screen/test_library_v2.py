@@ -322,3 +322,59 @@ def test_each_library_is_declared_for_one_kind_of_data():
     assert LIBRARIES == {"v1": V1, "v2": V2} and library_named("v2") is V2
     assert RUNS_ON == {"v1": "window", "v2": "daily_history"}
     assert V2.on_scale("5min") == () and len(V2.on_scale("daily")) == 52
+
+
+# --------------------------------------------------------------------- rows that read volume
+
+
+def test_the_rows_of_v2_that_read_volume_are_known_and_the_hash_does_not_move():
+    """A row that reads volume is bound to the feed it was screened on (IEX carries
+    about 4% of the volume SIP does), so its finding waits on another feed's bars
+    (``reading_history.py``; decided by the user on 2026-11-29). The fact is read off
+    the row's readings; it is not part of what is tested, so not of the hash."""
+    assert {row.id for row in V2.rows if row.reads_volume} == {
+        "d.vol20_above_avg_up",
+        "d.vol20_strong_up",
+        "d.vol_spike_up",
+        "d.vol_rising_up",
+        "d.vol20_strong_down",
+        "d.vol_spike_down",
+        "d.vol_rising_down",
+        # Two conditions, one of them on volume.
+        "d.z20_low_15_on_volume",
+        "d.roc10_up_on_volume",
+    }
+    # Volatility is not volume, and no row that ranks names sorts by volume.
+    assert not any(row.reads_volume for row in V2.rows if row.family.startswith("volatility"))
+    assert not any(row.reads_volume for row in V2.rows if row.rank is not None)
+    for row in V2.rows:
+        assert "reads_volume" not in row.tested() and "reads_volume" not in row.describe()
+    assert V2.content_hash() == "f9097c0d19305bed34b6607ad3ece0d2f61da018159cdbd3c3e9f737858c23b6"
+
+
+def test_an_indicator_reads_volume_exactly_when_changing_only_the_volume_changes_it():
+    """``READS_VOLUME`` is a list kept by hand; this keeps it true. Every indicator is
+    computed twice on the same closes, with two different volumes."""
+    from autonomous_trading_platform.research.signal_screen.indicators import (
+        INDICATORS,
+        READS_VOLUME,
+    )
+
+    rng = np.random.default_rng(3)
+    closes = 100 * np.cumprod(1 + rng.normal(0, 0.01, 400))
+    # Volumes that spike, so a reading with a threshold on volume has something to see.
+    one = IndicatorInput.without_splits(closes, rng.lognormal(10, 1.0, 400))
+    other = IndicatorInput.without_splits(closes, rng.lognormal(10, 1.0, 400))
+    # A reading of each indicator with real settings: from the libraries, or made here
+    # where no row uses the indicator.
+    readings = {r.indicator: r for row in (*V1.rows, *V2.rows) for r in row.readings}
+    readings.setdefault("momentum", reading("momentum", lookback=3))
+    readings.setdefault(
+        "rolling_standard_deviation", reading("rolling_standard_deviation", window=5)
+    )
+    # A new indicator has to be placed: it reads volume or it does not.
+    assert set(readings) == set(INDICATORS)
+    assert set(INDICATORS) >= READS_VOLUME
+    for name, made in readings.items():
+        moved = not np.array_equal(made.column(one), made.column(other), equal_nan=True)
+        assert moved == (name in READS_VOLUME), name

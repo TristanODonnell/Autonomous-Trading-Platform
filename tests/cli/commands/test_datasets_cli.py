@@ -242,8 +242,8 @@ class TestBuildDailyHistoryCli:
         test = self
 
         class _Service:
-            def __init__(self, session: Any, *, base_path: Any = None) -> None:
-                calls.append({"base_path": base_path})
+            def __init__(self, session: Any, *, base_path: Any = None, feed: Any = None) -> None:
+                calls.append({"base_path": base_path, "feed": feed})
 
             def build(self, **kwargs: Any) -> Any:
                 calls[-1].update(kwargs)
@@ -279,13 +279,31 @@ class TestBuildDailyHistoryCli:
         assert args.func is datasets_cmd.handle_build_daily_history
         assert (args.start, args.end) == (date(2020, 7, 27), date(2026, 5, 15))
         assert (args.plan, args.enforce, args.output, args.data_root) == (True, False, None, None)
+        # No feed named: the feed the platform trades on.
+        assert args.feed is None
         for incomplete in (
             self._BASE,
             [*self._BASE, "--plan", "--enforce"],
             ["datasets", "build-daily-history", "--start", "2020-07-27", "--plan"],
+            [*self._BASE, "--plan", "--feed", "otc"],  # a feed is iex or sip
         ):
             with pytest.raises(SystemExit):
                 parser.parse_args(incomplete)
+
+    def test_a_feed_is_asked_for_by_name_and_only_then(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Decided by the user on 2026-11-29: the screen, and nothing else, may read SIP
+        daily bars. The command passes on a feed that is named and none otherwise."""
+        self.result = self._result("planned", tickers=736, lookup_days=140)
+        named = build_parser().parse_args([*self._BASE, "--plan", "--feed", "sip"])
+        assert named.func(named) == 0
+        assert built[-1]["feed"] == "sip"
+        assert "feed sip" in capsys.readouterr().out
+        plain = build_parser().parse_args([*self._BASE, "--plan"])
+        assert plain.func(plain) == 0
+        assert built[-1]["feed"] is None
+        assert "feed sip" not in capsys.readouterr().out
 
     def test_a_plan_reads_no_bars_and_exits_zero(
         self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]

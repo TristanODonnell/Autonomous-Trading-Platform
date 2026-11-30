@@ -122,6 +122,8 @@ def _row_facts(row: Row, panel: Panel, condition: np.ndarray) -> dict[str, Any]:
             flat += int(flat_windows(decisions.indicator_input, window=window)[counted].sum())
     return {
         **row.describe(),
+        # A reading rule may hold such a row's finding back on another feed's volume.
+        "reads_volume": row.reads_volume,
         "decisions_with_value": int(np.isfinite(condition).sum()),
         "decisions_held": int((np.nan_to_num(condition) > 0).sum()),
         # z-score windows that did not move: left out (see indicators.py).

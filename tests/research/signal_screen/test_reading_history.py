@@ -12,8 +12,11 @@ from autonomous_trading_platform.research.signal_screen.reading import is_findin
 from autonomous_trading_platform.research.signal_screen.reading_history import (
     BAR,
     CANDIDATE,
+    COULD_NOT_TELL,
+    LONGER_HISTORY_FEED,
     OUTCOMES,
     RULE,
+    RULE_ON_ANOTHER_FEED,
     bar_bp_for,
     read_history_into_g10,
 )
@@ -32,7 +35,12 @@ ROWS = [
     {"id": "r.top", "predicts": "higher", "ranks": True},
     {"id": "r.other", "predicts": "higher", "ranks": True},
     {"id": "r.bottom", "predicts": "lower", "ranks": True},
+    # Rows that read volume: on bars from another feed their findings wait.
+    {"id": "d.vol_up", "predicts": "higher", "reads_volume": True},
+    {"id": "d.vol_down", "predicts": "lower", "reads_volume": True},
 ]
+# The longer history: SIP bars, on a platform that trades on IEX.
+LONGER = {"history_feed": "sip", "traded_feed": "iex"}
 
 
 def _cell(
@@ -71,8 +79,8 @@ def _noise(row="d.up_a", horizon="sessions:5", **more):
     return _cell(row, horizon, passes=False, edge=0.1, **more)
 
 
-def _read(cells, pieces=HALVES):
-    return read_history_into_g10(cells=cells, rows=ROWS, cost_bp=COST, pieces=pieces)
+def _read(cells, pieces=HALVES, **feeds):
+    return read_history_into_g10(cells=cells, rows=ROWS, cost_bp=COST, pieces=pieces, **feeds)
 
 
 def _keys(reading):
@@ -146,7 +154,12 @@ def test_the_rule_and_its_outcomes_are_the_ones_adopted():
         "only_lower",
         "nothing_there",
         "not_enough_data",
+        # Added by the user on 2026-11-29 for a history on another feed.
+        "could_not_tell",
+        "waits_for_feed",
     ]
+    assert OUTCOMES["could_not_tell"][1].startswith("the last word for this library")
+    assert OUTCOMES["waits_for_feed"][1].startswith("not candidates to build")
     assert OUTCOMES["ranking_tradeable"][1].startswith("a daily ranking family")
     assert OUTCOMES["single_name_tradeable"][1].startswith("slower single-name strategies")
     assert OUTCOMES["all_under_cost"][1].startswith("nothing to build on")
@@ -293,6 +306,162 @@ def test_a_finding_is_a_candidate_and_the_reading_says_so():
     found, under = _cell("r.top", edge=2.01), _cell("r.other", edge=2.0)
     reading = _read([found, under])
     assert (reading["findings"], reading["tradeable"]) == (2, 1)
+
+
+# --------------------------------------------------------------------- another feed
+#
+# Decided by the user on 2026-11-29, after the first run (IEX daily bars) read "not
+# enough data" at every horizon and before any SIP bar was pulled: the screen, and
+# nothing else, reads SIP daily bars from 2016. Library v2 is tested as it was.
+
+
+def test_on_the_platforms_own_feed_the_rule_reads_as_it_did():
+    """Bars from the feed the platform trades on, or no feed told: no finding waits and
+    "not enough data" still reopens the feed question."""
+    for feeds in ({}, {"history_feed": "iex", "traded_feed": "iex"}, {"history_feed": "iex"}):
+        volume = _cell("d.vol_up")
+        reading = _read([volume, _noise("r.top", "sessions:21", luck_high=60.0)], **feeds)
+        assert volume["finding"] and volume["tradeable"] and not volume["waits_for_feed"]
+        assert _keys(reading) == ["single_name_tradeable"]
+        assert (reading["findings"], reading["waiting_for_feed"]) == (1, 0)
+        assert reading["found_waiting"] == [] and reading["rule"] == RULE
+        assert reading["short_reads"] == "not enough data"
+        assert [h["waiting_for_feed"] for h in reading["by_horizon"]] == [0, 0]
+        short = _read([_noise(horizon="sessions:21", luck_high=60.0)], **feeds)
+        assert _keys(short) == ["not_enough_data"]
+        assert short["by_horizon"][0]["reads"] == "not enough data"
+
+
+def test_a_finding_on_volume_waits_where_the_bars_are_from_another_feed():
+    """Kept in the test, held back in the reading: reported and marked, not a candidate
+    to build, not counted tradeable, and its horizon is read on what can be built."""
+    volume = _cell("d.vol_up", "sessions:5", edge=30.0, luck_high=1.0)
+    reading = _read([volume, _noise("r.top", "sessions:5", luck_high=3.0)], **LONGER)
+    # It is a finding of the screen; it cannot be traded as is on the platform's feed.
+    assert volume["finding"] and volume["waits_for_feed"] and not volume["tradeable"]
+    assert (reading["findings"], reading["tradeable"]) == (0, 0)
+    assert (reading["waiting_for_feed"], reading["cells_waiting_for_feed"]) == (1, 1)
+    assert reading["cells_that_are_findings"] == 0
+    assert reading["found"] == [] and reading["predicting_higher"] == 0
+    (waiting,) = reading["found_waiting"]
+    assert (waiting["row"], waiting["horizon"], waiting["waits_for_feed"]) == (
+        "d.vol_up",
+        "sessions:5",
+        True,
+    )
+    # The horizon: nothing that can be built, luck under the 10 bp bar, one that waits.
+    (horizon,) = reading["by_horizon"]
+    assert (horizon["findings"], horizon["tradeable"], horizon["waiting_for_feed"]) == (0, 0, 1)
+    assert horizon["reads"] == "nothing there"
+    assert _keys(reading) == ["nothing_there", "waits_for_feed"]
+    held = reading["applies"][1]
+    assert held["findings"] == 1 and held["rows"] == ["d.vol_up at 5 sessions"]
+    assert held["direction"].startswith("not candidates to build")
+    assert (reading["history_feed"], reading["traded_feed"]) == ("sip", "iex")
+
+
+def test_a_finding_that_waits_picks_no_outcome_beside_one_that_can_be_built():
+    volume, ranked = _cell("d.vol_up"), _cell("r.top")
+    reading = _read([volume, ranked], **LONGER)
+    # Without the hold-back both would be candidates and the order the user's.
+    assert _keys(reading) == ["ranking_tradeable", "waits_for_feed"]
+    assert [outcome["findings"] for outcome in reading["applies"]] == [1, 1]
+    assert reading["note"] is None
+    assert (reading["findings"], reading["tradeable"], reading["waiting_for_feed"]) == (1, 1, 1)
+    assert [entry["row"] for entry in reading["found"]] == ["r.top"]
+    assert ranked["tradeable"] and not ranked["waits_for_feed"]
+    (horizon,) = reading["by_horizon"]
+    assert (horizon["findings"], horizon["waiting_for_feed"]) == (1, 1)
+    assert horizon["reads"] == "findings"
+
+
+def test_a_volume_row_that_predicts_lower_waits_too_and_is_no_exit():
+    reading = _read([_cell("d.vol_down", luck_high=1.0)], **LONGER)
+    assert _keys(reading) == ["nothing_there", "waits_for_feed"]
+    assert reading["predicting_lower"] == 0 and reading["waiting_for_feed"] == 1
+
+
+def test_a_row_at_a_horizon_that_waits_counts_once_on_either_return():
+    cells = [
+        _cell("d.vol_up", "sessions:5", "excess", luck_high=1.0),
+        _cell("d.vol_up", "sessions:5", "raw", luck_high=1.0),
+        _cell("d.vol_up", "sessions:21", "raw", luck_high=1.0),
+    ]
+    reading = _read(cells, **LONGER)
+    assert (reading["waiting_for_feed"], reading["cells_waiting_for_feed"]) == (2, 3)
+    assert [h["waiting_for_feed"] for h in reading["by_horizon"]] == [1, 1]
+
+
+def test_only_rows_that_read_volume_wait_and_only_on_another_feed():
+    # A row that reads prices is a candidate on any feed.
+    ranked = _cell("r.top")
+    assert _keys(_read([ranked], **LONGER)) == ["ranking_tradeable"]
+    assert not ranked["waits_for_feed"]
+    # After the platform's own switch the volume is the volume it trades on.
+    volume = _cell("d.vol_up")
+    switched = _read([volume], history_feed="sip", traded_feed="sip")
+    assert _keys(switched) == ["single_name_tradeable"] and not volume["waits_for_feed"]
+    # The feeds are compared as names, however they are written.
+    assert _keys(_read([_cell("d.vol_up")], history_feed="IEX", traded_feed=" iex ")) == [
+        "single_name_tradeable"
+    ]
+    # A cell that passes and is not a finding does not wait: there is nothing to hold.
+    one_half = _cell("d.vol_up", second=-3.0, luck_high=1.0)
+    reading = _read([one_half], **LONGER)
+    assert not one_half["waits_for_feed"] and reading["waiting_for_feed"] == 0
+    assert _keys(reading) == ["nothing_there"]
+
+
+def test_not_enough_data_on_the_longer_history_is_the_last_word():
+    """ "The last word for this library" (the user, 2026-11-29): the horizon reads
+    "could not tell", which is not "nothing there", and the feed question is not
+    reopened a second time."""
+    assert LONGER_HISTORY_FEED == "sip" and COULD_NOT_TELL == "could not tell"
+
+    def cells():
+        return [
+            _noise("r.top", "sessions:1", luck_high=2.1),  # reaches the 2 bp bar
+            _noise("r.top", "sessions:5", luck_high=9.6),  # under the 10 bp bar
+            _noise("r.top", "sessions:21", luck_high=30.4),  # under the 42 bp bar
+        ]
+
+    reading = _read(cells(), **LONGER)
+    assert _keys(reading) == ["nothing_there", "could_not_tell"]
+    assert reading["applies"][0]["horizons"] == ["5 sessions", "21 sessions"]
+    assert reading["applies"][1]["horizons"] == ["1 session"]
+    assert reading["applies"][1]["direction"].startswith("the last word for this library")
+    assert "which is not 'nothing there'" in reading["applies"][1]["direction"]
+    assert "feed question" not in reading["applies"][1]["direction"]
+    assert [h["reads"] for h in reading["by_horizon"]] == [
+        "could not tell",
+        "nothing there",
+        "nothing there",
+    ]
+    assert reading["short_reads"] == "could not tell"
+    assert reading["note"].startswith("the horizons read differently")
+    # The same cells on the first history: the question is reopened, as adopted.
+    first = _read(cells(), history_feed="iex", traded_feed="iex")
+    assert _keys(first) == ["nothing_there", "not_enough_data"]
+    assert first["by_horizon"][0]["reads"] == "not enough data"
+    # It follows the history, not the platform: once both are SIP there is still no
+    # longer history to ask for.
+    assert _keys(_read(cells(), history_feed="sip", traded_feed="sip")) == [
+        "nothing_there",
+        "could_not_tell",
+    ]
+
+
+def test_the_rule_says_when_it_was_amended_for_another_feed():
+    assert RULE_ON_ANOTHER_FEED.startswith(RULE)
+    assert RULE_ON_ANOTHER_FEED.endswith(
+        "amended on 2026-11-29 for a history on another feed, after the first run was read "
+        "and before any of its bars was pulled"
+    )
+    assert _read([_noise()], **LONGER)["rule"] == RULE_ON_ANOTHER_FEED
+    assert _read([_noise()], history_feed="sip", traded_feed="sip")["rule"] == RULE_ON_ANOTHER_FEED
+    assert _read([_noise()], history_feed="iex", traded_feed="sip")["rule"] == RULE_ON_ANOTHER_FEED
+    assert _read([_noise()], history_feed="iex", traded_feed="iex")["rule"] == RULE
+    assert _read([_noise()])["rule"] == RULE
 
 
 def test_a_run_with_no_cell_tested_reads_nothing():
