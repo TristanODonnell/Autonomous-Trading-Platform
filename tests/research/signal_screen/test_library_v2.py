@@ -319,8 +319,10 @@ def test_v2_sorts_on_readings_that_mean_the_same_for_every_name():
 
 
 def test_each_library_is_declared_for_one_kind_of_data():
-    assert LIBRARIES == {"v1": V1, "v2": V2} and library_named("v2") is V2
-    assert RUNS_ON == {"v1": "window", "v2": "daily_history"}
+    # v3 came later (test_library_v3.py); these two are as they were.
+    assert {name: LIBRARIES[name] for name in ("v1", "v2")} == {"v1": V1, "v2": V2}
+    assert library_named("v2") is V2
+    assert {name: RUNS_ON[name] for name in ("v1", "v2")} == {"v1": "window", "v2": "daily_history"}
     assert V2.on_scale("5min") == () and len(V2.on_scale("daily")) == 52
 
 

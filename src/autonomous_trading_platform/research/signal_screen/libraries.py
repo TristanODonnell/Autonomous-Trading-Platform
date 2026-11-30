@@ -63,13 +63,37 @@ changes its members over months (momentum, reversal, stretch) is tested well by 
 sort that keeps the same members for years (the calmest fifth is much the same names
 throughout) is not: "these names did well" and "calm names do well" cannot be told
 apart on one stretch of history, and the test reads it as no edge.
+
+**v3** is one row (shape and ingredients chosen by the user on 2026-11-29, before the
+row was read on any return). v2 on ten years of daily bars read "could not tell", and
+the reach worked out after it says why: a rule is found only if its edge a year is
+about as large as its own yearly wobble, which one simple rule seldom is. v3 asks
+whether v2's ranking ideas say more together than each did alone.
+
+- **One score, tested once a horizon.** The top fifth of the names by a score of four
+  ideas, on the residual return alone (``RETURNS``): 4 cells where v2 had 416.
+- **Every ranking idea of v2, none picked.** Each of v2's sorts had been seen alone on
+  this history when v3 was written, so choosing among them would be choosing on v2's
+  results. The ideas are v2's four headings with the readings and the directions v2
+  declared before it ran, read from the same table (``_RANK_SORTS``): momentum (two
+  readings), reversal (two), volatility (one), stretch (one). One equal vote an idea;
+  no weight is fitted.
+- **What it cannot show**, as for v2's ranking rows: the calmest names are much the
+  same names throughout, so the volatility vote mostly steadies who is in the top
+  fifth, and little of it can show as an edge.
+- **Measured before it is run** (``MEASURED_ONLY``): what a run could see is worked out
+  from luck's draws first, with no result of the row read out. The run itself waits
+  for what is declared with it (the plan's library v3 board).
 """
 
 from __future__ import annotations
 
-from .library import Condition, Library, Rank, Reading, Row, reading
+from .library import Condition, Idea, Library, Rank, Reading, Row, Score, reading
 from .panel import Scale
 from .statistics import Direction
+
+MONTH = 21  # sessions
+YEAR = 252
 
 
 def _sma(window: int, offset: int = 0) -> Reading:
@@ -304,71 +328,74 @@ def _v1_rows(scale: Scale) -> list[Row]:
     return rows
 
 
-MONTH = 21  # sessions
-YEAR = 252
+# The six sorts of library v2, written down before v2 was run: the id, the heading, the
+# reading sorted by, the direction predicted for the top (the bottom is predicted the
+# other way), who the top and the bottom are, and the idea. v3's score is made of these
+# same readings and directions, read from here, so neither can drift from the other.
+RANKED = " (ranked)"
+_RANK_SORTS: tuple[tuple[str, str, Reading, Direction, str, str, str], ...] = (
+    (
+        "mom_12_1",
+        "momentum" + RANKED,
+        reading("rate_of_change", lookback=YEAR - MONTH, offset=-MONTH),
+        1,
+        "rose most from 12 months ago to 1 month ago",
+        "rose least from 12 months ago to 1 month ago",
+        "winners keep winning",
+    ),
+    (
+        "mom_6_1",
+        "momentum" + RANKED,
+        reading("rate_of_change", lookback=YEAR // 2 - MONTH, offset=-MONTH),
+        1,
+        "rose most from 6 months ago to 1 month ago",
+        "rose least from 6 months ago to 1 month ago",
+        "winners keep winning",
+    ),
+    (
+        "rev_1w",
+        "reversal" + RANKED,
+        reading("rate_of_change", lookback=5),
+        -1,
+        "rose most over the last 5 days",
+        "fell most over the last 5 days",
+        "a short move comes back",
+    ),
+    (
+        "rev_1m",
+        "reversal" + RANKED,
+        reading("rate_of_change", lookback=MONTH),
+        -1,
+        "rose most over the last 21 days",
+        "fell most over the last 21 days",
+        "a short move comes back",
+    ),
+    (
+        "vol_60",
+        "volatility" + RANKED,
+        reading("realized_volatility", window=60),
+        -1,
+        "were most volatile over 60 days",
+        "were calmest over 60 days",
+        "calm names do no worse than jumpy ones",
+    ),
+    (
+        "stretch_20",
+        "stretch" + RANKED,
+        reading("z_score", window=20),
+        -1,
+        "are furthest above their 20-day average, in deviations",
+        "are furthest below their 20-day average, in deviations",
+        "a stretched price comes back",
+    ),
+)
 
 
 def _v2_rank_rows() -> list[Row]:
     """Each sort, for the top fifth and for the bottom fifth. ``top`` is the direction
     predicted for the top; the bottom is predicted the other way."""
-    sorts: tuple[tuple[str, str, Reading, Direction, str, str, str], ...] = (
-        (
-            "mom_12_1",
-            "momentum (ranked)",
-            reading("rate_of_change", lookback=YEAR - MONTH, offset=-MONTH),
-            1,
-            "rose most from 12 months ago to 1 month ago",
-            "rose least from 12 months ago to 1 month ago",
-            "winners keep winning",
-        ),
-        (
-            "mom_6_1",
-            "momentum (ranked)",
-            reading("rate_of_change", lookback=YEAR // 2 - MONTH, offset=-MONTH),
-            1,
-            "rose most from 6 months ago to 1 month ago",
-            "rose least from 6 months ago to 1 month ago",
-            "winners keep winning",
-        ),
-        (
-            "rev_1w",
-            "reversal (ranked)",
-            reading("rate_of_change", lookback=5),
-            -1,
-            "rose most over the last 5 days",
-            "fell most over the last 5 days",
-            "a short move comes back",
-        ),
-        (
-            "rev_1m",
-            "reversal (ranked)",
-            reading("rate_of_change", lookback=MONTH),
-            -1,
-            "rose most over the last 21 days",
-            "fell most over the last 21 days",
-            "a short move comes back",
-        ),
-        (
-            "vol_60",
-            "volatility (ranked)",
-            reading("realized_volatility", window=60),
-            -1,
-            "were most volatile over 60 days",
-            "were calmest over 60 days",
-            "calm names do no worse than jumpy ones",
-        ),
-        (
-            "stretch_20",
-            "stretch (ranked)",
-            reading("z_score", window=20),
-            -1,
-            "are furthest above their 20-day average, in deviations",
-            "are furthest below their 20-day average, in deviations",
-            "a stretched price comes back",
-        ),
-    )
     rows: list[Row] = []
-    for name, family, sorted_by, top, top_reads, bottom_reads, idea in sorts:
+    for name, family, sorted_by, top, top_reads, bottom_reads, idea in _RANK_SORTS:
         bottom: Direction = -1 if top == 1 else 1
         for part, direction, who in (("top", top, top_reads), ("bottom", bottom, bottom_reads)):
             then = "beat the average name" if direction == 1 else "lag the average name"
@@ -386,15 +413,57 @@ def _v2_rank_rows() -> list[Row]:
     return rows
 
 
+def _v3_rows() -> list[Row]:
+    """One row: the top fifth of the names by a score of every ranking idea of v2. The
+    ideas are v2's headings, in the order v2 lists them, each holding the readings v2
+    sorts by under that heading and pointing the way v2 declared for it."""
+    ideas: dict[str, tuple[list[Reading], Direction]] = {}
+    for _name, family, sorted_by, top, _top_reads, _bottom_reads, _idea in _RANK_SORTS:
+        readings, direction = ideas.setdefault(family.removesuffix(RANKED), ([], top))
+        if direction != top:
+            raise ValueError(f"the sorts under {family!r} do not point one way")
+        readings.append(sorted_by)
+    score = Score(
+        tuple(
+            Idea(name, tuple(readings), direction) for name, (readings, direction) in ideas.items()
+        )
+    )
+    return [
+        Row(
+            id="s.v2_ideas_top",
+            family="score" + RANKED,
+            scale="daily",
+            conditions=(),
+            direction=1,
+            reads=(
+                "the fifth of the names that stand highest on v2's ranking ideas taken "
+                f"together ({', '.join(ideas)}; one equal vote each): they beat the "
+                "average name"
+            ),
+            score=score,
+        )
+    ]
+
+
 V1 = Library(name="v1", rows=tuple(_v1_rows("5min") + _v1_rows("daily")))
 V2 = Library(name="v2", rows=tuple(_v1_rows("daily") + _v2_rank_rows()))
+V3 = Library(name="v3", rows=tuple(_v3_rows()))
 
-LIBRARIES: dict[str, Library] = {V1.name: V1, V2.name: V2}
+LIBRARIES: dict[str, Library] = {V1.name: V1, V2.name: V2, V3.name: V3}
 
 # What each library is declared to be run on. ``window``: the 24-month 5-minute dataset
 # and the universe timeline (stage 1). ``daily_history``: the long daily history and the
 # index members on each date (stage 2). A library is not run on the other's data.
-RUNS_ON: dict[str, str] = {V1.name: "window", V2.name: "daily_history"}
+RUNS_ON: dict[str, str] = {V1.name: "window", V2.name: "daily_history", V3.name: "daily_history"}
+
+# The kinds of return a library is declared to be read on where that is not the screen's
+# own two (less the other names, and raw). v3: the residual return alone (the user,
+# 2026-11-29).
+RETURNS: dict[str, tuple[str, ...]] = {V3.name: ("residual",)}
+
+# Libraries that may be measured (what a run could see, with no result of any row read
+# out) and may not yet be run: the run waits for what is declared with it.
+MEASURED_ONLY: frozenset[str] = frozenset({V3.name})
 
 
 def library_named(name: str) -> Library:

@@ -47,7 +47,7 @@ from autonomous_trading_platform.research.signal_screen.history import (
     halves,
     members_in_force,
 )
-from autonomous_trading_platform.research.signal_screen.libraries import RUNS_ON
+from autonomous_trading_platform.research.signal_screen.libraries import MEASURED_ONLY, RUNS_ON
 from autonomous_trading_platform.research.signal_screen.library import Library
 from autonomous_trading_platform.research.signal_screen.panel import Panel, Scale
 from autonomous_trading_platform.research.signal_screen.reach import run_reach
@@ -273,6 +273,13 @@ def run_history_screen(
     progress: Callable[[str], None] | None = None,
     failures: Mapping[str, date] = FAILURES,
 ) -> dict[str, Any]:
+    if library.name in MEASURED_ONLY:
+        # Held here as well as at the command line: this is the function that reads
+        # the rows' results out.
+        raise ValueError(
+            f"library {library.name} is declared to be measured, not yet to be run: "
+            "run_history_reach works out what a run could see"
+        )
     loaded = _load(source, library=library, progress=progress, failures=failures)
     report = run_screen(
         panels={"daily": loaded.panel},

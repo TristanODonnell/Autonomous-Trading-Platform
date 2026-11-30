@@ -26,6 +26,19 @@ other days". Every row is tested at every horizon of its scale.
   both, and a rank takes any unit: 150 dollars against another name's 150 dollars is
   never asked, only which name is higher on a reading that means the same for all of
   them (the libraries rank on unit-free readings).
+- A **score** ranks the names by several ideas at once:
+
+      Row(id="s.x_top", ..., conditions=(),
+          score=Score((Idea("momentum", (reading(...), reading(...)), 1),
+                       Idea("reversal", (reading(...),), -1))))
+
+  Each reading is turned into the name's **standing** among the names counted that
+  session, 0 to 1 (a count of places, so no one name's size of reading decides), and
+  turned over where the idea says a high reading is followed by a lower return. An
+  idea's vote is the standing of the average of its readings' standings; the score is
+  the average of the votes: one equal vote an idea however many readings it has, and no
+  weight is fitted. The row holds for the top, or the bottom, share by the score. A
+  name without a value for any one reading has no score that session.
 
 **Units.** A z-score of -2 means the same for every name; a moving average of 150
 dollars does not. A reading in dollars or shares may be compared with 0 (its sign) or
@@ -41,7 +54,7 @@ from __future__ import annotations
 import hashlib
 import json
 import operator
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -203,21 +216,138 @@ class Rank:
         The part is ``share`` of the names with a value, rounded down, and at least
         one name. Names tied with the last one in are in too, so the order the names
         are stored in never decides who is."""
-        have = np.isfinite(values)
-        count = have.sum(axis=-1, keepdims=True)
-        size = np.maximum(np.floor(count * self.share + 1e-9), 1).astype(np.int64)
-        # Smallest first, the names without a value last.
-        ordered = np.sort(np.where(have, values, np.inf), axis=-1)
-        last = values.shape[-1] - 1
-        with np.errstate(invalid="ignore"):
-            if self.part == "bottom":
-                edge = np.take_along_axis(ordered, np.clip(size - 1, 0, last), axis=-1)
-                inside = values <= edge
-            else:
-                edge = np.take_along_axis(ordered, np.clip(count - size, 0, last), axis=-1)
-                inside = values >= edge
-        ranked = have & (count >= MIN_NAMES_TO_RANK)
-        return np.where(ranked, inside.astype(float), np.nan)
+        return _part_of(values, self.part, self.share)
+
+
+def _part_of(values: np.ndarray, part: RankPart, share: float) -> np.ndarray:
+    """The top or the bottom ``share`` of the names by ``values``, session by session
+    (what a rank and a score both end in; :meth:`Rank.grid` says how it is counted)."""
+    have = np.isfinite(values)
+    count = have.sum(axis=-1, keepdims=True)
+    size = np.maximum(np.floor(count * share + 1e-9), 1).astype(np.int64)
+    # Smallest first, the names without a value last.
+    ordered = np.sort(np.where(have, values, np.inf), axis=-1)
+    last = values.shape[-1] - 1
+    with np.errstate(invalid="ignore"):
+        if part == "bottom":
+            edge = np.take_along_axis(ordered, np.clip(size - 1, 0, last), axis=-1)
+            inside = values <= edge
+        else:
+            edge = np.take_along_axis(ordered, np.clip(count - size, 0, last), axis=-1)
+            inside = values >= edge
+    ranked = have & (count >= MIN_NAMES_TO_RANK)
+    return np.where(ranked, inside.astype(float), np.nan)
+
+
+def standing(values: np.ndarray) -> np.ndarray:
+    """Where each name stands among the names with a value on the same session and
+    slot: above 0 and under 1, higher for a higher value. ``values`` as a rank takes
+    them: one number per (session, slot, name), NaN where there is none.
+
+    A name's standing is its place counted from the smallest, less a half, over the
+    number of names with a value: the middle name of an odd count stands at 0.5, and
+    turning the order over turns a standing ``s`` into ``1 - s``. Names with the same
+    value share the average of their places, so the order the names are stored in
+    never decides. NaN where a name has no value."""
+    have = np.isfinite(values)
+    count = have.sum(axis=-1, keepdims=True)
+    held = np.where(have, values, np.inf)
+    # Smallest first, the names without a value last (they tie with each other only).
+    order = np.argsort(held, axis=-1, kind="stable")
+    ordered = np.take_along_axis(held, order, axis=-1)
+    names = values.shape[-1]
+    place = np.broadcast_to(np.arange(names), values.shape)
+    # A run of equal values: where it starts and where it ends, at every place in it.
+    starts = np.ones(values.shape, dtype=bool)
+    starts[..., 1:] = ordered[..., 1:] != ordered[..., :-1]
+    ends = np.ones(values.shape, dtype=bool)
+    ends[..., :-1] = starts[..., 1:]
+    first = np.maximum.accumulate(np.where(starts, place, 0), axis=-1)
+    last = np.flip(
+        np.minimum.accumulate(np.flip(np.where(ends, place, names - 1), axis=-1), axis=-1),
+        axis=-1,
+    )
+    stood = np.empty(values.shape, dtype=float)
+    # Places counted from 0: the average place from 1, less a half.
+    np.put_along_axis(stood, order, (first + last) / 2.0 + 0.5, axis=-1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(have, stood / count, np.nan)
+
+
+@dataclass(frozen=True)
+class Idea:
+    """One idea of a score: readings that say the same thing, and which way a high
+    one points. 1: a high reading is followed by a higher return; -1: by a lower."""
+
+    name: str
+    readings: tuple[Reading, ...]
+    direction: Direction
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.readings:
+            raise ValueError("an idea has a name and at least one reading")
+        if self.direction not in (1, -1):
+            raise ValueError("an idea's direction is 1 (higher) or -1 (lower)")
+        for value in self.readings:
+            if value.unit != "none":
+                raise ValueError(
+                    f"{value.label} is in {value.unit}, which differ from name to name: "
+                    "a score blends readings that mean the same for every name"
+                )
+
+    @property
+    def label(self) -> str:
+        way = "high" if self.direction == 1 else "low"
+        return f"{self.name} ({way}: {', '.join(r.label for r in self.readings)})"
+
+    def vote(self, values: Sequence[np.ndarray]) -> np.ndarray:
+        """``values``: each of its readings for every (session, slot, name). The name's
+        standing by the idea, 0 to 1, high where the idea predicts a higher return; NaN
+        where any reading has no value."""
+        if len(values) != len(self.readings):
+            raise ValueError(f"the idea {self.name!r} is handed each of its readings")
+        stood = [standing(v) if self.direction == 1 else 1.0 - standing(v) for v in values]
+        # Stood again, so every idea's votes are spread alike whatever its readings are.
+        return standing(np.mean(stood, axis=0))
+
+
+@dataclass(frozen=True)
+class Score:
+    """The names counted on a decision's session, sorted by the average vote of several
+    ideas: the row holds for the top or the bottom ``share`` of them."""
+
+    ideas: tuple[Idea, ...]
+    part: RankPart = "top"
+    share: float = 0.2
+
+    def __post_init__(self) -> None:
+        if not self.ideas:
+            raise ValueError("a score has at least one idea")
+        names = [idea.name for idea in self.ideas]
+        if len(set(names)) != len(names):
+            raise ValueError(f"a score's ideas are named once each, got {names}")
+        if self.part not in ("top", "bottom"):
+            raise ValueError(f"a score takes the 'top' or the 'bottom', got {self.part!r}")
+        if not 0 < self.share <= 0.5:
+            raise ValueError("a score's share is above 0 and at most a half")
+
+    @property
+    def readings(self) -> tuple[Reading, ...]:
+        return tuple(value for idea in self.ideas for value in idea.readings)
+
+    @property
+    def label(self) -> str:
+        ideas = "; ".join(idea.label for idea in self.ideas)
+        return f"{self.part} {self.share:.0%} of the names by a score of {ideas}"
+
+    def grid(self, values: Sequence[Sequence[np.ndarray]]) -> np.ndarray:
+        """``values[i][j]``: reading ``j`` of idea ``i`` for every (session, slot,
+        name). 1.0 where the name is in the part by the score, 0.0 where it is not, NaN
+        where a reading of any idea has no value or too few names have a score."""
+        if len(values) != len(self.ideas):
+            raise ValueError("a score is handed the readings of each of its ideas")
+        votes = [idea.vote(given) for idea, given in zip(self.ideas, values, strict=True)]
+        return _part_of(np.mean(votes, axis=0), self.part, self.share)
 
 
 @dataclass(frozen=True)
@@ -233,11 +363,15 @@ class Row:
     reads: str
     # A row that ranks the names against each other: no conditions, and this.
     rank: Rank | None = None
+    # A row that ranks them by several ideas at once: no conditions, no rank, and this.
+    score: Score | None = None
 
     def __post_init__(self) -> None:
-        if not self.id or bool(self.conditions) == (self.rank is not None):
+        kinds = (bool(self.conditions), self.rank is not None, self.score is not None)
+        if not self.id or sum(kinds) != 1:
             raise ValueError(
-                "a row has an id and at least one condition, or one rank in their place"
+                "a row has an id and at least one condition, or one rank in their place, "
+                "or one score"
             )
         if self.scale not in ("5min", "daily"):
             raise ValueError(f"a scale is '5min' or 'daily', got {self.scale!r}")
@@ -248,6 +382,8 @@ class Row:
     def readings(self) -> tuple[Reading, ...]:
         if self.rank is not None:
             return (self.rank.reading,)
+        if self.score is not None:
+            return self.score.readings
         return tuple(r for condition in self.conditions for r in condition.readings)
 
     @property
@@ -259,6 +395,8 @@ class Row:
     def label(self) -> str:
         if self.rank is not None:
             return self.rank.label
+        if self.score is not None:
+            return self.score.label
         return " and ".join(condition.label for condition in self.conditions)
 
     @property
@@ -275,7 +413,7 @@ class Row:
         """1.0 where every condition holds, 0.0 where one does not, NaN where a
         reading has no value. One name on its own: a row that ranks has no column,
         only a grid."""
-        if self.rank is not None:
+        if self.rank is not None or self.score is not None:
             raise ValueError(f"{self.id} ranks the names against each other: use grid()")
         columns = [condition.column(data) for condition in self.conditions]
         missing = np.any([np.isnan(column) for column in columns], axis=0)
@@ -285,17 +423,41 @@ class Row:
     def grid(self, panel: Panel) -> np.ndarray:
         """The row on every counted decision of a panel, one number per (session, slot,
         name): 1.0 where it holds, 0.0 where it does not, NaN where there is no value.
-        A rank is taken among the names counted on the same session and slot."""
+        A rank or a score is taken among the names counted on the same session and slot."""
+
+        def across_names(value: Reading) -> np.ndarray:
+            return panel.grid([value.column(made.indicator_input) for made in panel.decisions])
+
+        if self.score is not None:
+            return self.score.grid(
+                [[across_names(value) for value in idea.readings] for idea in self.score.ideas]
+            )
         if self.rank is None:
             return panel.grid([self.column(made.indicator_input) for made in panel.decisions])
-        values = panel.grid(
-            [self.rank.reading.column(made.indicator_input) for made in panel.decisions]
-        )
-        return self.rank.grid(values)
+        return self.rank.grid(across_names(self.rank.reading))
 
     def tested(self) -> dict[str, Any]:
         """What the hash covers. A row without a rank is hashed as it was before ranks
-        existed, so the hash of a library approved then does not move."""
+        existed, and one without a score as it was before scores did, so the hash of a
+        library approved then does not move. Of a score: which readings stand under
+        which idea and which way each idea points, not what the ideas are called."""
+        if self.score is not None:
+            return {
+                "id": self.id,
+                "scale": self.scale,
+                "direction": self.direction,
+                "score": {
+                    "ideas": [
+                        {
+                            "direction": idea.direction,
+                            "readings": [_reading_json(value) for value in idea.readings],
+                        }
+                        for idea in self.score.ideas
+                    ],
+                    "part": self.score.part,
+                    "share": float(self.score.share),
+                },
+            }
         if self.rank is not None:
             return {
                 "id": self.id,
@@ -334,8 +496,17 @@ class Row:
             "predicts": self.predicts,
             "reads": self.reads,
         }
-        if self.rank is not None:
+        if self.rank is not None or self.score is not None:
             described["ranks"] = True
+        if self.score is not None:
+            described["ideas"] = [
+                {
+                    "name": idea.name,
+                    "high_reading_predicts": "higher" if idea.direction == 1 else "lower",
+                    "readings": [value.label for value in idea.readings],
+                }
+                for idea in self.score.ideas
+            ]
         return described
 
 
