@@ -72,6 +72,35 @@ trading loop, the bench re-sim, the research windows, the bar datasets). A daily
 strategy can run inside a 5-minute loop by acting once a day; what else assumes
 intraday is to be checked.
 
+**Answered 2026-11-30 (`direction.md`, N2; a read of the code, its main points checked by
+hand).** The loop is not the obstacle. A strategy that gives no signal holds
+(`portfolio_evaluation.py`, `portfolio_construction_service.py`), and one registered
+strategy already acts by the time of day (`planted_oracle_strategy.py`), so a strategy
+can act once a day inside the 5-minute loop. Staying on 5-minute bars keeps the simulator,
+the annualising and the bench re-sim consistent; true daily-bar simulation stays refused
+(`simulation_runner.py`, `DAILY_RESAMPLE_REFUSED`) and would be a large build. What a
+daily strategy on a few funds does run into:
+
+1. **One name at a time.** A strategy sees one name's last 5-minute bars
+   (`base_strategy.py`, `evaluate_symbol`): no view across names, so one fund cannot be
+   ranked against another without a new kind of strategy.
+2. **Long look-backs, live.** The live context reads `lookback_bars // 78 + 5` calendar
+   days (`strategy_context_builder.py:102`) and returns nothing with too few bars
+   (`:206`), so a look-back of months probably never signals. Inferred from the
+   arithmetic: to confirm before it is relied on.
+3. **The names.** Live: the monthly screener's top 20 by dollar volume
+   (`universe/types.py`, `target_universe_size`), not a list. Research: S&P 500 members
+   by default. Funds are not shut out, and cannot be pinned.
+4. **Sizing.** A strategy's sleeve is split over the whole universe
+   (`portfolio_evaluation.py:289`): three funds among 20 names would leave about 85% in
+   cash.
+5. **Few trades, short history.** The admission filters expect 5, 10 and 30 trades at
+   their stages and folds of 60 sessions; the research bars are 24 months of 5-minute
+   bars, thin for a rule that decides monthly.
+
+Smaller: the volatility scalar reads the last 20 five-minute closes; one or two orders a
+tick. Not checked: order timing at the close, sector limits for funds, what is on disk.
+
 ## 4. Phase B: the improvement loop
 
 Once one strategy works, improvement is a loop run through the same gates, not a list.
