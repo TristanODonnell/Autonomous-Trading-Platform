@@ -303,7 +303,7 @@ finish line.
 | # | Piece | Finish line | State |
 |---|---|---|---|
 | 1 | The dividend dates of the daily history, as a versioned table (`atp datasets build-dividend-dates`): both sources, and the prices lead | The table on B for all 734 names, its counts as in the sample | 🟢 done 2026-12-01 UTC: merged as PR #221 (`68e66ec93`), on A and B; built on B on the user's go-ahead ("Plan, then build"), 19 seconds, `dividend_dates_20261201T070040Z_a9b6ea54`. **16,677 dates on member days, 578 tickers, about 1,600 a year, 98% confirmed by both sources.** Section 5, "The dividend dates table, built on B" |
-| 2 | The test itself: what follows a date, read against luck, with what a run could see and a planted edge first | It finds the planted edge and says what size of edge it could see | 🟡 built and rehearsed on the laptop 2026-12-01 UTC; committed and pushed on `research/event-test-dividend-month` on the user's word ("Commit and push"), the merge theirs. **Decided 2026-12-01, "The published rule":** a stock is "on" for the calendar month a dividend is predicted in from its own past payments (one 3, 6, 9 or 12 months earlier; Hartzmark and Solomon 2013, the rule to be read from the paper in full for the card), compared with the other dividend payers that month. Not chosen: the days before the predicted date; both together. On made-up prices at real size a planted edge is found as often as the arithmetic says (below, "Checked (row 2)"). **Left for the finish line: the reach on B's real bars** (`atp research event-test --reach`), after the merge and on the user's go-ahead |
+| 2 | The test itself: what follows a date, read against luck, with what a run could see and a planted edge first | It finds the planted edge and says what size of edge it could see | 🟢 done 2026-12-01 UTC: built and rehearsed on the laptop, merged as PR #222 (`1b0bc56ab`), on B. A's deploy of it was skipped by the market-hours freeze (merged 13:48 New York); A takes it with the next merge outside the freeze, and nothing on A reads this code. **Decided 2026-12-01, "The published rule":** a stock is "on" for the calendar month a dividend is predicted in from its own past payments (one 3, 6, 9 or 12 months earlier; Hartzmark and Solomon 2013, the rule to be read from the paper in full for the card), compared with the other dividend payers that month. Not chosen: the days before the predicted date; both together. On made-up prices at real size a planted edge is found as often as the arithmetic says (below, "Checked (row 2)"). **The finish line, the reach on B's real bars** (`atp research event-test --reach`), run on the user's go-ahead ("Run it now"): **a run would find the dividend month four times in five at 1.9% a year (0.16% a month), and a pass alone needs 1.1%**; a drift planted on 40 placebos is found as often as the arithmetic says. No result of the idea was read. Section 5, "What a run of the dividend month could see, on B's real bars" |
 | 3 | Idea 2 declared and run once | A verdict, in % a year | 🔴 a bet, after 2; the run on the user's go-ahead |
 
 *Decided (row 1).* 2026-12-01, "Both, prices lead": a date is read from the step in the
@@ -414,15 +414,63 @@ widens by a few per cent; at one more than twice that, by about a fifth (the mad
 market of the tests, 26 months). Smaller on a longer history. Written where the reach
 is worked out (`month_reach.py`), and tested.
 
-*Open (row 2).* The finish line: the reach on B's real bars, which says what size of
-edge a run could see there. The made-up reach says nothing of it: real stocks of one
-basket move together in ways the made-up ones do not. Not handled, and small: DOC's
+*The finish line (row 2).* Run on B 2026-12-01 19:04 UTC on the user's go-ahead ("Run
+it now"), 26 seconds, exit 0. On the real bars a run would find the dividend month four
+times in five at **1.88% a year** (0.156% a month), and a pass alone needs 1.13%. That
+is two to three times sharper than the score of library v3 on the same history (4.2 to
+6.4% a year). A drift planted on 40 placebos is found on 13, 31 and 38 at half, one and
+one and a half times the reach (16.5, 32.0 and 38.9 expected); with nothing planted 4
+pass (4.0 expected). Summaries of the paper put the published size near 0.4% a month
+against the other payers, so the run can see the idea if about two fifths of that is
+left in index names since 2017. The reach is before costs. Section 5, "What a run of
+the dividend month could see, on B's real bars".
+
+*Found at the finish line (row 2), and counted.* Names are predicted in more months
+than they pay in: two fifths of a payer's months, where a clean quarterly schedule
+gives a third. Counted on B the same day on the user's go-ahead ("Count hits, then the
+paper"), and only counts of dates read out: **of the predicted name-months, 78.8% had
+a dividend**; of the others, 1.1% had one anyway; of the months a dividend came, 98.0%
+were predicted. Of the predicted months without one, 87% had it the month before or
+the month after: ex-dates wander across month borders. Names paying once or twice a
+year are 4% of the holdings and change little. If the effect sits in the true dividend
+months only, the gap a run measures is about 78% of it. Section 5, "How often a
+predicted dividend month holds a dividend".
+
+*Open (row 2).* For row 3: what a month next to the dividend carries; the
+costs of two baskets that change every month, which the rule a result is read by has to
+carry; whether the predicted baskets lean to sectors; the paper's own rule and its own
+size, read in full. Not handled, and small: DOC's
 dates before it is a member disagree with their records, so they are not payments, and
 DOC reads as a payer some months late (one name of about 470 held); its sensitivity
 reads four slightly false moves in its first year as a member. Closed for this idea:
 the window's last weeks without records (row 1) are read by nothing here. The last
 month held, May 2026, reads payments up to March 2026, and a price-only date counts as
 a payment.
+
+*Row 3, started 2026-12-01 ("Count hits, then the paper").* The count is done (above).
+**The paper is not read.** The journal's copy is behind a paywall, and the summary's
+site and SSRN refuse automated readers; neither was worked around. Read instead: the
+paper's abstract, as two catalogues reproduce it, and the introduction of the authors'
+later paper (Hartzmark and Solomon, "Predictable Price Pressure", NBER 30688, 2022).
+
+- From the abstract: the comparison is ours ("relative to dividend-paying companies in
+  months without a predicted dividend"); the size is given in words only ("as large as
+  the value premium, but less volatile"); and prices rise more "in the period before
+  the ex-day" with "larger reversals afterward".
+- From the later paper, in the authors' words: price pressure "in the lead up to a
+  dividend ex-day, and negative returns thereafter".
+- **Not confirmed from the paper itself:** the rule's lags, and whether the rule reads
+  how often a name pays; the size (37 bp a month against the other payers is one
+  summary's figure, of an early draft); the sample and its years; anything by company
+  size or on costs.
+
+What it means for the card: the effect is described around the ex-day, a rise before it
+and a fall after it, and a calendar month holds some of each. A predicted month whose
+dividend came the month before (a tenth of the predicted basket, by the count) sits in
+the fall. The rule and the size the result is compared with stay unconfirmed until the
+paper is in hand. A person can download it (the working paper on SSRN, or the journal
+through a library), and the user will ("I'll download it", 2026-12-01); read from a
+file here, it settles the open points.
 
 **Signal screen, library v3: what the screen can see, worked out first (opened 2026-11-29)**
 
@@ -8798,3 +8846,149 @@ all for the three made-up wrong bars; none for a missing bar or sensitivity.
 **Not checked.** Anything on real bars. Whether the real predicted baskets lean to
 sectors. Months cut short by a holiday week. The paper's own rule against the
 summaries'.
+
+### What a run of the dividend month could see, on B's real bars (2026-12-01 UTC)
+
+Piece 2's finish line (top board), run on B on the user's go-ahead ("Run it now") once
+PR #222 was on B. **No result of the idea was read: no edge and no p-value.** The
+command works out how wide luck is for the gap between the two baskets, and stops.
+
+One job through `infra/ops/worker_job.sh`:
+`atp research event-test --idea dividend_month --daily-history daily_history_20261130T020905Z_42a94959 --dividend-dates dividend_dates_20261201T070040Z_a9b6ea54 --reach --plants 40`.
+Started 19:04:03 UTC, exit 0, 26 seconds, 556 MiB at the highest of six samples. Before
+a bar was read the script checked that B's checkout was the merged commit (`1b0bc56ab`)
+and that the card B printed carries the fingerprint the laptop prints (`5570627e3939…`).
+Read: the SIP daily history (734 names, 2,607 sessions, 2016-01-04 to 2026-05-15,
+nothing from the holdout) and the dividend dates table built from it, each checked
+against its content hash. The result file on B is
+`artifacts/event_test/month_reach_20261201T190356Z.json` (sha256 `ded006d70068d5ac…`);
+a copy, the script and the logs are in
+`Claude outputs/signal_screen_stage2_rehearsal/b_month_reach/`.
+
+| | B's real bars | Made-up prices (the laptop, above) |
+|---|---|---|
+| Months held | 111 (March 2017 to May 2026) | 111 |
+| Sessions counted | 2,316, every session held | 2,316 |
+| Names a month with a dividend predicted | 193 (83 to 220) | 196 (138 to 234) |
+| Names a month, the other payers | 214 (181 to 329) | 274 (217 to 332) |
+| Names held in all | 559 | 555 |
+| A pass alone needs | 1.13% a year (0.093% a month) | 1.29% a year |
+| **Found four times in five at** | **1.88% a year (0.156% a month, 0.75 bp a session)** | 2.15% a year |
+| Luck, one standard deviation | 0.88% a year | 1.02% a year |
+
+| Placebos on B's real bars (of 40) | Found | Expected by the reach's arithmetic |
+|---|---|---|
+| Nothing planted | 4 pass | 4.0 |
+| A drift of half the placebo's own reach | 13 | 16.5 |
+| A drift of the placebo's own reach | 31 | 32.0 |
+| A drift of one and a half times it | 38 | 38.9 |
+
+1. **A run could see an edge of about 1.9% a year.** The score of library v3 needed 4.2
+   to 6.4% a year on the same history, so this test is two to three times sharper. My
+   reading, not measured: each basket holds about 200 names, and both baskets are
+   dividend payers, so much of what moves payers together cancels in the gap.
+2. **The planted check holds on real bars.** Every count is within what forty draws
+   wander by. The furthest is 13 against 16.5, a little over one standard deviation if
+   the forty were separate draws (my arithmetic); they share one market's days, so they
+   are not quite separate.
+3. **Against the published size.** Summaries of the paper give about 0.4% a month for
+   the predicted month against the other payers (37 bp in one summary of an early
+   draft; "40 to 50" from an author in an interview; the paper itself is read in full
+   for the card, row 3). The run finds 0.16% a month four times in five: about two
+   fifths of that. **So the test is sharp enough to see the idea if two fifths of its
+   published size is left.** How much is left is not known. The paper's sample is all
+   US stocks from 1927 to 2009; ours is index members from 2017 to 2026, after
+   publication, and a published effect is as a rule smaller afterwards (McLean and
+   Pontiff 2016).
+4. **The reach is before costs.** Both baskets change from month to month. The costs
+   of that are not worked out here, and how much they change is not in the result
+   file; the rule a result is read by has to carry them (row 3).
+5. **Found: names are predicted in more months than a clean schedule gives.** A payer
+   on a clean quarterly schedule is predicted one month in three; here about two fifths
+   of the holdings are predicted. I first read "nearly half" off this table, from the
+   middle month of each basket (193 and 214). The two middles belong to different
+   months and do not add; the totals of the count below give two fifths. A name
+   predicted in a month it does not pay in thins the first basket. How many do was
+   counted next, with only counts of dates read out: the section after this one.
+6. **The made-up reach was no guide, as written, and it erred the other way.** I
+   expected real payers moving together to blunt the test. The real reach is a little
+   sharper than the made-up one (1.88 against 2.15). The made-up market's wildness was a
+   guess, so the two numbers measure nothing between them.
+7. **What was held.** The first fourteen months (January 2016 to February 2017) are not
+   held: a prediction reads a year of dates, the last of them two months back. Of 45,172
+   payer-months on a member day 44,984 are held; 130 are out for the listed wrong bars,
+   56 for no known sensitivity, 2 for no bar to trade at. No session was dropped for a
+   thin basket: the fewest names predicted in a month is 83, against a floor of 20.
+
+**Not checked.** Whether the predicted baskets lean to sectors. How much of the luck is
+names moving together. Costs, and how much the baskets change a month. The paper's own
+rule and size against the summaries'.
+
+### How often a predicted dividend month holds a dividend (2026-12-01 UTC, read-only on B)
+
+Piece 3's first step, on the user's go-ahead ("Count hits, then the paper"). Read-only,
+under the job lock: started 19:23:04 UTC, 15 seconds, exit 0. **What is read out is
+counts of dates**: the months a name went ex-dividend in, against the months the rule
+predicted for it. The bars are loaded for one reason, to rebuild who was held each
+month exactly as the reach did (`_lay_out`, `month_books`). No return of a holding is
+worked out, no gap and no edge. The check that it counted on the reach's own baskets:
+its first line prints 111 months held, 44,984 holdings, and 193 and 214 in the middle
+month, which are the reach file's numbers. Counted over 110 months: May 2026 is left
+out, because the history ends on the 15th and a dividend later in that month is not in
+the dates. The script, its self-test and the output are in
+`Claude outputs/signal_screen_stage2_rehearsal/b_month_hits/`; on B,
+`~/rehearsals/month_hits_20261201T192304Z`.
+
+Checked before it ran, on made-up payers with known answers: a clean quarterly name is
+right every time, one paying twice a year half the time, one paying once a year a
+quarter of it. Every count of the declared rule was also worked out a second time in
+plain loops, name by name and month by month, a payer with wandering dates among them,
+and the totals agree.
+
+| The prediction, on the same holdings | Predicted a month | Others | Of the predicted, a dividend came | Of the others, one came anyway | Of the dividend months, predicted | First less second |
+|---|---|---|---|---|---|---|
+| **Declared: paid 3, 6, 9 or 12 months before** | 193 | 214 | **78.8%** | 1.1% | 98.0% | 77.7 points |
+| Paid 12 months before | 150 | 253 | 92.1% | 4.0% | 91.6% | 88.1 |
+| At least two of the four lags | 158 | 248 | 88.6% | 3.5% | 93.0% | 85.2 |
+| Lags by the year's payments (3 or more: all four; 2: 6 and 12; 1: 12) | 189 | 219 | 79.8% | 1.3% | 97.5% | 78.5 |
+
+The basket sizes are the middle month's. The last row is my stand-in for a rule that
+reads how often a name pays; the paper's own rule is not read yet.
+
+| Declared rule: how many of the four lags say so | Predicted name-months | A dividend came |
+|---|---|---|
+| 1 | 2,811 | 25.8% |
+| 2 | 1,644 | 50.6% |
+| 3 | 2,430 | 73.7% |
+| 4 | 11,174 | 97.5% |
+
+1. **About four predicted months in five hold a dividend**: 78.8%, and between 75 and
+   81% in every year from 2017 to 2026. Nearly every dividend month is predicted
+   (98.0%), and hardly any sits in the other basket (1.1%).
+2. **The misses are wandering dates.** Of 3,820 predicted name-months with no dividend,
+   86.8% had it the month before (46.6%) or the month after (41.0%). An ex-date early
+   in a month one year and late in the month before it the next is enough.
+3. **Names paying once or twice a year are not the cause.** 91.3% of the holdings paid
+   in exactly four of their twelve months; names with one or two are 3.9%. The rule
+   that reads the year's payments moves the count by under one point. My reading before
+   the count gave them more weight than they have.
+4. **What it does to the test.** If the effect sits in the true dividend months, and a
+   predicted month without one carries nothing, the gap a run measures is 0.777 of the
+   effect (78.8% less 1.1%). The reach of 0.156% a month then stands for 0.20% a month
+   in the true dividend months: about half of the size the summaries give. Not known:
+   what a month next to the dividend carries. The summaries speak of a rise before the
+   ex-day and a fall after it, so a month after a dividend may count against, and a
+   month before one for.
+5. **A stricter prediction is purer and smaller.** "Paid 12 months before" is right
+   92.1% of the time with 150 names a month in place of 193. My arithmetic, as if names
+   moved apart from each other (they do not): about a tenth sharper for an effect in
+   the true months (1.13 in the gap, 1.04 in the luck of a smaller basket). Its reach
+   is not measured.
+6. **Choosing among these by the counts is choosing a calendar, not a result**: no
+   return was read out. The user's decision stands ("The published rule"). Whether the
+   paper's own rule differs from the summaries' is read next.
+7. **The share predicted is two fifths**: 18,059 predicted name-months, of about 44,500
+   counted.
+
+**Not checked.** The reach of any other prediction. What a month next to a dividend
+carries. Costs.
