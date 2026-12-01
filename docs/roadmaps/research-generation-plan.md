@@ -335,8 +335,9 @@ is about three tenths, and the real bars are not made-up prices. Row 5 measures 
 |---|---|---|
 | 1 | The kind of return v3 reads: less the other names (as v2), less the market at the name's own sensitivity, or both | ✅ **decided 2026-11-29 (user: "Market-adjusted"): the residual return alone**, each name's move less the market's at the name's own sensitivity. Shown before the answer: on the real bars it is about a tenth sharper at holds of five sessions or more (a usual row as one of 20 cells at 21 sessions: 4.9% a year for 5.4%); it leaves out the 0.3% of decisions where a name has under 126 days behind it; v3's numbers are then not to be set beside v2's cell for cell. Not both: reading every row twice doubles the cells and gives back most of the tenth |
 | 2 | How many cells, and which rows at which horizons, each with its reason (stage 2 board point 9's candidates; the user's reading notes only when they say) | 🟡 **the shape is decided 2026-11-29 (user: "One combined score"): several rules, each with a written reason, blended into one score per name per day, and the score's top group tested once per horizon: 4 cells**, in place of some twenty single rules. Shown before the answer: a rule is found only if its edge a year is about 1.1 times its own yearly wobble as one of 20 cells, 0.9 as one of 4 and 0.7 alone, so the count of cells is the weak lever and the rule's own ratio the strong one; one simple rule on large names usually sits near 0.3 to 0.5 (my reading, not measured); weak edges that are independent add while their wobbles partly cancel (reasoning, not measured: the reach measures the score's wobble blind, and only the run can show its edge). The other answers offered: single rules the reach says can be judged (mostly v2's own, so a second look at the same history), new kinds of rule (overnight, earnings, sector, market state), the user's reading notes first. **Held to: no row enters v3 on v2's numbers** (v2's smallest p-value was 0.0045 and one of 20 cells passes alone at 0.005); a written reason and the blind reach only. New code: a row that ranks by a score of several readings (own PR), its reach on B before any result is read. **What goes in, decided 2026-11-29 (user: "All four ideas, no picking"): every ranking idea of library v2 as the library declared it before v2 ran**, grouped as it was headed there: momentum (12 months to 1 month ago, 6 months to 1 month ago), reversal (5 sessions, 21 sessions), volatility (60 sessions), stretch (the 20-session z-score); one equal vote an idea, the directions declared then, no weight fitted. Shown before the answer, and owed one question earlier: **each of these was already seen alone on this history** (section 5, "Seen in the result and not findings": momentum nothing and the sign turning between the halves; the week's losers weakly up in both halves, p about 0.11; the jumpy names doing better, against the declared direction), on returns less the other names and raw, not on the residual return, which no row has been read on. So a pick of "the good ones" would be a pick on v2's numbers; taking all of them as declared before is the one choice no result decided. My expectation, said before the answer: it will not pass; what it buys is the first reading that can say "no edge above so much a year" in place of "could not tell", and the code a later score reuses |
-| 3 | What a design has to be able to see before it is run, and what "nothing there" then says | ✅ **decided 2026-11-30 (user: "All four holds"): v3 is run as it was declared, 4 cells, and each "nothing there" is stated with its own number, written before the run** (row 5b: found four times in five at 6.4 / 5.5 / 4.9 / 4.2% a year for holds of 1 / 5 / 10 / 21 sessions, the bar 5.0). At 10 and 21 sessions, where the reach is at or under the bar, a cell that does not pass reads "no edge large enough to pay its costs". At 1 and 5 sessions, where it is above, it reads "no edge above 6.4% (5.5%) a year; a smaller one could not be told". Nothing is picked and nothing dropped, and a large edge at a short hold would still be found. The other answers offered: only the two horizons that see the bar (2 cells, about 4.4 and 3.7% by my arithmetic, the short holds never looked at); sharpen first by taking off what the picked names share and run later (new work, and it reopens decision 1). To write into the reading rule with row 7: the numbers are the reach of the run's own settings and bars, so they are measured again if the bars change (row 6 changes them) |
+| 3 | What a design has to be able to see before it is run, and what "nothing there" then says | ✅ **decided 2026-11-30 (user: "All four holds"): v3 is run as it was declared, 4 cells, and each "nothing there" is stated with its own number, written before the run** (row 5b: found four times in five at 6.4 / 5.5 / 4.9 / 4.2% a year for holds of 1 / 5 / 10 / 21 sessions, the bar 5.0). At 10 and 21 sessions, where the reach is at or under the bar, a cell that does not pass reads "no edge large enough to pay its costs". At 1 and 5 sessions, where it is above, it reads "no edge above 6.4% (5.5%) a year; a smaller one could not be told". Nothing is picked and nothing dropped, and a large edge at a short hold would still be found. The other answers offered: only the two horizons that see the bar (2 cells, about 4.4 and 3.7% by my arithmetic, the short holds never looked at); sharpen first by taking off what the picked names share and run later (new work, and it reopens decision 1). To write into the reading rule with row 7: the numbers are the reach of the run's own settings and bars, so they are measured again if the bars change (row 6 changes them). **Measured again on B 2026-12-01 UTC with the listed bars left out (row 6b): 6.4 / 5.5 / 4.9 / 4.2% a year still, so the four sentences stand as written** |
 | 4 | The listed bad days and stretches of the SIP history: how they are left out | ✅ **decided 2026-11-30 (user: "Bench until clear"): a name with a listed day is not counted from 21 sessions before the day until no look-back reads it any more (about a year after)**; the stretches as the rule of 2026-11-29 has them. It widens that rule, which left out the decisions whose return holds a listed day. Shown before the answer, read from the code and not measured: the false move of a listed day is read in three places, the return of a holding that spans it (up to 21 sessions before), the name's own signals (a 12-month momentum reads it for a year) and the name's sensitivity to the market, fitted on 252 sessions of moves, on which the residual return rests; and it is in the market's own move that day. A wrong signal on a true return only dilutes; a wrong sensitivity makes the name's residual return wrong for a year. One rule in place of two special cases, at a cost of at most about 0.4% of the decisions counted (my arithmetic, an upper bound; the build counts it). Not taken: returns only, as the rule said (at most about 0.13%); the prices repaired by hand (13 numbers from outside, prices the provider never gave). A bar taken out does not do it: the false move is between the day before and the day after, and stays in the gap. **Counted by the build (row 6): 3,642 of 1,184,208 decisions, 0.31%**; of them 1,107 for five days the wider rule brought into reach, added on my call while the user was away and **kept by the user 2026-11-30 ("Keep all five")** |
+| 5 | How a cell passes in v3's run: together with others, as the control has it, or only alone | ✅ **decided 2026-11-30 (user: "Keep it as declared"), before any result of the score was read: the control stays as it is**, Benjamini-Hochberg at 10% over the run's 4 cells, so cells may pass together. Shown before the answer, measured on the laptop on made-up prices: of 40 markets with nothing in them the rule read tradeable findings in 2 (v2's rule: 1 of 40), both through three overlapping horizons passing together with p-values of 0.027 to 0.059, and no cell of the 160 passing alone (alone needs 0.025). That is inside what the control promises (at most about one in ten). A finding is a candidate that the pipeline's gates and the holdout still test, and the "2 of 40" is in the rule's words beside any finding. Not taken: a cell has to pass alone (none of the 40; the reach's numbers would describe the test exactly; a real edge a little under the line at several horizons would read as no finding). Section 5, "Library v3 declared: the rule its run is read by" |
 
 | # | Item | State |
 |---|---|---|
@@ -347,10 +348,10 @@ is about three tenths, and the real bars are not made-up prices. Row 5 measures 
 | 5 | The reach on B on the real SIP history (go-ahead needed): library v2's 52 rows on the three kinds of return, as one of 416, 104, 40 and 20 cells, placebos planted. Reads the same bars v2 read; nothing from the holdout; no result of any row. Numbers into section 5 | ✅ ran 2026-11-30 04:44 UTC on the user's go-ahead ("Run it"; exit 0, 286 seconds, peak 1,143 MiB of 3,055). **The two changes sharpen the screen by about three tenths, not the several times it needs.** A usual row, to be found four times in five: 12.5 / 10.2 / 8.7 / 7.0% a year (1 / 5 / 10 / 21 sessions) as v2 was set; 9.1 / 6.8 / 6.1 / 4.9% as one of 20 cells on the residual return. The residual return takes off about a tenth (three tenths on made-up prices); twenty cells for 416, about a fifth. In one number: a rule is found only if its edge a year is about 1.1 times its own yearly wobble (1.4 as v2 was set), whatever the rule; that comes from 9.35 years, not from a setting. The planted check holds on the real bars: a drift of the reported size passes in 50 and 53 of 64 placebos (51.2 expected), and every pass is a finding. Section 5, "The reach on the SIP history" |
 | 5a | Code: a row that ranks by a score of several ideas (`library.py`: `standing`, `Idea`, `Score`; a row has conditions, or one rank, or one score). Each reading becomes the name's standing among the names counted that session, 0 to 1, turned over where the idea says a high reading is followed by a lower return; an idea's vote is the standing of the average of its readings' standings (one equal vote an idea however many readings it has); the score is the average of the votes; the row holds for the top fifth. No weight is fitted. **Library v3** (`libraries.py`): one row, `s.v2_ideas_top`, its ideas read from the same table v2's ranking rows are built from (a test holds the two together), declared for the daily history on the residual return (`RETURNS`), and **measured only** (`MEASURED_ONLY`): `--reach` works, a run is refused at the command line and again in the service, so no result of the row can be read before the run is declared (row 7) | ✅ built 2026-11-30 UTC; committed and pushed on the user's word ("Commit and push": `70e82e112` the plan, `6cbe36d86` the code), merged by the user as **PR #217 (`ea89d5ec3`)**, whose files are the files tested (no difference between the two). Checked 21:23 UTC 2026-11-30: **B is on it** (the checkout, and the image built 21:13 UTC; inside the image library v3 loads with its one row, the hash below, the residual return, measured only; no job running, the lock free). **A was not at that check: still on PR #216 (`9554e8878`)**, the checkout and both the app and the scheduler, last started 04:35 UTC, and A's own deploy log had no line for this commit. The cause, read from the workflow and the logs: CI finished at about 16:13 New York on a trading day, inside the market-hours freeze (09:00 to 16:30), where A's deploy skips its step and still ends green; B's has no freeze and deployed at 21:13:49 UTC. The user ran A's deploy again after the freeze; **checked 21:47 UTC: A is on it** (the checkout; the app healthy and the scheduler running on the new image, started 21:47:08 UTC, no restarts; a line for the commit in A's deploy log; `NO_LIVE_TRADING` true). The PR changes the screen's library, its service and its command and nothing the scheduler's loop runs, and the reach runs on B alone, so row 5b does not wait for it. Hash of v3 `8375e615c935…`, pinned by a test; v2's hash has not moved. 24 new test cases (standings and ties, one vote an idea, a name without a reading, nothing after the decision's session is read, what the hash covers, the two refusals). Rehearsed at the real size on made-up prices (`rehearse_reach.py v3`: 2,607 sessions, 736 names, declared settings, residual, 4 cells, one placebo): **17 seconds, peak 862 MiB** of B's 3,055; a drift of half the reported size passes in 0 of 4 placebos (1.2 expected), of the size in 3 (3.2), of half as much again in 4 (4.0). The sizes it prints are of made-up noise and say nothing of the real bars. Found on the way: a firing is set against the same name's days more than the row's reach away, so a score that reaches back a year needs some 820 observed sessions (the SIP history has 2,355; a short history is reported as not tested, and a test holds that). Suite, one folder at a time (`suite_v3_score/`): **6,745 passed, 0 failed** (5 skipped, 1 unexpected pass, 42 deselected; 6,721 before). Hooks (ruff, format, mypy) pass |
 | 5b | The reach of library v3 on B on the real SIP history (go-ahead needed, after the merge and the deploy): `atp research signal-screen --library v3 --daily-history daily_history_20261130T020905Z_42a94959 --reach --plants 1`. One row, the residual return, as one of 4 cells. Under a minute; the same bars v2 read; nothing from the holdout; no result of the row. Says what edge a year the score would have to earn to be found, which is what decision 3 is taken on | ✅ ran 2026-11-30 21:27 UTC on the user's go-ahead ("Run it now"; exit 0, 30 seconds, peak 951 MiB of 3,055). **Found four times in five: 6.4 / 5.5 / 4.9 / 4.2% a year (1 / 5 / 10 / 21 sessions) against a bar of 5.0: at 10 and 21 sessions the score could show an edge the size of the bar, at 1 and 5 not quite.** The score is about as sharp as a usual v2 row: its luck is 0.73 of a usual ranking row's (the ideas' wobbles cancel by a quarter, not by half), and most of the step from v2's figures comes from 4 cells in place of 20 or 416. The same firings on unrelated names would need 3.1 / 2.6 / 2.2 / 1.9%: over half of the score's luck is its names moving together after the market is taken off (my reading), which is where a gain of two times or more could sit; not measured. The planted check had one placebo (0 / 1 / 4 of 4 for 1.2 / 3.2 / 4.0 expected): too few to say anything; the one that counts is row 5's 64. Section 5, "The reach of library v3" |
-| 6 | The leave-out of the listed days and stretches, in code (own PR), before row 7 | 🟡 **built on the laptop 2026-11-30 while the user was away (their word: carry on with my recommended option); not committed, not pushed, nothing on B.** The list is in code beside the named failures (`history.LEFT_OUT`: 18 days, 4 stretches). One table says who is counted (a member, and not left out), and the decisions, the market's move, each sensitivity and the ranks all read it. A name is out from 21 sessions before a listed bar until the session after its 252nd bar past it, or 253 sessions past it, the later. No switch; the result file and the printed report say what was left out. **It takes 3,642 of 1,184,208 decisions (0.31%).** Checked by reading one history twice, right and with the listed bars made wrong: nothing counted changes (all 52 rows of v2, the score, the sensitivities, the three returns), on made-up prices in the suite and on the real SIP bars on the laptop; each margin a step shorter fails the test. **Five days are on the list that were not named on 2026-11-29** (WRK 2016-05-16, XRX 2017-01-03, DD 2019-06-03, TT 2020-03-02, RTX 2020-04-03; the same line, found once look-backs counted; 1,107 of the 3,642 decisions): **kept, decided 2026-11-30 (user: "Keep all five")**. Not taken: striking them, which counts the five names for a year with a false move in their look-backs. Suite and hooks 2026-11-30: **6,760 passed, 0 failed** (5 skipped, 1 unexpected pass and 42 deselected, as before; 6,745 at the last count plus 15 new), in 25 pieces on the laptop; the hooks clean. Rehearsed on the laptop on the real bars: v3's reach with the list is 6.4 / 5.5 / 4.9 / 4.2% a year still. Section 5, "The leave-out of the listed bars" |
-| 6a | The planted check for a library of one row: `--plants` with more placebos than rows gives a row several (proposed in section 5, "The reach of library v3"). **New, small, built on my call; rides with row 6** | 🟡 built on the laptop 2026-11-30 with row 6, not committed. **Kept, decided 2026-11-30 (user: "Keep it")**, in the same PR. Not taken: striking it (v3's planted check stays at one placebo); a PR of its own. A reach asked for with no more placebos than rows draws the ones it drew before (a test), so v2's can be made again. The placebos of one row share its days: fewer separate checks than their number. Rehearsed on the laptop on the real bars with 20 placebos: a drift of the reach passed in 67 of 80 (64.0 expected) |
-| 6b | The reach of library v3 measured again on B, on the bars as row 6 leaves them (go-ahead needed, after the merge and the deploy): the same command as 5b with `--plants 20`. Decision 3's sentences quote these numbers. The laptop's rehearsal of it reproduced B's earlier file to the last figure, so B is expected to say what the rehearsal said (about two minutes, about 1.1 GiB of 3,055) | ⬜ |
-| 7 | Library v3 declared (after decisions 1 to 3): its reading rule on the residual return, its hash confirmed by the user, `MEASURED_ONLY` lifted in the same change; rehearsed; run on a go-ahead | ⬜ |
+| 6 | The leave-out of the listed days and stretches, in code (own PR), before row 7 | ✅ **built on the laptop 2026-11-30 while the user was away (their word: carry on with my recommended option); committed and pushed on the user's word ("Commit and push": `6c73e0ce6` the plan, `bed46973a` the code), merged by the user as PR #218 (`cc4692046`)**, whose files are the files tested (no difference between the two). **Checked 00:08 UTC 2026-12-01: A and B are both on it.** A: the checkout; the app healthy and the scheduler running on the new image, started 23:54 UTC; a line for the commit in A's deploy log; `NO_LIVE_TRADING` true (the merge came at 18:48 New York, after the market-hours freeze, so A's deploy ran). B: the checkout, and the image built 23:53 UTC; inside the image the list has its 22 entries, v3's hash has not moved and it is still measured only; no job running, the lock free. The list is in code beside the named failures (`history.LEFT_OUT`: 18 days, 4 stretches). One table says who is counted (a member, and not left out), and the decisions, the market's move, each sensitivity and the ranks all read it. A name is out from 21 sessions before a listed bar until the session after its 252nd bar past it, or 253 sessions past it, the later. No switch; the result file and the printed report say what was left out. **It takes 3,642 of 1,184,208 decisions (0.31%).** Checked by reading one history twice, right and with the listed bars made wrong: nothing counted changes (all 52 rows of v2, the score, the sensitivities, the three returns), on made-up prices in the suite and on the real SIP bars on the laptop; each margin a step shorter fails the test. **Five days are on the list that were not named on 2026-11-29** (WRK 2016-05-16, XRX 2017-01-03, DD 2019-06-03, TT 2020-03-02, RTX 2020-04-03; the same line, found once look-backs counted; 1,107 of the 3,642 decisions): **kept, decided 2026-11-30 (user: "Keep all five")**. Not taken: striking them, which counts the five names for a year with a false move in their look-backs. Suite and hooks 2026-11-30: **6,760 passed, 0 failed** (5 skipped, 1 unexpected pass and 42 deselected, as before; 6,745 at the last count plus 15 new), in 25 pieces on the laptop; the hooks clean. Rehearsed on the laptop on the real bars: v3's reach with the list is 6.4 / 5.5 / 4.9 / 4.2% a year still. Section 5, "The leave-out of the listed bars" |
+| 6a | The planted check for a library of one row: `--plants` with more placebos than rows gives a row several (proposed in section 5, "The reach of library v3"). **New, small, built on my call; rides with row 6** | ✅ built on the laptop 2026-11-30 with row 6. **Kept, decided 2026-11-30 (user: "Keep it")**, in the same PR, merged as PR #218 (`cc4692046`), on A and B. Not taken: striking it (v3's planted check stays at one placebo); a PR of its own. A reach asked for with no more placebos than rows draws the ones it drew before (a test), so v2's can be made again. The placebos of one row share its days: fewer separate checks than their number. Rehearsed on the laptop on the real bars with 20 placebos: a drift of the reach passed in 67 of 80 (64.0 expected); B's run (row 6b) says the same |
+| 6b | The reach of library v3 measured again on B, on the bars as row 6 leaves them (go-ahead needed, after the merge and the deploy): the same command as 5b with `--plants 20`. Decision 3's sentences quote these numbers. The laptop's rehearsal of it reproduced B's earlier file to the last figure, so B is expected to say what the rehearsal said (about two minutes, about 1.1 GiB of 3,055) | ✅ ran 2026-12-01 00:09 UTC on the user's go-ahead ("Run it now"; exit 0, 136 seconds, peak 1,187 MiB of 3,055). **Found four times in five: 6.4 / 5.5 / 4.9 / 4.2% a year (1 / 5 / 10 / 21 sessions) against a bar of 5.0, as before the list** (6.42 / 5.48 / 4.88 / 4.19 where it was 6.38 / 5.50 / 4.89 / 4.23). Every cell and every placebo in B's file is the laptop rehearsal's. **The planted check holds: a drift of the reach passes in 67 of 80 placebos (64.0 expected)**, every one a finding; of half the reach in 30 (23.3); of half as much again in 79 (79.0). Found on the way, on the laptop (the piece in between: 20 placebos with nothing left out): **the wrong bars had widened the luck of 8 of the 20 placebos by more than 5% at some horizon, of one by a quarter, and the row's own not at all**; the one placebo of row 5b was one of the eight, so its 3.1 / 2.6 / 2.2 / 1.9% was on the high side; the middle of the 20 with the list is 2.8 / 2.3 / 2.1 / 1.8%. Section 5, "The reach of library v3 with the listed bars left out" |
+| 7 | Library v3 declared (after decisions 1 to 3): its reading rule on the residual return, its hash confirmed by the user, `MEASURED_ONLY` lifted in the same change; rehearsed; run on a go-ahead | 🟡 **built on the laptop 2026-11-30; the rule adopted by the user 2026-11-30 ("Adopt as written") and the row's hash confirmed by the user (`8375e615c935…`: "Confirm"), both before any result of the score was read; decision 5 taken the same day. Committed and pushed on the user's word ("Commit and push"). Left: the merge and the deploy by the user, then the go-ahead for the one run on B.** The rule (`reading_score.py`): a finding is v2's three tests over the run's 4 cells; tradeable above the round-trip cost; a horizon with no finding is read against the run's own reach, by decision 3's two sentences; a cell that passes the control without one half or most of the names reads "passes the control, not a finding" (neither a candidate nor "no edge": my addition, found while writing the rule, shown to the user as such and adopted with it); one run; nothing waits for a feed. Of 40 made-up markets with nothing in them the rule reads a finding in 2. The service works the reach out first, from the same bars, settings and draws of luck, then reads the result. `MEASURED_ONLY` is empty and its refusal is still held by a test; v2 is read as it was. Rehearsed at the real size on made-up prices only (a rehearsal on the real bars would read the result): 15 seconds, peak 821 MiB of B's 3,055. Suite, one folder at a time (`suite_row7/`): **6,778 passed, 0 failed** (5 skipped, 1 unexpected pass, 42 deselected; 6,760 before, 18 new cases). Hooks (ruff, format, mypy) pass. Section 5, "Library v3 declared: the rule its run is read by" |
 
 **Signal screen, stage 2 on a longer history: SIP daily bars from 2016 (done 2026-11-30 UTC: pulled and run on B, 416 cells tested, 0 pass, "could not tell" at every horizon, the last word for library v2; opened 2026-11-29; a screen-only exception to the one-feed rule)**
 
@@ -7962,7 +7963,9 @@ decision 2), and my expectation stays that the score does not pass.
 
 Board row 6, by decision 4 ("Bench until clear"). Built while the user was away, on
 their word of 2026-11-30 to carry on with my recommended option at each choice.
-**Nothing is committed, pushed or run on B.** Two things in it were my call: five days
+Nothing was committed, pushed or run on B when this section was written; **since then
+it is merged as PR #218 (`cc4692046`) and on A and B, and B's measurement is the next
+section.** Two things in it were my call: five days
 added to the list, and a change to the planted check (both marked below). **The user
 kept both on their return, 2026-11-30, asked one at a time ("Keep all five"; "Keep
 it").**
@@ -8101,5 +8104,221 @@ the list and 20 placebos (126 seconds, peak 1,122 MiB for both reaches in one pr
   on these bars (84% found). The 80 are fewer separate checks than their number: one
   row's placebos share its days, and a placebo's four horizons share its firings.
 
-**Not done.** No commit or push (the user's word). Nothing on B. DOW's missing bars are
-as they were (two requests would say why; a go-ahead). No sector labels.
+**Not done.** DOW's missing bars are as they were (two requests would say why; a
+go-ahead). No sector labels. (The commit, the push, the merge and B's run came after:
+the next section.)
+
+### The reach of library v3 with the listed bars left out: on B (2026-12-01 UTC)
+
+Board row 6b. The user merged row 6 as **PR #218 (`cc4692046`)** at 18:48 New York on
+2026-11-30, after the market-hours freeze, so both deploys ran. Checked 00:08 UTC
+2026-12-01 before anything was run: A's checkout, app and scheduler on the commit
+(started 23:54 UTC, the app healthy, `NO_LIVE_TRADING` true, a line in A's deploy log);
+B's checkout and image on it (built 23:53 UTC), the list of 22 entries inside the
+image, v3's hash `8375e615c935…` as it was and still measured only, the lock free.
+
+**The run**, on the user's go-ahead ("Run it now"): `infra/ops/worker_job.sh research
+signal-screen --library v3 --daily-history daily_history_20261130T020905Z_42a94959
+--reach --plants 20`, started 00:09:45 UTC, **exit 0, 136 seconds, peak 1,187 MiB** of
+3,055. Result file on B: `artifacts/signal_screen/reach_v3_left_out_20261201T000945Z.json`;
+log and memory samples in `~/rehearsals/signal_screen_reach_v3_left_out_20261201T000945Z/`;
+copies on the laptop in the rehearsal folder, `b_reach_v3_left_out/`. The reach reads no
+edge, no p-value and no return after a firing of the row; nothing from the holdout.
+
+| Held | Found four times in five, % a year: before the list / with it | Against the bar of 5.0 |
+|---|---|---|
+| 1 session | 6.38 / **6.42** | above it |
+| 5 sessions | 5.50 / **5.48** | above it |
+| 10 sessions | 4.89 / **4.88** | at it |
+| 21 sessions | 4.23 / **4.19** | under it |
+
+- **The reach is 6.4 / 5.5 / 4.9 / 4.2% a year, as it was.** These are the figures of
+  record. Decision 3's four sentences stand as written: at 10 and 21 sessions a cell
+  that does not pass reads "no edge large enough to pay its costs"; at 1 and 5 sessions
+  it reads "no edge above 6.4% (5.5%) a year; a smaller one could not be told".
+- **B says what the laptop said.** Every cell, every one of the 80 placebo records, the
+  sensitivities and the count of what is left out (3,642 decisions, 0.31%, 18 names)
+  are the same in B's file and in the rehearsal's (`compare_b_with_laptop.py`). The
+  only field apart is the content hash: B's file holds the registered one, the
+  laptop's says "not checked here" (its script checks the hash itself, and it was the
+  registered one).
+- **The planted check holds, on 80.** A drift of the reach, planted after the firings of
+  20 placebos at four horizons, passes in **67 of 80 (64.0 expected)**, every one a
+  finding by the whole rule. By horizon: 16 / 15 / 16 / 20 of 20. Half the reach: 30
+  (23.3 expected), 28 of them findings. Half as much again: 79 (79.0). So "found four
+  times in five" is about right for a row like this on these bars. The 80 are fewer
+  separate checks than their number (one row's placebos share its days, a placebo's
+  four horizons share its firings), and half the reach is found a little more often
+  than the arithmetic says (30 for 23.3): not looked into.
+
+**Found on the way: the wrong bars had widened some placebos' luck, and not the row's.**
+The one placebo of 2026-11-30 had a reach of its own of 3.06% a year at one session;
+today's first placebo, 2.85%. Two things had changed at once (the list, and 20 placebos
+for one), so the piece in between was run on the laptop
+(`placebos_without_the_list.py`: 20 placebos, nothing left out, 144 seconds; its row
+cells are B's of 2026-11-30, so it measures what B measured then). The placebos are the
+same hand-outs of the firings in both: with nothing left out the first one reads 3.06
+again. Placebo by placebo, what the list does to its own reach:
+
+| Held | A placebo's own reach, % a year, lowest / middle / highest of 20: nothing left out | With the list | Change, placebo by placebo: largest fall / middle |
+|---|---|---|---|
+| 1 session | 2.55 / 2.89 / 3.36 | 2.56 / 2.82 / 2.97 | -20.1% / -0.9% |
+| 5 sessions | 2.25 / 2.37 / 2.91 | 2.17 / 2.33 / 2.53 | -25.5% / -0.3% |
+| 10 sessions | 1.95 / 2.14 / 2.38 | 1.95 / 2.07 / 2.37 | -18.1% / -0.3% |
+| 21 sessions | 1.67 / 1.84 / 1.97 | 1.66 / 1.78 / 2.02 | -10.6% / -0.7% |
+
+- **8 of the 20 placebos move by more than 5% at some horizon, every such move a fall;
+  the other 12 by 4.1% at most, either way.** Six lose 7 to 20% at one session; one
+  loses 11 to 25% at every horizon. A hand-out of firings that happened to hold a name over a listed bar
+  had a wider luck for it, by up to a quarter. That is the size of thing the list was
+  for, seen in the bars and not argued: a row that held such a name could have been
+  made blunter by it, or handed a pass.
+- **The row's own luck does not move** (0.898 to 0.905 bp at one session). My reading,
+  not measured: the row's luck is over twice a placebo's, most of it its names moving
+  together, so the same wrong bars are a small part of it; had the row carried what a
+  usual placebo carried, I work out a fall of about 1%, which the change in the sample
+  could hide.
+- **The one placebo of 2026-11-30 was one of the eight.** Row 5b's "the same firings on
+  unrelated names would need 3.1 / 2.6 / 2.2 / 1.9%" was that one, with the wrong bars
+  in it. On 20 with the list the middle is **2.8 / 2.3 / 2.1 / 1.8% a year** (from 2.6
+  to 3.0 at one session, 1.7 to 2.0 at 21): a placebo's reach is 0.40 to 0.49 of the
+  row's, middle 0.42 to 0.44. The reading it carried stands, a little stronger: over
+  half of the score's luck is its names moving together after the market is taken off
+  (my reading; no such return is measured).
+- **The planted check does not depend on the list**: with nothing left out, 64 of 80 at
+  the reach (64.0 expected), 29 at half (23.4), 79 at half as much again (79.0).
+- **What it says of library v2** (my reading, nothing run): v2 was read before the list
+  was in code, so a row of it whose firings fell on a listed bar was read with a wider
+  luck than it would have now. None of its 416 cells passed, so no finding rests on a
+  wrong bar. Its "could not tell" is the last word by the user's decision of
+  2026-11-29, and v2 is not run again.
+
+**Next: board row 7**, library v3 declared and run. New in it: the reading rule for the
+residual return, with decision 3's four sentences and the numbers above; the hash
+confirmed by the user; `MEASURED_ONLY` lifted in the same change; a rehearsal; the run
+on B on a go-ahead. It is the first time a result of the score is read. My expectation
+stays that it does not pass (each of its four ideas was seen alone on this history).
+
+**Not done.** DOW's missing bars are as they were. No sector labels. (This write-up is
+committed with row 7's, on branch `research/signal-screen-v3-left-out-results` from main
+`cc4692046`.)
+
+### Library v3 declared: the rule its run is read by (2026-11-30, built on the laptop)
+
+Board row 7. Already on the board, not new work: what is new in it is said below. **No
+result of the score has been read**: not on B, and not on the laptop, where the real
+bars are (a rehearsal of the run on them would be the run).
+
+A plain picture. Until now the score was a sealed envelope with the size of the
+magnifying glass written on the outside (the reach). This step writes down, before the
+envelope is opened, exactly what each thing found inside will be called. Then it is
+opened once.
+
+**Adopted by the user on 2026-11-30 ("Adopt as written"), and the row confirmed the same
+day ("Confirm"): hash `8375e615c9353479ad4821dc4127b446f551939291cc2babed94007771bfd3ab`**,
+the one on B, in the working tree and pinned by a test, unchanged since PR #217. Asked
+one at a time, after decision 5 (below).
+
+**The rule** (`research/signal_screen/reading_score.py`; its text is the module's
+docstring). Carried over from the rule of the long daily history, unchanged:
+
+- A finding is a cell that passes the false discovery control over the run's cells (4),
+  has its edge in the predicted direction on each half of the sessions, and shows it in
+  at least half of the names.
+- A finding is tradeable as is when its edge is above the round-trip cost (2 bp).
+- A finding is a candidate, not a result: G10 builds what it names (a daily ranking
+  family on the score), and nothing is benched until that clears the pipeline's gates,
+  the holdout included. The screen does not read the holdout.
+
+Its own:
+
+- **A horizon with no finding is read against the run's own reach** (decision 3). The
+  reach at or under the bar: "no edge large enough to pay its costs". Above it: "no edge
+  above X% a year; a smaller one could not be told". With the numbers of record, the
+  first at 10 and 21 sessions and the second at 1 and 5 (6.4% and 5.5%).
+- **A cell that passes the control and is not a finding** reads "passes the control,
+  not a finding": not a candidate, and not "no edge". **My addition, found while
+  writing the rule**: without it such a horizon would have read "no edge large enough
+  to pay its costs" although the run had seen one. Shown to the user as my addition and
+  adopted with the rule.
+- **The edge is on the residual return.** The platform only buys and does not hedge, so
+  a book of the picked names carries the market as well. A finding says the picks add
+  to that, not that the book stands still when the market falls. Said in the rule so a
+  finding is not read as more than it is.
+- **One run.** The score is read once on this history at the declared settings. Other
+  ideas, weights or groups are another library, declared before it is read and counted
+  as another look.
+- **Nothing waits for a feed**: no reading of the score is volume. A row that reads
+  volume is refused by this rule.
+
+**How the run gets its numbers.** The service works out the reach first (the same
+function as `--reach`, with the same bars, settings and seed, so the same draws of
+luck), hands it to the rule, and only then reads the row's result. Each cell in the
+result file carries its own reach, and a test holds that the run passes a cell alone
+when, and only when, its edge is above that number. The engine (`run_screen`) is not
+changed: it already took the rule and the kinds of return as arguments.
+
+**The lock.** `MEASURED_ONLY` is empty; the refusal it gives is still held by two tests
+(a library put back under it is not run). `READ_AGAINST_REACH` names the libraries read
+by this rule: v3.
+
+**Untouched.** Library v2, its rule and its saved results (a test holds that v2's run
+has no reach in it and reads its own two kinds of return); the 5-minute screen; the
+pipeline, the gates, the bench, Box A, the feeds, the holdout.
+
+**Rehearsed at the real size, on made-up prices only** (`rehearse_v3_run.py`; 2,607
+sessions of 736 names, a market with a stormy stretch in it; declared settings):
+
+- Nothing in the prices: **15 seconds, peak 821 MiB** of B's 3,055. No cell passes, and
+  every horizon reads "no edge large enough to pay its costs". The reach there is 1.1
+  to 1.7% a year, far under the real 4.2 to 6.4%: made-up names do not move together
+  once the market is taken off, the real ones do. The reach beside each cell is the one
+  the reach's own rehearsal saved for the same prices.
+- A small reversal planted (4 bp a deviation): all four cells pass, each a tradeable
+  finding in both halves and in 57 to 73% of the names, and the report says "a
+  candidate, not a result" beside them.
+
+**How often the rule reads a finding where there is none: 2 of 40** (`rehearse_v3_run.py
+markets 100 40`: 40 made-up markets with nothing in them, seeds 100 to 139, the real
+size, declared settings, 12 to 16 seconds each, peak 839 MiB). v2's rule read 1 of 40.
+
+- The two that did (seeds 130 and 131) each read three findings, at 5, 10 and 21
+  sessions, two of the three above the cost. **No cell in any of the 40 markets passes
+  alone**: of 160 cells none has a p-value at or under 0.025. In both markets three
+  cells pass together, with p-values of 0.027 to 0.059: the control passes the three
+  smallest when the third is at or under three quarters of a tenth.
+- Why three at once: the horizons hold the same picks over stretches that overlap, so
+  luck that lifts one lifts the others. The four cells are closer to one test seen four
+  ways than to four tests.
+- The control does what it says. It promises that where nothing is there, a finding is
+  read at most about one time in ten; here one in twenty. The reach's numbers are for
+  passing alone, so they understate a little what the run can find, and the two
+  sentences of decision 3 are on the careful side.
+- **What it means for the reading**: a finding from this run is a candidate that still
+  has to clear the pipeline's gates and the holdout, and one that rests on three
+  horizons each a little under 0.06 is the kind luck makes one time in twenty. The
+  number is in the rule's own words, beside any finding it prints.
+- **Decided 2026-11-30 (user: "Keep it as declared"), before any result was read: the
+  control stays** (Benjamini-Hochberg at 10% over the run's 4 cells, the screen's from
+  library v1 on and what decision 3 kept). Cells may pass together. Not taken: a cell
+  has to pass alone (it would have read none of the 40, and the reach's numbers would
+  then describe the test exactly; a real edge a little under the line at several
+  horizons would read as no finding). Board decision 5.
+
+**v2 is as it was.** Its rehearsal at the real size (`rehearse_longer.py 10000
+20261127`, declared settings), run again on the changed code: every one of the 416
+cells, the rows, the summary and the reading are the report saved on 2026-11-29 (154
+seconds, peak 677 MiB). The one difference is the block that says what was left out,
+which row 6 added and which is empty on made-up names.
+
+**Suite and hooks.** The whole suite, one folder at a time on the laptop (`suite_row7/`,
+25 folders): **6,778 passed, 0 failed** (5 skipped, 1 unexpected pass and 42 deselected,
+as before; 6,760 at the last count plus 18 new: 12 on the rule, 5 on the run, 1 on the
+command). The hooks (ruff, ruff format, mypy) pass on every changed file.
+
+**Not done.** The run itself (committed and pushed on the user's word, "Commit and
+push"; the merge and the deploy are theirs): after the merge and the deploy, on a
+go-ahead, once, on B:
+`infra/ops/worker_job.sh research signal-screen --library v3 --daily-history
+daily_history_20261130T020905Z_42a94959` (no `--reach`). My expectation, said before it
+is read, stays that the score does not pass.
