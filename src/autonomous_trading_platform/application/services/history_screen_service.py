@@ -164,21 +164,9 @@ class _Loaded:
     groups: dict[str, np.ndarray]
 
 
-def _load(
-    source: HistoryScreenSource,
-    *,
-    library: Library,
-    progress: Callable[[str], None] | None,
-    failures: Mapping[str, date],
-    left_out: Sequence[LeftOut],
-) -> _Loaded:
-    history = source.history
-    if RUNS_ON.get(library.name) != "daily_history":
-        raise HistoryScreenError(
-            f"library {library.name} is not declared for a daily history "
-            f"(it runs on: {RUNS_ON.get(library.name, 'nothing')})"
-        )
-    rows = library.on_scale("daily")
+def refuse_the_holdout(history: DailyHistory) -> None:
+    """Raises HistoryScreenError when the history's window reaches the holdout, or it
+    holds a bar dated there: nothing from ``HOLDOUT_START`` on may be read."""
     if history.last_day >= HOLDOUT_START:
         raise HistoryScreenError(
             f"daily history {history.dataset_version_id} runs to {history.last_day}; "
@@ -191,19 +179,21 @@ def _load(
             f"{max(frame['session'])}; nothing from {HOLDOUT_START} on may be read"
         )
 
-    sessions = list(source.sessions_between(history.first_day, history.last_day))
-    # Every row is observed from the session its slowest reading first has a value on.
-    warmup = max(row.bars for row in rows)
-    if warmup >= len(sessions):
-        raise HistoryScreenError(
-            f"the history holds {len(sessions)} sessions and library {library.name}'s "
-            f"slowest row reaches back {warmup}: no session is left to observe"
-        )
 
+def history_names(
+    history: DailyHistory,
+    sessions: Sequence[date],
+    *,
+    failures: Mapping[str, date],
+    progress: Callable[[str], None] | None = None,
+) -> tuple[list[NameBars], list[str], int]:
+    """Each ticker's bars laid on the sessions, its adjusted close and volume: the
+    names with a bar, the tickers with none, and the bars not read (on a day that is
+    not a session, with no trades, or with no price)."""
     names: list[NameBars] = []
     without_bars: list[str] = []
     bars_not_read = 0
-    for symbol, bars in frame.groupby("symbol", sort=True):
+    for symbol, bars in history.frame.groupby("symbol", sort=True):
         if progress is not None:
             progress(f"bars {symbol}")
         try:
@@ -224,6 +214,38 @@ def _load(
             without_bars.append(str(symbol))
     if not names:
         raise HistoryScreenError("no name in the history has a bar with trades on a session")
+    return names, without_bars, bars_not_read
+
+
+def _load(
+    source: HistoryScreenSource,
+    *,
+    library: Library,
+    progress: Callable[[str], None] | None,
+    failures: Mapping[str, date],
+    left_out: Sequence[LeftOut],
+) -> _Loaded:
+    history = source.history
+    if RUNS_ON.get(library.name) != "daily_history":
+        raise HistoryScreenError(
+            f"library {library.name} is not declared for a daily history "
+            f"(it runs on: {RUNS_ON.get(library.name, 'nothing')})"
+        )
+    rows = library.on_scale("daily")
+    refuse_the_holdout(history)
+
+    sessions = list(source.sessions_between(history.first_day, history.last_day))
+    # Every row is observed from the session its slowest reading first has a value on.
+    warmup = max(row.bars for row in rows)
+    if warmup >= len(sessions):
+        raise HistoryScreenError(
+            f"the history holds {len(sessions)} sessions and library {library.name}'s "
+            f"slowest row reaches back {warmup}: no session is left to observe"
+        )
+
+    names, without_bars, bars_not_read = history_names(
+        history, sessions, failures=failures, progress=progress
+    )
     held = {name.symbol for name in names}
     without_bars += sorted(set(source.spells) - held - set(without_bars))
 

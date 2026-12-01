@@ -1,0 +1,301 @@
+"""run_event_reach: what a run of the dividend month could see on a daily history and
+its dividend dates, end to end on a made-up market."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, timedelta
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from autonomous_trading_platform.application.services import event_test_service as service
+from autonomous_trading_platform.application.services.daily_history_loader import DailyHistory
+from autonomous_trading_platform.application.services.dividend_dates_loader import DividendDates
+from autonomous_trading_platform.application.services.event_test_service import (
+    EventTestError,
+    EventTestSource,
+    run_event_reach,
+)
+from autonomous_trading_platform.application.services.history_screen_service import (
+    HistoryScreenError,
+    HistoryScreenSource,
+)
+from autonomous_trading_platform.research.event_test.gap import month_books
+from autonomous_trading_platform.research.event_test.ideas import DIVIDEND_MONTH
+from autonomous_trading_platform.research.event_test.month_reach import (
+    READ_OUT_NOWHERE,
+    render_month_reach,
+)
+from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
+from autonomous_trading_platform.research.signal_screen.history import LeftOut
+from autonomous_trading_platform.research.signal_screen.sensitivity import WINDOW
+from tests.research.event_test.world import (
+    A_CYCLE,
+    CYCLE,
+    FIRST_KNOWN,
+    MONTH,
+    MONTHS,
+    SENSITIVITY,
+    SESSIONS,
+    SYMBOLS,
+    dividend_dates,
+    first_session,
+    price_frame,
+)
+
+ALWAYS = [(date(2000, 1, 3), None)]
+HISTORY = "daily_history_test"
+HELD_MONTHS = MONTHS - FIRST_KNOWN  # 26
+PAYERS = 3 * A_CYCLE  # 90
+# No holiday in the made-up market: the longest month has 23 sessions.
+LONGEST_MONTH = int(np.bincount(MONTH).max())
+
+
+def _source(
+    frame: pd.DataFrame | None = None,
+    dates: pd.DataFrame | None = None,
+    *,
+    spells: dict[str, Any] | None = None,
+    last_day: date | None = None,
+    read_from: tuple[str, str] = (HISTORY, "c" * 64),
+) -> EventTestSource:
+    frame = price_frame() if frame is None else frame
+    days = SESSIONS
+    return EventTestSource(
+        prices=HistoryScreenSource(
+            history=DailyHistory(
+                dataset_version_id=HISTORY,
+                first_day=days[0],
+                last_day=last_day or days[-1],
+                feed="sip",
+                index_name="sp500",
+                content_hash="c" * 64,
+                frame=frame,
+            ),
+            spells=spells if spells is not None else {symbol: ALWAYS for symbol in SYMBOLS},
+            sessions_between=lambda first, last: [day for day in days if first <= day <= last],
+            traded_feed="iex",
+        ),
+        dates=DividendDates(
+            dataset_version_id="dividend_dates_test",
+            content_hash="d" * 64,
+            daily_history=read_from[0],
+            daily_history_content_hash=read_from[1],
+            frame=dividend_dates() if dates is None else dates,
+        ),
+    )
+
+
+def _reach(source: EventTestSource | None = None, **more: Any) -> dict[str, Any]:
+    settings = {"idea": DIVIDEND_MONTH, "flips": 1000, "failures": {}, "left_out": (), **more}
+    return run_event_reach(source or _source(), **settings)
+
+
+def _lay_out(source: EventTestSource | None = None, **more: Any):
+    settings = {"idea": DIVIDEND_MONTH, "progress": None, "failures": {}, "left_out": (), **more}
+    return service._lay_out(source or _source(), **settings)
+
+
+def _keys(node: Any) -> set[str]:
+    if isinstance(node, dict):
+        return set(node) | {key for value in node.values() for key in _keys(value)}
+    if isinstance(node, list):
+        return {key for value in node for key in _keys(value)}
+    return set()
+
+
+# --------------------------------------------------------------------- end to end
+
+
+@pytest.fixture(scope="module")
+def report() -> dict[str, Any]:
+    said: list[str] = []
+    # The made-up market pays 5 bp a session in the dividend month.
+    found = _reach(_source(price_frame(seed=3, drift=0.0005)), plants=6, progress=said.append)
+    found["said"] = said
+    return found
+
+
+def test_the_months_and_the_baskets_are_those_of_the_made_up_market(report):
+    assert report["months"]["held"] == HELD_MONTHS
+    assert (report["months"]["first"], report["months"]["last"]) == ("2017-03", "2019-04")
+    assert report["baskets"]["predicted"] == {
+        "fewest": A_CYCLE,
+        "middle": float(A_CYCLE),
+        "most": A_CYCLE,
+    }
+    assert report["baskets"]["others"]["middle"] == float(2 * A_CYCLE)
+    assert report["baskets"]["names_ever_held"] == PAYERS
+    assert report["sessions"]["counted"] == len(SESSIONS) - first_session(FIRST_KNOWN)
+    assert report["luck"]["tested"] and report["reach"]["found_4_in_5"]["pct_a_year"] > 0
+    assert report["placebos"]["tested"] == 6
+    assert "each name's sensitivity to the market" in report["said"]
+    assert "a drift planted on 6 placebos" in report["said"]
+
+
+def test_the_report_says_what_was_read(report):
+    source = report["source"]
+    assert source["daily_history"] == {
+        "dataset_version": HISTORY,
+        "content_hash": "c" * 64,
+        "feed": "sip",
+        "traded_feed": "iex",
+        "index": "sp500",
+    }
+    assert source["dividend_dates"] == {
+        "dataset_version": "dividend_dates_test",
+        "content_hash": "d" * 64,
+        "rows": len(dividend_dates()),
+        # Every payer pays in every third month of the forty.
+        "name_months_paid": len(dividend_dates()),
+    }
+    assert (source["first_session"], source["last_session"]) == (
+        SESSIONS[0].isoformat(),
+        SESSIONS[-1].isoformat(),
+    )
+    assert source["sessions"] == len(SESSIONS) and source["names"] == len(SYMBOLS)
+    assert source["holdout_start"] == HOLDOUT_START.isoformat()
+    assert source["names_without_bars"] == [] and source["bars_not_read"] == 0
+    assert source["failures"] == {}
+    assert source["holdings"] == {
+        "payers": HELD_MONTHS * PAYERS,
+        "left_out": 0,
+        "no_bar_at_entry": 0,
+        "no_sensitivity": 0,
+        "held": HELD_MONTHS * PAYERS,
+    }
+    assert source["left_out"]["entries"] == []
+
+
+def test_no_result_of_the_idea_is_in_the_report(report):
+    assert not _keys(report) & set(READ_OUT_NOWHERE)
+    text = render_month_reach(report)
+    assert "No edge and no p-value of the idea is read out here." in text
+
+
+# --------------------------------------------------------------------- how it is laid out
+
+
+def test_each_names_sensitivity_is_read_from_its_own_moves():
+    laid = _lay_out()
+    books = month_books(laid.found, laid.returns)
+    assert set(books.on_names) == {A_CYCLE} and set(books.off_names) == {2 * A_CYCLE}
+    # A year of moves on a market that moves 1% a day: the slope is known to a tenth.
+    last = laid.returns.sensitivity[-1]
+    assert np.abs(last - SENSITIVITY).max() < 0.2
+    assert np.corrcoef(last, SENSITIVITY)[0, 1] > 0.95
+    # Not known before half a year of moves.
+    assert not np.isfinite(laid.returns.sensitivity[100]).any()
+    assert laid.returns.has_bar.all() and laid.returns.in_force.all()
+
+
+def test_a_name_is_held_only_while_it_is_an_index_member_on_the_entry():
+    joined = SESSIONS[first_session(20)]  # a member from month 20's first session
+    spells = {symbol: ALWAYS for symbol in SYMBOLS} | {"C0N00": [(joined, None)]}
+    held = _reach(_source(spells=spells))["source"]["holdings"]
+    # Months 14 to 20 are entered before it is a member: seven fewer payer-months.
+    assert held["payers"] == held["held"] == HELD_MONTHS * PAYERS - 7
+    gone = {symbol: ALWAYS for symbol in SYMBOLS} | {"C0N00": []}
+    assert _reach(_source(spells=gone))["baskets"]["names_ever_held"] == PAYERS - 1
+
+
+def test_a_name_with_a_wrong_bar_is_out_while_anything_read_could_touch_it():
+    """Out from the longest month before the bar: a holding entered that far back is
+    still open on it. Out after it for as long as a prediction reads its dates:
+    thirteen of the longest months, longer than the year a sensitivity is fitted on."""
+    at = first_session(22) + 4
+    entry = LeftOut("C0N00", SESSIONS[at], SESSIONS[at], "a bar the provider has wrong")
+    laid = _lay_out(left_out=(entry,))
+    assert LONGEST_MONTH == 23 and 13 * LONGEST_MONTH > WINDOW
+    assert (laid.out_before, laid.out_after) == (LONGEST_MONTH, 13 * LONGEST_MONTH + 1)
+    out = np.flatnonzero(~laid.returns.in_force[:, 0])
+    assert (out[0], out[-1]) == (at - LONGEST_MONTH, at + 13 * LONGEST_MONTH + 1)
+    assert laid.returns.in_force[:, 1:].all() and laid.members.all()
+
+    report = _reach(left_out=(entry,))
+    listed = report["source"]["left_out"]
+    assert (listed["sessions_before"], listed["sessions_after"]) == (23, 300)
+    assert listed["entries"] == [
+        {
+            "symbol": "C0N00",
+            "first": SESSIONS[at].isoformat(),
+            "last": SESSIONS[at].isoformat(),
+            "why": "a bar the provider has wrong",
+            "not_counted_from": SESSIONS[at - 23].isoformat(),
+            "not_counted_to": SESSIONS[at + 300].isoformat(),
+        }
+    ]
+    held = report["source"]["holdings"]
+    # Entered in none of the months 22 to 36: its entries fall inside the span.
+    assert held["left_out"] == 15 and held["held"] == HELD_MONTHS * PAYERS - 15
+    assert held["payers"] == HELD_MONTHS * PAYERS
+
+
+def test_a_named_failure_loses_everything_the_session_after_its_last():
+    last = first_session(25) + 6
+    frame = price_frame()
+    failed = frame[~((frame["symbol"] == "C1N03") & (frame["session"] > SESSIONS[last]))]
+    column = SYMBOLS.index("C1N03")
+    laid = _lay_out(_source(failed), failures={"C1N03": SESSIONS[last]})
+    assert laid.returns.moves[last + 1, column] == -1.0
+    assert np.isnan(laid.returns.moves[last + 2 :, column]).all()
+    # The loss is its holder's, and not in the market's move of the day: that is the
+    # mean move of the names that traded.
+    others = np.delete(laid.returns.moves[last + 1], column)
+    assert laid.returns.market[last + 1] == pytest.approx(others.mean(), abs=1e-12)
+    # Month 25 is one of its own (25 % 3 == 1): it is held, a dividend predicted.
+    assert month_books(laid.found, laid.returns).on[last + 1, column]
+    report = _reach(_source(failed), failures={"C1N03": SESSIONS[last]})
+    assert report["source"]["failures"] == {"C1N03": SESSIONS[last].isoformat()}
+    # From the month after, it has no bar to be entered at.
+    assert report["source"]["holdings"]["no_bar_at_entry"] == MONTHS - 26
+
+
+def test_a_ticker_with_no_bar_is_named_and_not_held():
+    frame = price_frame()
+    without = frame[frame["symbol"] != "C2N07"]
+    report = _reach(_source(without))
+    assert report["source"]["names_without_bars"] == ["C2N07"]
+    assert report["source"]["names"] == len(SYMBOLS) - 1
+    assert report["baskets"]["names_ever_held"] == PAYERS - 1
+    assert CYCLE[SYMBOLS.index("C2N07")] == 2
+
+
+# --------------------------------------------------------------------- refusals
+
+
+def test_dates_read_from_another_history_are_refused():
+    with pytest.raises(EventTestError, match="were read from daily history daily_history_old"):
+        _reach(_source(read_from=("daily_history_old", "c" * 64)))
+    # The same version id, and bars that have changed since the dates were read.
+    with pytest.raises(EventTestError, match=r"\(eeeeeeeeeeee\), not from"):
+        _reach(_source(read_from=(HISTORY, "e" * 64)))
+
+
+def test_nothing_from_the_holdout_is_read():
+    with pytest.raises(HistoryScreenError, match=f"nothing from {HOLDOUT_START} on may be read"):
+        _reach(_source(last_day=HOLDOUT_START))
+    dates = dividend_dates()
+    dates.loc[0, "session"] = HOLDOUT_START + timedelta(days=1)
+    with pytest.raises(EventTestError, match="hold a date on"):
+        _reach(_source(dates=dates))
+
+
+def test_an_idea_on_another_return_or_a_negative_number_of_placebos_is_refused():
+    with pytest.raises(EventTestError, match="declared on the 'excess' return"):
+        _reach(idea=replace(DIVIDEND_MONTH, returns="excess"))
+    with pytest.raises(EventTestError, match="not negative"):
+        _reach(plants=-1)
+
+
+def test_a_history_with_no_session_or_a_slip_in_the_list_is_refused():
+    empty = _source()
+    no_sessions = replace(empty, prices=replace(empty.prices, sessions_between=lambda a, b: []))
+    with pytest.raises(EventTestError, match="spans no session"):
+        _reach(no_sessions)
+    saturday = LeftOut("C0N00", date(2018, 3, 3), date(2018, 3, 3), "not a session")
+    with pytest.raises(EventTestError, match="no\\s+session of the history is in that"):
+        _reach(left_out=(saturday,))

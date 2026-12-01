@@ -1,0 +1,317 @@
+"""Loads what the event test reads and works out what a run of an idea could see
+(``atp research event-test --idea dividend_month --reach``; ``research/event_test/``).
+
+The prices are a long daily history and the index members on each date, read as the
+signal screen's stage 2 reads them (``history_screen_service.py``): the adjusted close,
+the exchange's sessions, the members by day, the named failures written off, and not
+the names whose bars the provider has wrong. The dates are a dividend dates table built
+from that same history (``atp datasets build-dividend-dates``): a table read from
+another history, or from this one before it changed, is refused.
+
+**What is left out, and for how long.** A name on the list of wrong bars
+(``history.LEFT_OUT``) is not held while anything read for a holding could touch a
+listed bar:
+
+- the holding's own return: from the longest month before the bar (a holding entered
+  that far before it is still open on it);
+- the sensitivity to the market, fitted on a year of moves;
+- the name's dividend dates. A date read off a wrong bar is not the member's own, and a
+  prediction reads dates up to ``months_read`` months back: the name stays out for that
+  many of the longest months after the bar, where that is longer than the year.
+
+**Nothing of the idea's result is read out.** ``run_event_reach`` works out the luck of
+the gap and what a run could see by it; the idea's edge is not computed
+(``gap.gap_luck``).
+
+**The holdout is not read.** A history that reaches ``HOLDOUT_START`` stops the run, and
+so does a dates table holding a date there.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from sqlalchemy.orm import Session
+
+from autonomous_trading_platform.application.services.dividend_dates_loader import (
+    DividendDates,
+    load_dividend_dates,
+)
+from autonomous_trading_platform.application.services.history_screen_service import (
+    HistoryScreenSource,
+    history_names,
+    history_screen_source,
+    refuse_the_holdout,
+)
+from autonomous_trading_platform.research.event_test.gap import (
+    Returns,
+    why_not_held,
+    written_off,
+)
+from autonomous_trading_platform.research.event_test.ideas import Idea
+from autonomous_trading_platform.research.event_test.month_reach import run_month_reach
+from autonomous_trading_platform.research.event_test.predicted_month import (
+    NEAREST_MONTH,
+    PredictedMonths,
+    predicted_months,
+)
+from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
+from autonomous_trading_platform.research.signal_screen.bars import NameBars
+from autonomous_trading_platform.research.signal_screen.history import (
+    FAILURES,
+    LEFT_OUT,
+    HistoryBarsError,
+    LeftOut,
+    LeftOutSpan,
+    left_out_sessions,
+    members_in_force,
+)
+from autonomous_trading_platform.research.signal_screen.sensitivity import (
+    MIN_DAYS,
+    WINDOW,
+    daily_moves,
+    market_moves,
+    market_sensitivity,
+)
+
+# The kind of return an idea is measured on here: the name's move less the market's
+# move times the name's own sensitivity to it.
+RESIDUAL = "residual"
+
+
+class EventTestError(RuntimeError):
+    """The test cannot be laid out on what it was pointed at; nothing is reported."""
+
+
+@dataclass(frozen=True)
+class EventTestSource:
+    """Where an event test reads from. Built by :func:`event_test_source` from a
+    database session; a test hands its own."""
+
+    prices: HistoryScreenSource
+    dates: DividendDates
+
+
+def event_test_source(
+    session: Session,
+    *,
+    daily_history: str,
+    dividend_dates: str,
+    base_path: str | Path | None = None,
+) -> EventTestSource:
+    return EventTestSource(
+        prices=history_screen_source(session, daily_history=daily_history, base_path=base_path),
+        dates=load_dividend_dates(session, dividend_dates, base_path=base_path),
+    )
+
+
+@dataclass(frozen=True)
+class _Laid:
+    """A daily history and its dividend dates, laid out as a month idea reads them."""
+
+    sessions: list[date]
+    names: list[NameBars]
+    found: PredictedMonths
+    returns: Returns
+    # ``[session, name]``: an index member that session, left out or not.
+    members: np.ndarray
+    left_out: list[LeftOutSpan]
+    # Sessions a name is out before a listed bar and after it.
+    out_before: int
+    out_after: int
+    without_bars: list[str]
+    bars_not_read: int
+
+
+def _lay_out(
+    source: EventTestSource,
+    *,
+    idea: Idea,
+    progress: Callable[[str], None] | None,
+    failures: Mapping[str, date],
+    left_out: Sequence[LeftOut],
+) -> _Laid:
+    history, dates = source.prices.history, source.dates
+    if idea.returns != RESIDUAL:
+        raise EventTestError(
+            f"idea {idea.name} is declared on the {idea.returns!r} return; the event test "
+            f"measures the {RESIDUAL!r} one"
+        )
+    refuse_the_holdout(history)
+    if (dates.daily_history, dates.daily_history_content_hash) != (
+        history.dataset_version_id,
+        history.content_hash,
+    ):
+        raise EventTestError(
+            f"dividend dates {dates.dataset_version_id} were read from daily history "
+            f"{dates.daily_history} ({dates.daily_history_content_hash[:12]}), not from "
+            f"{history.dataset_version_id} ({history.content_hash[:12]})"
+        )
+    if len(dates.frame) and max(dates.frame["session"]) >= HOLDOUT_START:
+        raise EventTestError(
+            f"dividend dates {dates.dataset_version_id} hold a date on "
+            f"{max(dates.frame['session'])}; nothing from {HOLDOUT_START} on may be read"
+        )
+
+    sessions = list(source.prices.sessions_between(history.first_day, history.last_day))
+    if not sessions:
+        raise EventTestError(f"daily history {history.dataset_version_id} spans no session")
+    names, without_bars, bars_not_read = history_names(
+        history, sessions, failures=failures, progress=progress
+    )
+    symbols = [name.symbol for name in names]
+    found = predicted_months(
+        dates.frame, symbols, sessions, lags=idea.lags, payer_months=idea.payer_months
+    )
+
+    members = members_in_force(source.prices.spells, symbols, sessions)
+    longest_month = int(np.bincount(found.session_month).max())
+    # The furthest month a prediction reads (``predicted_month.py``).
+    months_read = max(max(idea.lags), NEAREST_MONTH + idea.payer_months - 1)
+    out_after = max(WINDOW, months_read * longest_month)
+    try:
+        benched, spans = left_out_sessions(
+            left_out,
+            names,
+            sessions,
+            longest_hold=longest_month,
+            # No reading here counts a name's own bars back: the sensitivity and the
+            # dates are both read by the session.
+            reach_bars=0,
+            reach_sessions=out_after,
+        )
+    except HistoryBarsError as exc:
+        raise EventTestError(str(exc)) from exc
+    # One table says who is counted: who can be entered, and whose moves make the
+    # market's move of a day.
+    in_force = members & ~benched
+
+    if progress is not None:
+        progress("each name's sensitivity to the market")
+    # The market and each sensitivity are read from the moves as they traded. A named
+    # failure's loss is in its holder's return, and not in the market's move.
+    plain = daily_moves(names, len(sessions))
+    returns = Returns(
+        moves=written_off(plain, [name.worthless_after for name in names]),
+        market=market_moves(plain, in_force),
+        sensitivity=market_sensitivity(plain, in_force),
+        in_force=in_force,
+        has_bar=np.column_stack([name.session_last_bar >= 0 for name in names]),
+    )
+    # Members the history holds no row of at all, beside the tickers with no bar read.
+    never_seen = set(source.prices.spells) - set(symbols) - set(without_bars)
+    return _Laid(
+        sessions=sessions,
+        names=names,
+        found=found,
+        returns=returns,
+        members=members,
+        left_out=spans,
+        out_before=longest_month,
+        out_after=out_after + 1,
+        without_bars=without_bars + sorted(never_seen),
+        bars_not_read=bars_not_read,
+    )
+
+
+def _source_facts(
+    source: EventTestSource, laid: _Laid, failures: Mapping[str, date]
+) -> dict[str, Any]:
+    """What was read, for the report of what a run could see."""
+    history, dates, sessions = source.prices.history, source.dates, laid.sessions
+    return {
+        "daily_history": {
+            "dataset_version": history.dataset_version_id,
+            "content_hash": history.content_hash,
+            "feed": history.feed,
+            "traded_feed": source.prices.traded_feed,
+            "index": history.index_name,
+        },
+        "dividend_dates": {
+            "dataset_version": dates.dataset_version_id,
+            "content_hash": dates.content_hash,
+            "rows": len(dates.frame),
+            # A name and a calendar month it went ex-dividend in, as the idea reads it.
+            "name_months_paid": int(laid.found.paid.sum()),
+        },
+        "first_session": sessions[0].isoformat(),
+        "last_session": sessions[-1].isoformat(),
+        "sessions": len(sessions),
+        "holdout_start": HOLDOUT_START.isoformat(),
+        "names": len(laid.names),
+        "names_without_bars": sorted(laid.without_bars),
+        # Bars on days that are not sessions, with no trades, or with no price.
+        "bars_not_read": int(laid.bars_not_read),
+        "entry": "the last close before the month, decided a session earlier",
+        "sensitivity": {"window_sessions": WINDOW, "fewest_days": MIN_DAYS},
+        # A holding still open after one of these days loses everything the session after.
+        "failures": {
+            name.symbol: failures[name.symbol].isoformat()
+            for name in laid.names
+            if name.worthless_after is not None
+        },
+        # Of the payers that are members on a month's entry, summed over the months.
+        "holdings": why_not_held(laid.found, laid.returns, laid.members),
+        "left_out": {
+            "sessions_before": laid.out_before,
+            "sessions_after": laid.out_after,
+            "entries": [
+                {
+                    "symbol": span.entry.symbol,
+                    "first": span.entry.first.isoformat() if span.entry.first else None,
+                    "last": span.entry.last.isoformat() if span.entry.last else None,
+                    "why": span.entry.why,
+                    # None: the history holds no bar of the ticker, or does not reach it.
+                    "not_counted_from": (
+                        None
+                        if span.first_session is None
+                        else sessions[span.first_session].isoformat()
+                    ),
+                    "not_counted_to": (
+                        None
+                        if span.last_session is None
+                        else sessions[span.last_session].isoformat()
+                    ),
+                }
+                for span in laid.left_out
+            ],
+        },
+    }
+
+
+def run_event_reach(
+    source: EventTestSource,
+    *,
+    idea: Idea,
+    plants: int = 0,
+    flips: int | None = None,
+    seed: int | None = None,
+    progress: Callable[[str], None] | None = None,
+    failures: Mapping[str, date] = FAILURES,
+    left_out: Sequence[LeftOut] = LEFT_OUT,
+) -> dict[str, Any]:
+    """What a run of ``idea`` could see on the history and its dividend dates; with
+    ``plants``, a known drift planted on that many placebos and how often it is found.
+    No edge and no p-value of the idea is in what comes back, nor worked out
+    (``month_reach.py``). ``flips`` and ``seed`` other than the idea's own make it a
+    rehearsal."""
+    if plants < 0:
+        raise EventTestError("the number of placebos to plant on is not negative")
+    laid = _lay_out(source, idea=idea, progress=progress, failures=failures, left_out=left_out)
+    report = run_month_reach(
+        laid.found,
+        laid.returns,
+        idea=idea,
+        sessions=laid.sessions,
+        placebos=plants,
+        flips=flips,
+        seed=seed,
+        progress=progress,
+    )
+    report["source"] = _source_facts(source, laid, failures)
+    return report

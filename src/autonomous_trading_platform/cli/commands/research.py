@@ -509,6 +509,7 @@ def register(subparsers) -> None:
     _register_calibration(research_subparsers)
     _register_cost_model(research_subparsers)
     _register_signal_screen(research_subparsers)
+    _register_event_test(research_subparsers)
 
 
 # ---------------------------------------------------------------------------
@@ -1139,6 +1140,125 @@ def handle_signal_screen(args: argparse.Namespace) -> int:
         print(render_reach(report))
     else:
         print(render_report(report))
+    return 0
+
+
+def _register_event_test(subparsers) -> None:
+    parser = subparsers.add_parser(
+        "event-test",
+        help=(
+            "Work out what a run of a declared idea could see on its dates (no holdout day is read)"
+        ),
+    )
+    parser.add_argument("--idea", default="dividend_month")
+    parser.add_argument(
+        "--describe",
+        action="store_true",
+        help="Print the idea's card and stop; no data is read",
+    )
+    parser.add_argument("--daily-history", default=None, help="A daily history version")
+    parser.add_argument(
+        "--dividend-dates",
+        default=None,
+        help="A dividend dates version, built from that daily history",
+    )
+    parser.add_argument(
+        "--reach",
+        action="store_true",
+        help=(
+            "Work out what a run of the idea could see, and stop: no edge and no p-value "
+            "of the idea is read out"
+        ),
+    )
+    parser.add_argument(
+        "--plants",
+        type=int,
+        default=0,
+        help="With --reach: plant a known drift on this many placebos and count how often it is found",
+    )
+    parser.add_argument(
+        "--flips", type=int, default=None, help="Rehearsal only: fewer draws of luck than declared"
+    )
+    parser.add_argument("--seed", type=int, default=None, help="Rehearsal only: another seed")
+    parser.add_argument("--output", default=None, help="Write the full result as JSON here")
+    parser.add_argument("--format", choices=["text", "json"], default="text")
+    parser.set_defaults(func=handle_event_test)
+
+
+def handle_event_test(args: argparse.Namespace) -> int:
+    """Work out what a run of an idea could see; with ``--describe``, print its card."""
+    import sys
+
+    from autonomous_trading_platform.research.event_test.ideas import (
+        MEASURED_ONLY,
+        idea_named,
+        render_idea,
+    )
+
+    try:
+        idea = idea_named(args.idea)
+    except ValueError as exc:
+        print_error(str(exc))
+        return 2
+    if args.describe:
+        described = idea.describe()
+        if args.format == "json":
+            print_json(described)
+        else:
+            print(render_idea(described))
+        return 0
+    if not args.daily_history or not args.dividend_dates:
+        print_error("--daily-history and --dividend-dates are needed to read an idea's dates")
+        return 2
+    if not args.reach:
+        # An idea is run once, after its card and the rule its result is read by are
+        # confirmed. Until then the one thing done on the data is the reach.
+        print_error(
+            f"idea {idea.name} is declared to be measured, not yet to be run: --reach "
+            "works out what a run could see and reads out no result"
+            if idea.name in MEASURED_ONLY
+            else f"no run is built for idea {idea.name}: --reach works out what one could see"
+        )
+        return 2
+    if args.plants < 0:
+        print_error("--plants is not negative")
+        return 2
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    from autonomous_trading_platform.application.services.event_test_service import (
+        event_test_source,
+        run_event_reach,
+    )
+    from autonomous_trading_platform.research.event_test.month_reach import render_month_reach
+
+    session = get_session()
+    try:
+        source = event_test_source(
+            session, daily_history=args.daily_history, dividend_dates=args.dividend_dates
+        )
+        report = run_event_reach(
+            source,
+            idea=idea,
+            plants=args.plants,
+            flips=args.flips,
+            seed=args.seed,
+            progress=say,
+        )
+    except (RuntimeError, ValueError, LookupError, OSError) as exc:
+        # The loaders' own errors (a version not registered, a file that does not
+        # match its hash) and the test's: say why, report nothing.
+        print_error(f"event test: {exc}")
+        return 1
+    finally:
+        session.close()
+
+    _emit_artifact_if_requested(payload=report, output=args.output)
+    if args.format == "json":
+        print_json(report)
+    else:
+        print(render_month_reach(report))
     return 0
 
 

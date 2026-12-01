@@ -302,8 +302,8 @@ finish line.
 
 | # | Piece | Finish line | State |
 |---|---|---|---|
-| 1 | The dividend dates of the daily history, as a versioned table (`atp datasets build-dividend-dates`): both sources, and the prices lead | The table on B for all 734 names, its counts as in the sample | 🟡 built 2026-12-01 on `research/event-test-dividend-dates` (the user: "Commit and push"), not merged. On the user's word: the merge, the deploy, one build on B (15 batches of 50 tickers asked of the provider, each answered in pages of up to 1,000 records: my estimate 30 to 45 calls, read-only) |
-| 2 | The test itself: what follows a date, read against luck, with what a run could see and a planted edge first | It finds the planted edge and says what size of edge it could see | 🔴 design with the user first, one point at a time: the comparison, what counts as the event (a month predicted from a name's own past payments), the timing against the entry a session later, the horizons |
+| 1 | The dividend dates of the daily history, as a versioned table (`atp datasets build-dividend-dates`): both sources, and the prices lead | The table on B for all 734 names, its counts as in the sample | 🟢 done 2026-12-01 UTC: merged as PR #221 (`68e66ec93`), on A and B; built on B on the user's go-ahead ("Plan, then build"), 19 seconds, `dividend_dates_20261201T070040Z_a9b6ea54`. **16,677 dates on member days, 578 tickers, about 1,600 a year, 98% confirmed by both sources.** Section 5, "The dividend dates table, built on B" |
+| 2 | The test itself: what follows a date, read against luck, with what a run could see and a planted edge first | It finds the planted edge and says what size of edge it could see | 🟡 built and rehearsed on the laptop 2026-12-01 UTC; committed and pushed on `research/event-test-dividend-month` on the user's word ("Commit and push"), the merge theirs. **Decided 2026-12-01, "The published rule":** a stock is "on" for the calendar month a dividend is predicted in from its own past payments (one 3, 6, 9 or 12 months earlier; Hartzmark and Solomon 2013, the rule to be read from the paper in full for the card), compared with the other dividend payers that month. Not chosen: the days before the predicted date; both together. On made-up prices at real size a planted edge is found as often as the arithmetic says (below, "Checked (row 2)"). **Left for the finish line: the reach on B's real bars** (`atp research event-test --reach`), after the merge and on the user's go-ahead |
 | 3 | Idea 2 declared and run once | A verdict, in % a year | 🔴 a bet, after 2; the run on the user's go-ahead |
 
 *Decided (row 1).* 2026-12-01, "Both, prices lead": a date is read from the step in the
@@ -337,12 +337,92 @@ restated price so low that rounding hides them: the method's limit, and by desig
 Full suite, folder by folder: 6,859 pass (6,799 before), and one test added after its
 folder had run passes with its file; the hooks clean.
 
-*Open (row 1).* Which of a record's dates the provider matches a window on: if it is
-the process date, a dividend that goes ex near the window's end comes back price only.
-A record under a company's other ticker is not looked for (the name-change records could
-link them). Whether the provider takes a ticker with a dot in it (BRK.B) in a request
-for records: the sample of 60 had none, and a refusal would stop the build with nothing
-written. FI's seven days (section 5) are proposed for the leave-out list, not added.
+*Open (row 1), after the build.* The records of the window's last weeks do not come
+back (77 dates on member days from 2026-04-06 on are price only for that reason): a
+request that ends later, with records still kept by ex-date, would bring their amounts.
+Proposed, not done; it asks for records filed in the holdout's weeks, so it is the
+user's call. A record under a company's other ticker is not looked for, and on member
+days it hardly matters (47 dates before April 2026). Closed: a ticker with a dot is
+served (BF.B, 43 confirmed). Withdrawn: FI's seven days for the leave-out list (they
+are six years before FI is a member; nothing reads them). For row 2: an event counts
+on a member day only, and the leave-out list applies as in the screen.
+
+*Decided (row 2).* 2026-12-01, "The published rule": a stock is "on" for the whole
+calendar month a dividend is predicted in, and is compared with the other dividend
+payers that month. The rest follows rules already in force, and was not put as
+questions: the close a holding is decided on is not the close it trades at (the
+screen's rule), the return is the one net of each stock's sensitivity to the market
+(v3's decision 1), luck is the signs of whole weeks flipped, and one cell is read at
+10%.
+
+*Built (row 2).* A plain picture: each month the dividend payers are sorted into two
+baskets, those expected to pay this month and the rest, and the test asks whether the
+first basket did better than the second, day by day. Over a year every payer sits in
+both baskets, so a stock that simply does well cancels; what is left is the month.
+
+- **Predicted** (`predicted_month.py`): a dividend is predicted for a name in a month
+  when it went ex-dividend 3, 6, 9 or 12 months before. A payment is a date the table
+  reads as a dividend (confirmed, price only, too small); not one whose record
+  disagrees, not a special. **A payer**: a payment in one of the twelve months that
+  end two months back. Nothing nearer is read: a month's holdings are decided before
+  the month before it is over.
+- **The timing** (`gap.py`): decided at the close two sessions before the month, with
+  the sensitivity known there; entered at the last close before the month; held to the
+  month's last close. Held: a payer that is counted on the entry's session (an index
+  member, not left out), with a bar to trade at and a known sensitivity.
+- **The gap of a day**: the mean return of the first basket less that of the second,
+  each name's return net of the market's move times its own sensitivity, each name
+  counting the same. A day is counted when each basket holds at least 20 names. A
+  named failure loses everything the session after its last.
+- **The edge** is the mean gap over the days counted. **Luck** flips the signs of
+  blocks of five counted sessions, as the screen does.
+- **The placebo**: every payer's predicted months handed to another payer. If
+  dividends do move prices in their month, both placebo baskets hold the same share of
+  names truly in theirs, so a placebo shows luck alone. A drift planted on a placebo
+  has to be found as often as the reach's arithmetic says.
+- **The card** (`ideas.py`): the idea as data, hashed over every field, and declared
+  **measured only**: `atp research event-test --idea dividend_month --reach` works out
+  what a run could see and reads out no result; without `--reach` the command refuses.
+  The reach path does not compute the idea's edge at all (`gap.gap_luck`).
+- **What is read** (`event_test_service.py`): the daily history as the screen reads it
+  (its two loading rules lifted out of the screen's service and shared), and a dividend
+  dates table that says it was read from that same history, checked by content hash. A
+  name on the list of wrong bars is out from the longest month before a listed bar to
+  thirteen of the longest months after it: a prediction reads dates thirteen months
+  back, which is longer than the year a sensitivity is fitted on.
+
+Mine so far, on the card and to be confirmed with it (row 3): at least 20 names a
+basket; one cell at 10%; a payer's twelve months; the rule's lags as summaries of the
+paper give them. The paper is to be read in full before the card is confirmed: as the
+summaries have it, a name paying twice a year is predicted in two months too many.
+
+*Checked (row 2).* 74 tests: 15 of the prediction, 24 of the gap, 5 of the card, 8 of
+the report, 12 of the service, 4 of the loader, 6 of the command. 47 rules weakened one
+at a time in a copy, each caught by a test about that rule. Rehearsed at size on
+made-up prices (734 names, 2,607 sessions, eleven sectors that move together, payers
+whose dates slip a month now and then): 13 seconds with 40 placebos. The numbers are in
+section 5, "The dividend month test: built, and rehearsed on made-up prices". In short:
+a drift of the reach's own size is found on 30 of 40 placebos (32.0 expected) and in 15
+of 20 whole made-up markets (16 expected); with nothing planted 3 of 40 and 2 of 20
+pass (4.0 and 2 expected). Full suite, folder by folder: 6,934 pass (6,860 before),
+every folder clean; the hooks clean.
+
+*Found (row 2).* What a run could see is blind to which way the gap points, and not
+quite to its size: luck reads how large each week's gap is, and a true edge makes every
+week's gap a little larger. At an edge the run would find four times in five the reach
+widens by a few per cent; at one more than twice that, by about a fifth (the made-up
+market of the tests, 26 months). Smaller on a longer history. Written where the reach
+is worked out (`month_reach.py`), and tested.
+
+*Open (row 2).* The finish line: the reach on B's real bars, which says what size of
+edge a run could see there. The made-up reach says nothing of it: real stocks of one
+basket move together in ways the made-up ones do not. Not handled, and small: DOC's
+dates before it is a member disagree with their records, so they are not payments, and
+DOC reads as a payer some months late (one name of about 470 held); its sensitivity
+reads four slightly false moves in its first year as a member. Closed for this idea:
+the window's last weeks without records (row 1) are read by nothing here. The last
+month held, May 2026, reads payments up to March 2026, and a price-only date counts as
+a payment.
 
 **Signal screen, library v3: what the screen can see, worked out first (opened 2026-11-29)**
 
@@ -8616,4 +8696,105 @@ wrong there, and the span is left out).
 matched on (C 2026-05-04 and CHD 2026-05-15 have a step and no record in a window that
 ends 2026-05-17; my reading is the process date, which can fall after the ex-date). The
 674 names outside the sample. **Proposed, not done:** FI's seven days added to the
-leave-out list.
+leave-out list. (Withdrawn after the build: the next section, point 7.)
+
+### The dividend dates table, built on B (2026-12-01 UTC)
+
+On the user's go-ahead ("Plan, then build"), once PR #221 was on A and B (`68e66ec93`,
+checked 06:56 UTC). The plan read as expected (planned, 734 tickers, 15 batches), so the
+build followed: 07:00:23 to 07:00:42 UTC, exit 0, `dividend_dates_20261201T070040Z_a9b6ea54`,
+20,143 rows, registered. Read back the same hour through the repository and the registry:
+the same counts, no ticker-day twice. Then set against the index membership the screen
+counts by. All read-only; the scripts and what they printed are in
+`Claude outputs/signal_screen_stage2_rehearsal/b_dividend_dates/`.
+
+| | Whole table | On a day the ticker is an index member |
+|---|---|---|
+| Confirmed | 18,593 | 16,340 |
+| Price only | 1,190 | 124 |
+| Too small | 261 | 213 |
+| Disagrees (never an event) | 99 | 25 |
+
+1. **What a test will use: 16,677 dates on 578 tickers**, 1,550 to 1,670 a year (562 in
+   2026, to mid May), 98.0% of them confirmed by both sources.
+2. **Against the sample of 60.** Of the record-days judged, 98.1% confirmed (sample
+   94.5%), 1.4% too small (4.0%), 0.5% disagree (1.5%); price only 5.9% of dividends
+   (about 7%). The whole is cleaner than the sample, which held twelve names picked for
+   their troubles.
+3. **The control holds.** Of 1,703,553 sessions read, no step the other way passes the
+   allowance (split-sized ones apart). Rounding goes both ways and a dividend one, so
+   rounding makes no false date.
+4. **A ticker with a dot is served**: BF.B, 43 confirmed.
+5. **Price-only dates are nearly all outside membership.** A company's bars sit under
+   every ticker it has had, and its records under the ticker of the day; a test counts a
+   ticker on its member days. There 124 are left: 77 from 2026-04-06 on (point 6) and 47
+   before, mostly on six tickers the membership file names by a later ticker than the
+   records (WELL, JEF, KDP, DD, TPR, ANDV). None is 3% of the price or more.
+6. **The window's last weeks come back without records.** Among companies whose records
+   otherwise come back, the last two weeks hold 8 confirmed dates and 69 price only
+   (weeks ending 05-08: 7 and 21; 05-15: 1 and 48); the four weeks before, 55 and 10;
+   September to March, 1 price only in seven months. That fits a window matched on a
+   later date of the record than its ex-date (which date: not checked). The dates are
+   right; the amount and the special flag are missing.
+7. **Disagreeing: 99 on 20 tickers.** 84 are on seven tickers whose restated closes
+   carry the dividends of another company that used the ticker (DOC 33, COR 21, IR 11,
+   DD 7, FI 7, FB 3, BBT 2): the step is a dividend as a share of some other price (my
+   reading, from the sizes). On member days 25 are left, and 19 of them are already on
+   the screen's leave-out list (IR 11, DD 7, AIV 1). The other six are dividends whose
+   step is 3 to 17% off the record's amount (DELL, HUM, ORCL and VZ in March and April
+   2026, KIM 2020-04-01, TDG 2025-09-02): lost as events, cause not known. **FI's seven
+   days are six years before FI is a member (2023-06-07), so nothing reads them: the
+   proposal to list them is withdrawn.** One to keep in mind: DOC's last four false
+   steps (2023-04-03 to 2024-01-02, about 7 points of return in all) are in the year
+   before DOC becomes a member (2024-03-04), so a one-year look-back from its first
+   months reads them. Each is far under the leave-out list's line (8% on a day).
+8. **For the test.** Six usable dates sit on days the leave-out list names (DD), so the
+   event test applies that list as the screen does. A spin-off under a tenth of the
+   price reads as a price-only date: one is in the table (2016-11-01, under two tickers
+   that were not members then).
+
+**Not checked.** The 31 records not read, by kind. The 135 record-days on a day the name
+has no bar. Why the six near-misses are off. Which date the provider matches a window on.
+
+### The dividend month test: built, and rehearsed on made-up prices (2026-12-01 UTC, on the laptop)
+
+Piece 2 of the event test (top board). **No real bar and no real dividend date was read:
+every number here is from made-up prices**, shaped like the real job: 734 tickers, the
+exchange's 2,607 sessions from 2016-01-04 to 2026-05-15, about 640 members at a time
+(more than the index's 500, so its baskets are larger than the real ones will be),
+eleven sectors that move together, 48 sessions four times as wild as the rest, and
+payers on quarterly (70%), monthly (2%) and half-yearly (3%) schedules, one payment in
+twenty slipping a month either way. The script and what it wrote are in
+`Claude outputs/signal_screen_stage2_rehearsal/laptop_month_reach/`.
+
+What the command printed for one made-up market, with a drift planted on 40 placebos
+(13 seconds): 111 months held (March 2017 to May 2026), 2,316 sessions counted; 196
+names a month with a dividend predicted (138 to 234) against 274 other payers (217 to
+332); 555 names held in all. Of 52,088 payer-months on a member day, 57 were not held,
+all for the three made-up wrong bars; none for a missing bar or sensitivity.
+
+| | Found | Expected by the reach's arithmetic |
+|---|---|---|
+| Placebos, nothing planted (of 40) | 3 pass | 4.0 |
+| Placebos, a drift of half the reach (of 40) | 14 | 16.5 |
+| Placebos, a drift of the reach (of 40) | 30 | 32.0 |
+| Placebos, a drift of one and a half times the reach (of 40) | 38 | 38.9 |
+| Whole made-up markets, a drift of the reach in the predicted months (of 20) | 15 pass | 16 |
+| Whole made-up markets, nothing planted (of 20) | 2 pass | 2 |
+
+1. **A planted edge is found as often as the arithmetic says**, on placebos and in
+   whole markets read once as a run would read them (its own baskets, its own luck, the
+   same control). Each count is within what twenty or forty draws wander by.
+2. **The size is read back right.** With 0.85 bp a session planted, the twenty markets
+   measure 0.89 on average; with none, -0.03.
+3. **The made-up reach: found four times in five at 2.2% a year** (0.18% a month), and a
+   pass alone above 1.3%. **This is not the real reach.** The made-up names share a
+   market and a sector and nothing else. Library v3 measured that over half of its luck
+   was its names moving together; a basket of real payers of one month may do the same.
+   The real number comes from B.
+4. **The placebos of one market are not forty separate checks**: they share its days.
+   The twenty whole markets are separate.
+
+**Not checked.** Anything on real bars. Whether the real predicted baskets lean to
+sectors. Months cut short by a holiday week. The paper's own rule against the
+summaries'.
