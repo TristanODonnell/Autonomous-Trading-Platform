@@ -280,6 +280,70 @@ Key: 🟢 done (shipped; anything left is a follow-up or waits on something else
 Keep this board in step with the boxes: when a box changes in section 3, change its row.
 "Done / open" counts checkboxes.
 
+**The event test, dividend dates first (opened 2026-12-01; `direction.md`, P1)**
+
+Where this comes from: after library v3 the user asked for ideas from published research,
+one at a time, and for a way to feed an idea in and get a verdict out (`direction.md`,
+the idea list and the idea pipeline). Asked which piece to start, the user chose "Event
+test" (2026-11-30). **New work, opened by that choice.** Its first use is idea 2, the
+dividend month.
+
+A plain picture: to learn whether shops sell more in the week before a holiday, line up
+every holiday and look at the days around it. The signal screen asks every name on every
+day; an event test lines up the dates something happened on.
+
+Reused, unchanged: the return net of each stock's sensitivity to the market, luck as the
+signs of whole weeks flipped, the control over many tests, the reach, the planted check
+(`research/signal_screen`: its statistics take plain tables, not rows of a library).
+New: a table of dated events; a runner for events in place of the library's rows; a
+comparison that suits an event repeating every quarter. Untouched: Box A, every result
+so far, the simulations, the holdout. Size: medium, in three pieces, each with its
+finish line.
+
+| # | Piece | Finish line | State |
+|---|---|---|---|
+| 1 | The dividend dates of the daily history, as a versioned table (`atp datasets build-dividend-dates`): both sources, and the prices lead | The table on B for all 734 names, its counts as in the sample | 🟡 built 2026-12-01 on `research/event-test-dividend-dates` (the user: "Commit and push"), not merged. On the user's word: the merge, the deploy, one build on B (15 batches of 50 tickers asked of the provider, each answered in pages of up to 1,000 records: my estimate 30 to 45 calls, read-only) |
+| 2 | The test itself: what follows a date, read against luck, with what a run could see and a planted edge first | It finds the planted edge and says what size of edge it could see | 🔴 design with the user first, one point at a time: the comparison, what counts as the event (a month predicted from a name's own past payments), the timing against the entry a session later, the horizons |
+| 3 | Idea 2 declared and run once | A verdict, in % a year | 🔴 a bet, after 2; the run on the user's go-ahead |
+
+*Decided (row 1).* 2026-12-01, "Both, prices lead": a date is read from the step in the
+daily history's two closes, and the provider's record confirms it and names the amount.
+The two read-only checks behind it are in section 5 ("The dividend dates in the daily
+history", "The provider's dividend records against the price steps").
+
+*Built (row 1).* A date is one of four things. **Confirmed**: a record, and a step of
+its amount. **Price only**: a step of a dividend's size and no record of any kind that
+day (a company whose records sit under another ticker); kept and labelled, so a test can
+be read with and without them. **Too small**: a record whose part of the price cannot be
+told from rounding. **Disagrees**: a record whose step is not its amount (another
+company's record, or a price series restated with another company's dividend); kept to
+be looked at, never an event. The allowance for rounding is set date by date: the
+furthest two closes rounded to a cent can push the ratio, and 2% more. A step is a
+record's amount within the allowance and 2% of the amount, and is seen from two
+allowances up. A tenth of the price or more with no record is a split or a spin-off.
+Steps the other way are counted: rounding goes both ways and a dividend one, so that
+count is the control. The pure reading is `research/event_test/dividend_dates.py`; the
+build (`DividendDatesService`) loads a daily history by version id, asks the provider
+for every kind of record of its tickers over its window in batches of 50, keeps records
+by ex-date, and registers one file with its report. A history that reaches the holdout
+is refused. A worker reset keeps the table.
+
+*Checked (row 1).* 40 tests of the reading, 16 of the build, 4 of the command, 1 of the
+registry. Eleven rules weakened one at a time in a copy, each caught by its own test.
+Rehearsed at size on made-up prices rounded to cents (734 names, 2,600 sessions, 24,731
+planted dividends, 94% with a record): 9.5 seconds, about 300 MiB; 24,707 found, **no
+date that was not planted**, none the other way. The 24 missed have no record and a
+restated price so low that rounding hides them: the method's limit, and by design.
+Full suite, folder by folder: 6,859 pass (6,799 before), and one test added after its
+folder had run passes with its file; the hooks clean.
+
+*Open (row 1).* Which of a record's dates the provider matches a window on: if it is
+the process date, a dividend that goes ex near the window's end comes back price only.
+A record under a company's other ticker is not looked for (the name-change records could
+link them). Whether the provider takes a ticker with a dot in it (BRK.B) in a request
+for records: the sample of 60 had none, and a refusal would stop the build with nothing
+written. FI's seven days (section 5) are proposed for the leave-out list, not added.
+
 **Signal screen, library v3: what the screen can see, worked out first (opened 2026-11-29)**
 
 Where this comes from: library v2 on ten years of SIP daily bars read "could not tell"
@@ -8452,3 +8516,104 @@ bars) and its output are in the laptop's rehearsal folder (`b_sip_5min/`; not tr
 enter and 0.55 to stay, exist to keep thin names out; the 22 are a docs snapshot). Other
 months. Stage 1's result name by name. Whether a looser rule for keeping a bar would be
 safe.
+
+### The dividend dates in the daily history (2026-12-01 UTC, read-only)
+
+`direction.md` P1, the event test's first use (idea 2, the dividend month), on the user's
+go-ahead ("Yes, run the check"). **A measurement of the data: no return after a date was
+read, and nothing is decided by it.**
+
+The store holds few dividends (B: 280 for 24 names from October 2023; A: 18), and none
+has its announcement date. The daily history holds each close twice, as traded and
+restated by the provider, and the ratio of the two steps on an ex-date. On B at 05:48
+UTC, 13 seconds, exit 0, in a throw-away worker container under the job lock:
+`daily_history_20261130T020905Z_42a94959` (734 names, 2016-01-05 to 2026-05-15) against
+the 230 stored dividends before the holdout that fall on 23 of its names. No provider
+call, nothing written. The script (with a self-test on made-up prices) and its output are
+in the laptop's rehearsal folder (`b_dividend_dates/`; not tracked).
+
+1. **The dates are there, on the day.** Counting steps from 0.005% of the price, a step
+   marks 229 of the 230 stored dividends on the stored ex-date, none a session early or
+   late, and the amount read back from the step is right to a cent or 2% in 226. The
+   four stored splits are found on their dates.
+2. **The restated closes are rounded to cents (98% of them), and that is noise the size
+   of a small dividend.** Between events the ratio still moves, by up to 0.04% of the
+   price on 99% of such sessions and 0.07% on 99.9%. Counting from 0.005% finds 1,406
+   steps that no stored dividend explains (23 names, two and a half years). Counting
+   from 0.05% finds none, and then 12 of the 230 are missed (NVDA's eight, each under
+   0.01% of the price, among them).
+3. **The whole history, counting from 0.05%:** 24,381 dividend-like steps on 603 of 734
+   names, 2,100 to 2,600 a year, and 73% of name-years have exactly four. But 8% of
+   name-years have more than six (up to 37) and hold 5,900 of the steps, and 4,447 steps
+   go the other way, which only rounding makes. My reading, from the two counts agreeing:
+   about 4,300 of the 24,381 are rounding, mostly where the restated price is low, and
+   about 20,000 are dividends.
+
+**What it says.** The route works, and a plain threshold is not clean enough to declare a
+test on: about one step in six is rounding, and small dividends are lost. Two ways on. A
+step that must last (a dividend moves the ratio for good; rounding does not). Or the
+provider's own dividend records, with the step as the check that a record belongs to
+this price series, which also answers a ticker two companies have used. Whether the free
+plan serves those records back to 2016 was not checked here: the next section does.
+
+**Not checked.** Whether the provider rounds as assumed (checked in the next section: it
+does). The names with a low restated price, one by one. MRVL (stored, and not in the
+history).
+
+### The provider's dividend records against the price steps (2026-12-01 UTC, read-only)
+
+The second check for `direction.md` P1, on the user's go-ahead ("Ask the provider"). **A
+measurement of the data: no return after a date was read, and nothing is decided by it.**
+
+On B at 05:57 UTC, 2 seconds, exit 0, in a throw-away worker container under the job
+lock. Through the project's own client, two requests: KO alone, then a sample of 60 names
+of the daily history (12 by name, 48 drawn with a fixed seed), 2016-01-01 to 2026-05-17,
+every kind of record. Nothing stored. Script (with a self-test on made-up prices and
+records) and output are in the laptop's rehearsal folder (`b_dividend_dates/`).
+
+1. **The free plan serves the records from 2016, in one request.** 1,624 cash dividends
+   for 49 of the 60 names, 146 to 172 a year with no thinning toward 2016. 372 of 443
+   name-years (84%) have exactly four, none more than five. The 11 names without a
+   record pay no dividend (AMZN, ILMN, EW and the like; my reading).
+2. **A record has no declaration date.** Always there: the ex-date, the amount, a process
+   date, and the special and foreign flags. The record date, the payable date and the
+   cusip are there in 62%. So idea 2 predicts a name's dividend month from its own past
+   payments, as the published work does. The cusip is not an identity to lean on: 38 of
+   the 49 names show more than one value (AAPL among them); why is not checked.
+3. **Records and prices agree where a ticker has had one owner.** Of 1,613 record-days on
+   a session of the name's history, 1,524 show a step of the record's amount on the day
+   (within rounding and 2%), 64 agree and are too small to tell from rounding (NVDA 41,
+   IR 18, HWM 5), and 25 disagree: all in IR, DD and FI, all before 2020. From 2020 on,
+   none of 1,008 disagrees.
+4. **Rounding is the whole of the noise.** With the allowance set date by date (half a
+   cent over each of the two restated closes), of 141,685 sessions without a record
+   99.9% stay under 0.99 of it, and the only 118 past it are steps of a dividend's size
+   (117 past twice the allowance). So the provider rounds to the nearest cent, as
+   assumed, and an allowance by date makes no false date. The plain 0.05% threshold on
+   the same names makes 559, with 416 the other way, and misses 66 records.
+5. **The provider files a record under the ticker of its day; the prices are a company's
+   whole history under one name.** The 118 steps without a record sit in names that
+   changed ticker: RVTY 31 (PKI before), JEC 26 (J after), RTX 17 (UTX before), TT 16 (IR
+   before), DD 14, WRK 8, and one each in C, CHD, HWM and IR. My reading, from the names
+   and the sizes, not checked one by one: real dividends, filed under the other ticker.
+   The other way round, the 25 records that disagree are another company's under the
+   same letters. FI's seven of 2016 and 2017 ($0.15, then $0.075) fit the company that
+   held the ticker then, on a price near $15 and later $7; and the restated closes of
+   FI carry exactly those seven steps, so the provider's own adjustment took another
+   company's dividends in. FI is not on the leave-out list (`history.LEFT_OUT`); IR and
+   DD are. Four split-like steps have no record under the name either (FI 2018-03-20,
+   DD 2019-04-02, RTX 2020-04-03, JEC 2024-09-30).
+
+**What it says.** Neither source is enough alone, and together they are. The price step,
+with the allowance for rounding, follows a company through a change of ticker. The record
+names the amount, catches a dividend too small to see, and shows where a price series has
+another company's dividends in it. So a date falls in one of three cases: both agree (in
+the sample, 1,524 and the 64 too small to see); a step with no record (118, about 7% of
+the dividends: kept, labelled); a record whose step disagrees (25: the price series is
+wrong there, and the span is left out).
+
+**Not checked.** The 118 one by one. Which of a record's dates the request's window is
+matched on (C 2026-05-04 and CHD 2026-05-15 have a step and no record in a window that
+ends 2026-05-17; my reading is the process date, which can fall after the ex-date). The
+674 names outside the sample. **Proposed, not done:** FI's seven days added to the
+leave-out list.

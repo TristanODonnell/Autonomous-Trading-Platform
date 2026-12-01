@@ -134,6 +134,30 @@ def register(subparsers) -> None:
     history.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     history.set_defaults(func=handle_build_daily_history)
 
+    dividends = sub.add_parser(
+        "build-dividend-dates",
+        help=(
+            "Read the ex-dividend dates of a daily history from its two closes and the "
+            "provider's dividend records into one versioned dataset, with a report of "
+            "where the two agree. Nothing from the holdout is read."
+        ),
+    )
+    dividends.add_argument(
+        "--daily-history", required=True, help="The daily history's dataset version id."
+    )
+    dividends_mode = dividends.add_mutually_exclusive_group(required=True)
+    dividends_mode.add_argument(
+        "--plan", action="store_true", help="Count the names and the requests; ask nothing."
+    )
+    dividends_mode.add_argument(
+        "--enforce", action="store_true", help="Ask for the records, read the dates, register."
+    )
+    dividends.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    dividends.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    dividends.set_defaults(func=handle_build_dividend_dates)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -244,6 +268,31 @@ def handle_build_daily_history(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Daily history not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_dividend_dates(args: argparse.Namespace) -> int:
+    from autonomous_trading_platform.application.services.dividend_dates_service import (
+        DividendDatesService,
+    )
+
+    print_header(f"Dividend dates of {args.daily_history}")
+    with session_scope() as session:
+        result = DividendDatesService(session, base_path=args.data_root).build(
+            daily_history=args.daily_history,
+            now_utc=datetime.now(UTC),
+            plan_only=args.plan,
+        )
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Dividend dates not built: " + "; ".join(result.errors))
         return 1
     return 0
 

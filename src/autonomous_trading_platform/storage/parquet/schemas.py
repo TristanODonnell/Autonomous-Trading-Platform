@@ -498,3 +498,30 @@ DAILY_HISTORY_SCHEMA = pa.schema(
         pa.field("asof", pa.date32(), nullable=False),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Dividend dates (research): the ex-dividend dates of a daily history
+# ---------------------------------------------------------------------------
+
+# One row per ticker per date, read from the step in a daily history's two closes and
+# from the provider's dividend records. ``session`` is the ex-date. ``part`` is the part
+# of the price the step took (``1 - d / close_before`` leaves the ratio of the two closes
+# on a dividend ``d``), and ``allowance`` the most that rounding the restated closes to a
+# cent can add to it that day. ``cash`` is the amount of the day's records, ``records``
+# how many there were (none on a ``price_only`` date) and ``special`` whether one of them
+# was marked special. ``verdict``: confirmed, price_only, too_small or disagrees
+# (``contracts/runtime/dividend_dates.py``); a row that disagrees is kept to be looked
+# at and is not a dividend of this price series.
+DIVIDEND_DATES_SCHEMA = pa.schema(
+    [
+        pa.field("symbol", pa.string(), nullable=False),
+        pa.field("session", pa.date32(), nullable=False),
+        pa.field("verdict", pa.string(), nullable=False),
+        pa.field("part", pa.float64(), nullable=False),
+        pa.field("allowance", pa.float64(), nullable=False),
+        pa.field("close_before", pa.float64(), nullable=False),
+        pa.field("cash", pa.float64(), nullable=True),
+        pa.field("records", pa.int32(), nullable=False),
+        pa.field("special", pa.bool_(), nullable=True),
+    ]
+)
