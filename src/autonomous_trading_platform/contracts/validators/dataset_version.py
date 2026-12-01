@@ -5,6 +5,7 @@ from autonomous_trading_platform.storage.parquet.datasets import (
     ADJUSTED_BARS_DATASET,
     CORPORATE_ACTIONS_DATASET,
     DAILY_HISTORY_DATASET,
+    DIVIDEND_DATES_DATASET,
     RAW_BARS_DATASET,
     UNIVERSE_TIMELINE_DATASET,
 )
@@ -26,6 +27,9 @@ SUPPORTED_SCHEMA_VERSIONS = {
     },
     DAILY_HISTORY_DATASET.dataset_key: {
         DAILY_HISTORY_DATASET.schema_version,
+    },
+    DIVIDEND_DATES_DATASET.dataset_key: {
+        DIVIDEND_DATES_DATASET.schema_version,
     },
 }
 

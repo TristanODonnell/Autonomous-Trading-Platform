@@ -26,6 +26,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.contracts.runtime.daily_history import DAILY_HISTORY_LIFECYCLE
+from autonomous_trading_platform.contracts.runtime.dividend_dates import DIVIDEND_DATES_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.research_window_dataset import (
     RESEARCH_WINDOW_LIFECYCLE,
 )
@@ -50,8 +51,17 @@ RESETTABLE_APP_ENVS = frozenset({"backtest", "dev", "test"})
 # A daily history is another: years of daily bars of every index member, asked of the
 # provider once (hundreds of requests), and adjusted prices move with every later
 # dividend, so a second build would not give the bars a screen was run on.
+#
+# A dividend dates table is another: an event test names the dates it ran on by version
+# id, and the provider's records can be amended, so a second build is not promised to
+# give the same dates.
 BUILT_RESEARCH_LIFECYCLES = frozenset(
-    {RESEARCH_WINDOW_LIFECYCLE, UNIVERSE_TIMELINE_LIFECYCLE, DAILY_HISTORY_LIFECYCLE}
+    {
+        RESEARCH_WINDOW_LIFECYCLE,
+        UNIVERSE_TIMELINE_LIFECYCLE,
+        DAILY_HISTORY_LIFECYCLE,
+        DIVIDEND_DATES_LIFECYCLE,
+    }
 )
 
 # Order matters: children before parents.
