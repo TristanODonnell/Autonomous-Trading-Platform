@@ -1,0 +1,238 @@
+"""What a run of a month idea could see, worked out before its result is read.
+
+The same question the screen's ``reach.py`` answers for a library, for an idea held by
+the calendar month (``gap.py``): how large would the gap between the two baskets have to
+be for this run to find it? Read from luck's draws alone. **No edge and no p-value of
+the idea is read out**: nothing its card could be tuned on (``READ_OUT_NOWHERE``).
+
+- **Passes alone**: the gap above which the run passes its control.
+- **Found four times in five**: the true gap that clears that in four worlds of five.
+  The number to hold the idea to: a published gap smaller than this is one the run
+  would mostly miss, and "nothing found" would then say little.
+- Each as a gap a session, a month (the sessions counted over the months held) and a
+  year (252 sessions): what a book always in the first basket earns over one always in
+  the second, before costs.
+- **Blind to which way the gap points, not quite to its size.** Luck flips the signs of
+  whole weeks: it reads how large each week's gap is and never its sign. A true edge
+  makes every week's gap a little larger, so the reach widens with it: by a few per
+  cent at an edge the run would find four times in five, and less on a longer history.
+
+**The planted check** (``gap.planted_check``): a known drift planted on placebos has to
+be found as often as that arithmetic says, and with nothing planted about ``q`` of them
+may pass. Only counts are read out.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date
+from typing import Any
+
+import numpy as np
+
+from autonomous_trading_platform.research.signal_screen.reach import (
+    FOUND_SHARE,
+    READ_OUT_NOWHERE,
+    SESSIONS_A_YEAR,
+)
+from autonomous_trading_platform.research.signal_screen.statistics import FLIP_BLOCK_SESSIONS
+
+from .gap import Returns, daily_gap, gap_luck, gap_reach, month_books, planted_check
+from .ideas import Idea
+from .predicted_month import PredictedMonths
+
+__all__ = ["READ_OUT_NOWHERE", "render_month_reach", "run_month_reach"]
+
+
+def _month_label(number: int) -> str:
+    return f"{number // 12:04d}-{number % 12 + 1:02d}"
+
+
+def _spread(values: Sequence[int] | np.ndarray) -> dict[str, float] | None:
+    if len(values) == 0:
+        return None
+    return {
+        "fewest": int(np.min(values)),
+        "middle": float(np.median(values)),
+        "most": int(np.max(values)),
+    }
+
+
+def _sizes(a_session: float | None, sessions_a_month: float) -> dict[str, float] | None:
+    """A gap a session, as basis points a session and per cent a month and a year."""
+    if a_session is None:
+        return None
+    return {
+        "bp_a_session": round(a_session * 1e4, 3),
+        "pct_a_month": round(a_session * sessions_a_month * 100, 3),
+        "pct_a_year": round(a_session * SESSIONS_A_YEAR * 100, 2),
+    }
+
+
+def run_month_reach(
+    found: PredictedMonths,
+    returns: Returns,
+    *,
+    idea: Idea,
+    sessions: Sequence[date],
+    placebos: int = 0,
+    flips: int | None = None,
+    seed: int | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """What a run of ``idea`` could see on these months and returns, and, with
+    ``placebos``, how often a drift planted on that many placebos is found. ``flips``
+    and ``seed`` other than the idea's own make it a rehearsal."""
+    draws = idea.flips if flips is None else flips
+    stream = idea.seed if seed is None else seed
+    books = month_books(found, returns)
+    gap = daily_gap(books, returns, min_basket=idea.min_basket)
+    # Luck alone: the idea's edge is not worked out here, so nothing can read it out.
+    measure = gap_luck(gap.gap, flips=draws, seed=stream)
+    reach = gap_reach(measure, cells=idea.cells, q=idea.q)
+    counted = np.flatnonzero(gap.counted)
+    held = (books.on | books.off).any(axis=1)
+    sessions_a_month = len(counted) / max(len(books.months), 1)
+
+    report: dict[str, Any] = {
+        "idea": idea.describe(),
+        "settings": {
+            "flips": draws,
+            "seed": stream,
+            "cells": idea.cells,
+            "q": idea.q,
+            "rehearsal": (draws, stream) != (idea.flips, idea.seed),
+        },
+        "months": {
+            "held": len(books.months),
+            "first": _month_label(int(found.months[books.months[0]])) if books.months else None,
+            "last": _month_label(int(found.months[books.months[-1]])) if books.months else None,
+            # Months whose prediction reads back past the start of the dates.
+            "not_known": int((~found.known).sum()),
+        },
+        "sessions": {
+            "counted": len(counted),
+            "first": sessions[int(counted[0])].isoformat() if len(counted) else None,
+            "last": sessions[int(counted[-1])].isoformat() if len(counted) else None,
+            # Held, and one basket too thin or the market's move not known.
+            "held_and_not_counted": int((held & ~gap.counted).sum()),
+            "a_month": round(sessions_a_month, 2),
+        },
+        "baskets": {
+            # Names entered on each side, month by month.
+            "predicted": _spread(books.on_names),
+            "others": _spread(books.off_names),
+            "names_ever_held": int((books.on | books.off).any(axis=0).sum()),
+        },
+        "luck": {
+            "tested": measure.tested,
+            "reason": measure.reason,
+            "draws": measure.flips,
+            "blocks": measure.blocks,
+            "block_sessions": FLIP_BLOCK_SESSIONS,
+        },
+        "reach": None,
+        "placebos": None,
+    }
+    if reach is not None:
+        report["reach"] = {
+            "found_share": FOUND_SHARE,
+            "passes_alone": _sizes(reach.passes_alone, sessions_a_month),
+            "found_4_in_5": _sizes(reach.found_4_in_5, sessions_a_month),
+            "luck_sd": _sizes(reach.luck_sd, sessions_a_month),
+        }
+    if placebos and measure.tested:
+        if progress is not None:
+            progress(f"a drift planted on {placebos} placebos")
+        check = planted_check(
+            found,
+            returns,
+            placebos=placebos,
+            flips=draws,
+            seed=stream,
+            cells=idea.cells,
+            q=idea.q,
+            min_basket=idea.min_basket,
+        )
+        report["placebos"] = {
+            "made": check.placebos,
+            "tested": check.tested,
+            "nothing_planted": {
+                "passing": check.passing_unplanted,
+                "expected": round(check.expected_unplanted, 1),
+            },
+            "planted": [
+                {
+                    "times_found_4_in_5": planted.multiple,
+                    "found": planted.found,
+                    "expected": round(planted.expected, 1),
+                }
+                for planted in check.planted
+            ],
+        }
+    return report
+
+
+def _size_line(label: str, size: Mapping[str, float] | None) -> str:
+    if size is None:
+        return f"  {label}: cannot pass at this many cells, however large"
+    return (
+        f"  {label}: {size['pct_a_year']:.2f}% a year "
+        f"({size['pct_a_month']:.3f}% a month, {size['bp_a_session']:.2f} bp a session)"
+    )
+
+
+def render_month_reach(report: Mapping[str, Any]) -> str:
+    """The report as lines to read. Holds no result of the idea."""
+    idea, settings = report["idea"], report["settings"]
+    months, sessions, baskets = report["months"], report["sessions"], report["baskets"]
+    luck, reach, placebos = report["luck"], report["reach"], report["placebos"]
+    lines = [
+        f"What a run of {idea['name']} could see (card {idea['hash'][:12]})",
+        f"  {idea['said']}",
+        "  No edge and no p-value of the idea is read out here.",
+    ]
+    if settings["rehearsal"]:
+        lines.append(
+            f"  A rehearsal: {settings['flips']} draws, seed {settings['seed']} "
+            "(not the card's own)."
+        )
+    lines += [
+        "",
+        f"Months held: {months['held']} ({months['first']} to {months['last']}); "
+        f"sessions counted: {sessions['counted']} ({sessions['first']} to {sessions['last']}), "
+        f"{sessions['a_month']} a month",
+    ]
+    if baskets["predicted"] is not None and baskets["others"] is not None:
+        lines.append(
+            f"Names a month: a dividend predicted {baskets['predicted']['middle']:.0f} "
+            f"({baskets['predicted']['fewest']} to {baskets['predicted']['most']}); the other "
+            f"payers {baskets['others']['middle']:.0f} ({baskets['others']['fewest']} to "
+            f"{baskets['others']['most']}); {baskets['names_ever_held']} names held in all"
+        )
+    lines.append("")
+    if reach is None:
+        lines.append(f"Not tested: {luck['reason']}")
+        return "\n".join(lines)
+    lines += [
+        f"Luck: {luck['draws']} draws, the signs of {luck['blocks']} blocks of "
+        f"{luck['block_sessions']} sessions flipped",
+        f"As one of {settings['cells']} cell(s), {settings['q']:.0%} of passes allowed to be luck:",
+        _size_line("passes alone above", reach["passes_alone"]),
+        _size_line("found four times in five at", reach["found_4_in_5"]),
+        _size_line("luck is this wide (one standard deviation)", reach["luck_sd"]),
+    ]
+    if placebos is not None:
+        nothing = placebos["nothing_planted"]
+        lines += [
+            "",
+            f"Planted check on {placebos['tested']} placebos (of {placebos['made']} made):",
+            f"  nothing planted: {nothing['passing']} pass ({nothing['expected']} expected)",
+        ]
+        lines += [
+            f"  a drift of {planted['times_found_4_in_5']} times the placebo's own "
+            f'"found four times in five": found on {planted["found"]} '
+            f"({planted['expected']} expected)"
+            for planted in placebos["planted"]
+        ]
+    return "\n".join(lines)

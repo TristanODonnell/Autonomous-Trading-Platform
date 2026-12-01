@@ -10,8 +10,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from autonomous_trading_platform.application.services import dividend_dates_service as module
 from autonomous_trading_platform.application.services.daily_history_loader import (
@@ -20,6 +23,10 @@ from autonomous_trading_platform.application.services.daily_history_loader impor
 from autonomous_trading_platform.application.services.daily_history_service import (
     ADJUSTED,
     DailyHistoryService,
+)
+from autonomous_trading_platform.application.services.dividend_dates_loader import (
+    DividendDatesLoadError,
+    load_dividend_dates,
 )
 from autonomous_trading_platform.application.services.dividend_dates_service import (
     DividendDatesService,
@@ -559,3 +566,81 @@ def test_a_worker_reset_keeps_a_dividend_dates_table():
     """A test names the dates it ran on by version id, and the provider's records can be
     amended: a second build is not promised to give the same dates."""
     assert DIVIDEND_DATES_LIFECYCLE in BUILT_RESEARCH_LIFECYCLES
+
+
+# --------------------------------------------------------------------- loading
+
+
+def test_a_built_table_is_loaded_with_the_history_it_was_read_from(
+    db_session: Session, base_path: Path, history: str
+):
+    built = _build(db_session, base_path, history)
+    assert built.dataset_version_id is not None
+    loaded = load_dividend_dates(db_session, built.dataset_version_id, base_path=base_path)
+    assert loaded.dataset_version_id == built.dataset_version_id
+    assert loaded.content_hash == built.content_hash
+    assert loaded.daily_history == history
+    assert (
+        loaded.daily_history_content_hash
+        == load_daily_history(db_session, history, base_path=base_path).content_hash
+    )
+    frame = loaded.frame
+    assert dividend_dates_content_hash(dividend_dates_table(frame)) == built.content_hash
+    pays = frame[frame["symbol"] == "PAYS"].sort_values("session")
+    assert pays["session"].tolist() == [SESSIONS[20], SESSIONS[50]]
+    assert set(pays["verdict"]) == {"confirmed"}
+
+
+def test_a_version_that_is_not_registered_or_not_a_dividend_dates_table_is_refused(
+    db_session: Session, base_path: Path, history: str
+):
+    with pytest.raises(DividendDatesLoadError, match="is not registered"):
+        load_dividend_dates(db_session, "dividend_dates_nope", base_path=base_path)
+    # A daily history's version id where the dates table's is asked for.
+    with pytest.raises(DividendDatesLoadError, match="not a\s+dividend dates table"):
+        load_dividend_dates(db_session, history, base_path=base_path)
+
+
+def test_a_table_not_validated_or_without_what_it_was_read_from_is_refused(
+    db_session: Session, base_path: Path, history: str
+):
+    version_id = _build(db_session, base_path, history).dataset_version_id
+    assert version_id is not None
+    row = _row(db_session, version_id)
+    row.validation_status = "pending"
+    db_session.flush()
+    with pytest.raises(DividendDatesLoadError, match="'pending', not validated"):
+        load_dividend_dates(db_session, version_id, base_path=base_path)
+    row.validation_status = "validated"
+    whole = dict(row.metadata_json)
+    for key in ("content_hash", "daily_history", "daily_history_content_hash"):
+        row.metadata_json = {k: v for k, v in whole.items() if k != key}
+        flag_modified(row, "metadata_json")
+        db_session.flush()
+        with pytest.raises(DividendDatesLoadError, match="without its content hash"):
+            load_dividend_dates(db_session, version_id, base_path=base_path)
+
+
+def test_a_table_whose_file_was_changed_or_removed_is_refused(
+    db_session: Session, base_path: Path, history: str
+):
+    version_id = _build(db_session, base_path, history).dataset_version_id
+    assert version_id is not None
+    root = ParquetDividendDatesRepository(base_path=base_path).version_root(version_id)
+    (path,) = list(root.rglob("*.parquet"))
+    table = pq.read_table(path)
+    verdicts = table["verdict"].to_pylist()
+    verdicts[0] = "disagrees" if verdicts[0] != "disagrees" else "confirmed"
+    index = table.schema.get_field_index("verdict")
+    changed = table.set_column(index, "verdict", pa.array(verdicts, type=table.schema[index].type))
+    pq.write_table(changed, path)
+    with pytest.raises(DividendDatesLoadError, match="does not match its registration"):
+        load_dividend_dates(db_session, version_id, base_path=base_path)
+
+    pq.write_table(table.drop_columns(["verdict"]), path)
+    with pytest.raises(DividendDatesLoadError, match=r"lacks column\(s\) \['verdict'\]"):
+        load_dividend_dates(db_session, version_id, base_path=base_path)
+
+    path.unlink()
+    with pytest.raises(DividendDatesLoadError, match="has no file under"):
+        load_dividend_dates(db_session, version_id, base_path=base_path)
