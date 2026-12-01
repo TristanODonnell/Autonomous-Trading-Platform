@@ -43,6 +43,8 @@ a research process that says honestly what it found.
   two of them in live code (sizing, the universe).
 - **Lane 2, the research bet.** Information beside the price, starting with earnings
   announcements: a reason written first, tested once, measured both buy-only and hedged.
+  The ideas come from published research, one at a time (the idea list below), and each
+  goes through the same stages (the idea pipeline on the board).
 
 ## The board
 
@@ -54,8 +56,8 @@ Easiest first. A row moves when its state changes, and each change gets a line i
 |---|---|---|---|---|
 | N1 | Is the IEX feed hurting the 5-minute results? A read-only look at SIP 5-minute bars, on B | Asked by the user 2026-11-29 and never measured. It also says what the paid data plan would buy. At daily horizons the feed is not the reason (measured) | The user's go-ahead ("Yes, run it") | ✅ run 2026-12-01 UTC: **it costs bars, not prices.** IEX gives the platform 80% of the five-minute bars, SIP 99.8%. 13 of 22 names keep 91% or more; nine lose 16 to 85% (COST keeps 15%, DIA 17%, TLT 39%), and at those most "five-minute returns" run over missing bars. Where both feeds have the bar, the closes are a middle 0.6 bp apart. The free plan serves SIP history, so research could read it; trading on it live needs the paid plan. Research plan, section 5, "The five-minute SIP look" |
 | N2 | List what in the code assumes 5-minute bars | Anything that decides once a day needs it (strategy roadmap, Phase A, open question) | Nothing: reading only | ✅ done 2026-11-30: the loop is not the obstacle (a strategy can act once a day inside it; no signal means hold). For a portfolio of funds five things are: a strategy sees one name at a time; a long look-back probably gets too few bars live; the names come from a monthly screener, not a list; a sleeve is split over the whole universe; the admission filters expect many trades. Strategy roadmap, section 3 |
-| N3 | Commit the write-up of the last run and this page | Housekeeping | The user's word | 🟡 committed on the laptop 2026-11-30 ("Commit only, no push"); the push goes with N4, the first piece of implementation (the user, 2026-11-30) |
-| N4 | **First piece built:** a live strategy can look back more than four sessions | Found by N2 and confirmed in the code: the window a strategy's history is read from counted sessions as calendar days. A look-back of 15 sessions or more never had its bars, and the strategy never signalled, without a log line. Every slower rule on this board needs it | The user's choice ("Look-back fix first") | ✅ built 2026-11-30: one function, held to the exchange calendar from 2006 on (short on no trading day from 5 to 252 sessions; before, on every day from 15 up). Look-backs of up to four sessions are untouched, which is every strategy registered today. Left: names with missing bars, and the cost of a year of 5-minute bars. Strategy roadmap, section 3, point 2 |
+| N3 | Commit the write-up of the last run and this page | Housekeeping | The user's word | ✅ merged with N4 as PR #220 (`b9a207785`) |
+| N4 | **First piece built:** a live strategy can look back more than four sessions | Found by N2 and confirmed in the code: the window a strategy's history is read from counted sessions as calendar days. A look-back of 15 sessions or more never had its bars, and the strategy never signalled, without a log line. Every slower rule on this board needs it | The user's choice ("Look-back fix first") | ✅ built 2026-11-30, merged as PR #220, on A and B (verified 2026-12-01 03:05 UTC): one function, held to the exchange calendar from 2006 on (short on no trading day from 5 to 252 sessions; before, on every day from 15 up). Look-backs of up to four sessions are untouched, which is every strategy registered today. Left: names with missing bars, and the cost of a year of 5-minute bars. Strategy roadmap, section 3, point 2 |
 
 ### Next
 
@@ -76,14 +78,29 @@ Easiest first. A row moves when its state changes, and each change gets a line i
 |---|---|---|---|
 | F1 | The 5-minute signal screen again, on SIP bars (on IEX bars its 720 tests found nothing). Says whether whole bars change the 5-minute picture, and so what the paid data plan would buy | The user's decision. Sized 2026-11-30 as three pieces, not one: the feed recorded on every bar dataset so two feeds cannot be mixed (also needed for the feed switch); the reading rule's words for the other feed; then the pull of 18 months and the run | ⚪ after N4 (the user, 2026-11-30) |
 
+**The idea pipeline: an idea in, a verdict out (new work, added 2026-11-30 with the user)**
+
+It exists today for one shape of idea, "rank the names by a price reading": a declared
+row with a fingerprint, what the run could see worked out first, a planted edge that
+must be found, one run read by a rule fixed before it (`research/signal_screen`). These
+rows make it general. The reason, the rule and the go-ahead for a run stay with a
+person; the stages between them run by themselves.
+
+| # | Step | Needs | State |
+|---|---|---|---|
+| P1 | The event test: "something happened to a company on a date; what follows?" Built on the screen's statistics, its reach and its planted-edge check. First use: dividend dates (idea 2). Three pieces, each with its finish line: **1** the dividend dates table (the table on B for all 734 names); **2** the test itself (it finds a planted edge and says what size of edge it could see); **3** idea 2 declared and run once (a bet: a verdict in % a year) | A medium build: nothing in the code tests events today | 🟡 piece 1 built 2026-12-01 on `research/event-test-dividend-dates`, not merged (`atp datasets build-dividend-dates`; rehearsed at size: 24,707 of 24,731 planted dates found, none false). Next, on the user's word: the merge, the deploy, one build on B. Research plan, top board, "The event test" |
+| P2 | An idea as a card, not code: the idea, its reason, the rule and the data, locked with a fingerprint before the run | With P1 | ⚪ |
+| P3 | Attempts counted by the system: every idea run is recorded, and the bar rises with the count. Without it, easy testing turns into trying everything | With P2 | ⚪ |
+| P4 | One command that runs the stages in order and stops at the first that fails: the card, the data check, what the run could see, the planted edge, the one run, the count, the hand-off to the research pipeline | P1 to P3 | ⚪ |
+
 **Lane 2: the research bet**
 
 | # | Step | Needs | State |
 |---|---|---|---|
 | L2.1 | Find where earnings dates come from for free, and how clean they are | Read-only scouting | ⚪ |
 | L2.2 | An earnings dataset that records the day each number became known, versioned like the bars | L2.1; a medium build | ⚪ |
-| L2.3 | Declare the test before it is read: the rule and its reason, buy-only and hedged, shared movement beyond the market's taken off, what the test could see worked out first | With the user | ⚪ |
-| L2.4 | Run it once and read it by the rule | The user's go-ahead | ⚪ |
+| L2.3 | Declare the test before it is read, as an idea card (P2): the rule and its reason, buy-only and hedged, shared movement beyond the market's taken off, what the test could see worked out first | With the user | ⚪ |
+| L2.4 | Run it once on the event test (P1) and read it by the rule | The user's go-ahead | ⚪ |
 
 ### Later (each waits for its trigger)
 
@@ -104,6 +121,35 @@ Easiest first. A row moves when its state changes, and each change gets a line i
 
 Options, futures, currencies, crypto. Borrowing to scale up.
 
+## The idea list
+
+Brainstormed with the user 2026-11-30 from published research: each idea has a reason
+(who is on the other side, and why they keep paying). Easiest first by the data it
+needs. **None is tested on our data.** Published effects are known to shrink by about
+half once they are public, so half the textbook size is the fair expectation. The last
+column is a judgement, not a measurement.
+
+| # | Idea (first shown) | The reason | Needs | Judgement |
+|---|---|---|---|---|
+| 1 | Trend across kinds of asset (2007): hold a fund only while it is above its long-run average | Investors react slowly; large trends last | Daily history of about six funds | Aims at smaller losses, not higher returns; lags in strong bull runs. Lane 1 |
+| 2 | The dividend month (2013): a stock does a little better in a month it pays a dividend | Buyers who want the income push the price before the payment | Dividend dates for every name from 2016. The store holds 280 for 24 names, none with its announcement date (the month is predicted from a name's own past payments). Checked on B 2026-12-01, twice: the price history we hold shows each dividend as a step on its date, and the free plan serves dividend records from 2016 (no announcement date in them). Together they give clean dates: in a sample of 60 names, 1,524 of 1,613 records are confirmed by the prices, about 7% of dividends show in prices only (the company changed ticker), and three reused tickers bring in another company's records. Research plan, "The provider's dividend records against the price steps" | Small, and partly given back afterwards. A cheap first use of P1 |
+| 3 | Intraday momentum on SPY (2018): the first half hour's direction carries into the last | Hedging and rebalancing late in the day | 5-minute SPY bars (99.8% whole on IEX) | One bet a day; the cost of trading may take it |
+| 4 | The turn of the month (1987): the market's return bunches around the month's end | Pay and pension money arriving | Daily prices | Twelve bets a year: our history can hardly judge it |
+| 5 | Earnings drift (1968): after good news the price keeps rising for weeks | Investors react too little to news | Earnings dates; the day's jump in price can stand in for the surprise | The best documented. Weaker in large stocks than it was |
+| 6 | The earnings week (2007): a stock does a little better around an announcement on the calendar | Attention and risk around the event | The dates only, known ahead | The same dataset as 5 |
+| 7 | Quality (2013): profitable, steady companies beat weak ones | Investors overpay for exciting companies that earn nothing | Company financials, dated by the day they became public | Works for a book that only buys. Slow |
+| 8 | Value (1992): cheap stocks beat dear ones | Risk, or too much gloom | As 7 | Real over decades, with a drought of ten years |
+
+- **Already covered by the screens, not to be repeated:** momentum, short-term reversal,
+  low volatility and distance from an average on daily prices; the usual indicators at 5
+  minutes.
+- **Not open to us:** pairs (needs selling short), anything that needs speed, ideas that
+  need paid analyst data.
+- **Proposed, not decided:** three bets, then a stock-take. Earnings (5 and 6: one
+  dataset, two tests, about 2,000 separate events a year, the breadth the price screens
+  lacked); trend across kinds of asset (1: also Box A's portfolio); the dividend month
+  (2: it proves P1 before the earnings data is there). Ideas 2, 5 and 6 share P1.
+
 ## Decisions that are the user's
 
 - [ ] The two lanes as the direction, side by side or one first.
@@ -114,7 +160,20 @@ Options, futures, currencies, crypto. Borrowing to scale up.
 - [x] N3: the commit ("Commit only, no push", 2026-11-30).
 - [x] The first piece of implementation: the look-back fix, N4 ("Look-back fix first",
       2026-11-30); the feed test F1 after it.
-- [ ] The push and the PR, with N4.
+- [x] The push and the PR, with N4 (PR #220, merged 2026-11-30).
+- [x] The idea list and the idea pipeline go on the board ("so we add this to the todo
+      list", 2026-11-30).
+- [ ] The three bets from the idea list, and a stock-take after three (proposed).
+- [x] The order: the idea pipeline's event test (P1) next, before the feed test F1
+      ("Event test", 2026-11-30: it serves three bets, and F1 is expected to answer
+      "nothing").
+- [x] The two read-only checks on B for the dividend dates ("Yes, run the check", "Ask
+      the provider", 2026-12-01).
+- [x] Where the dividend dates come from: both sources, and the prices lead ("Both,
+      prices lead", 2026-12-01).
+- [x] P1 piece 1: the commit and the push ("Commit and push", 2026-12-01).
+- [ ] P1 piece 1: the merge, the deploy and the one build on B.
+- [ ] FI's seven days on the leave-out list (proposed).
 
 ## Closed chapters
 
@@ -132,3 +191,7 @@ Options, futures, currencies, crypto. Borrowing to scale up.
 | 2026-11-30 | Page started with the user after library v3's run: the state, the two lanes (proposed), the board. N2 started |
 | 2026-11-30 | N2 done: five obstacles for a portfolio of funds, Lane 1 re-sized to medium to large. N1 run on B on the user's go-ahead: the feed costs bars, not prices. F1 added |
 | 2026-11-30 | N4 built, the first piece of implementation (the user's choice): the live look-back window, N2's second obstacle, confirmed, measured and repaired. F1 sized as three pieces |
+| 2026-11-30 | N3 and N4 merged as PR #220, on A and B. With the user: what successful quants did (small edges, many separate bets, a reason first, hedged, years), so ideas now come one at a time from published research. The idea list (eight ideas) and the idea pipeline (P1 to P4) added. Proposed, not decided: three bets, and P1 before F1 |
+| 2026-12-01 | P1 chosen as the next piece ("Event test"). Scouted: the screen's core statistic takes plain tables, so the event test reuses it; the store holds 280 dividends for 24 names. Read-only check on B on the user's go-ahead: the dividend dates are in the price history we hold, on the day, with rounding to deal with |
+| 2026-12-01 | Second read-only check on B ("Ask the provider"): the free plan serves dividend records from 2016; records and price steps agree where a ticker had one owner; rounding explains all the noise once the allowance is set date by date. Found on the way: FI's restated closes carry another company's dividends (seven days, 2016 and 2017) |
+| 2026-12-01 | Decided: both sources, and the prices lead. P1 piece 1 built on the laptop: the dividend dates of a daily history as a versioned table, each date read as confirmed, price only, too small or disagreeing. Committed and pushed on `research/event-test-dividend-dates` on the user's word; the merge and the build on B are theirs |
