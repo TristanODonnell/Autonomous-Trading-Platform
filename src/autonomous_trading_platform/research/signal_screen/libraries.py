@@ -81,9 +81,14 @@ whether v2's ranking ideas say more together than each did alone.
 - **What it cannot show**, as for v2's ranking rows: the calmest names are much the
   same names throughout, so the volatility vote mostly steadies who is in the top
   fifth, and little of it can show as an edge.
-- **Measured before it is run** (``MEASURED_ONLY``): what a run could see is worked out
-  from luck's draws first, with no result of the row read out. The run itself waits
-  for what is declared with it (the plan's library v3 board).
+- **Measured before it is run**: what a run could see was worked out from luck's draws
+  first, with no result of the row read out, while the library could be measured and
+  not run (``MEASURED_ONLY``). Found four times in five at 6.4, 5.5, 4.9 and 4.2% a
+  year at 1, 5, 10 and 21 sessions, against a bar of 5.0.
+- **Declared 2026-11-30**: the row as it is here, its hash confirmed by the user, and
+  the rule its result is read by (``reading_score.py``, ``READ_AGAINST_REACH``): a
+  horizon with no finding says what the run could have seen there, by the numbers
+  above. From then it may be run, once.
 """
 
 from __future__ import annotations
@@ -462,8 +467,14 @@ RUNS_ON: dict[str, str] = {V1.name: "window", V2.name: "daily_history", V3.name:
 RETURNS: dict[str, tuple[str, ...]] = {V3.name: ("residual",)}
 
 # Libraries that may be measured (what a run could see, with no result of any row read
-# out) and may not yet be run: the run waits for what is declared with it.
-MEASURED_ONLY: frozenset[str] = frozenset({V3.name})
+# out) and may not yet be run: the run waits for what is declared with it. None now: v3
+# was held here from 2026-11-30 until it was declared.
+MEASURED_ONLY: frozenset[str] = frozenset()
+
+# Libraries whose result is read by the rule of ``reading_score.py``: a horizon with no
+# finding is read against what the run could see there (its reach), which the run works
+# out from its own draws of luck before any result is read.
+READ_AGAINST_REACH: frozenset[str] = frozenset({V3.name})
 
 
 def library_named(name: str) -> Library:

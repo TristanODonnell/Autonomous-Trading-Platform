@@ -9,6 +9,7 @@ from typing import Any
 _KIND_TITLES = {
     "excess": "less the mean of the names in force (which name, or when)",
     "raw": "the name's own return (what a strategy would have seen)",
+    "residual": "less the market at the name's own sensitivity (what the picks add to it)",
 }
 _SCALE_TITLES = {"5min": "5-minute bars", "daily": "daily closes"}
 
@@ -83,6 +84,56 @@ def _standing(cell: Mapping[str, Any]) -> str:
     return "passes, not a finding (one piece or most names lack it)"
 
 
+def _against_the_reach(reading: Mapping[str, Any]) -> list[str]:
+    """Each horizon of a rule that reads "no finding" against what the run could see
+    there (``reading_score.py``): the edge it finds four times in five, beside the bar."""
+    cells = reading.get("reach_cells")
+    among = f" as one of its {cells} cells" if cells else ""
+    out = [""]
+    out += _table(
+        [
+            "horizon",
+            "cells tested",
+            "findings",
+            "tradeable",
+            "passes alone (bp)",
+            "found 4 in 5 (bp)",
+            "(% a year)",
+            "bar (bp)",
+            "(% a year)",
+            "reads",
+        ],
+        [
+            [
+                f"{h['scale']} {h['horizon_label']}",
+                str(h["cells_tested"]),
+                str(h["findings"]),
+                str(h["tradeable"]),
+                _number(h["passes_alone_bp"]),
+                _number(h["reach_bp"]),
+                _number(h["reach_a_year_pct"], "{:.1f}"),
+                _number(h["bar_bp"], "{:g}"),
+                _number(h["bar_a_year_pct"], "{:.1f}"),
+                h["reads"],
+            ]
+            for h in reading["by_horizon"]
+        ],
+    )
+    out += [
+        "A horizon with no finding is read against what the run could see there: the true "
+        f"edge it finds four times in five{among}, from its own draws of luck, worked out "
+        "before the result was read.",
+        f"At or under the bar ({reading['bar']} at a {reading['cost_bp']:g} bp cost) it "
+        "reads 'no edge large enough to pay its costs'; above the bar, 'no edge above' "
+        "that size, and a smaller one could not be told.",
+        "A cell that passes the control without one half or most of the names reads "
+        "'passes the control, not a finding': not a candidate, and not 'no edge'.",
+        "The score is read once on this history: another set of ideas or weights is "
+        "another library, declared before it is read.",
+    ]
+    return out
+
+
 def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
     """Which outcomes of the rule apply, and what each horizon could have shown."""
     out = ["", f"Reading into G10 (rule {reading['rule']})"]
@@ -103,6 +154,8 @@ def _reading_lines(reading: Mapping[str, Any]) -> list[str]:
     means = reading.get("finding_means")
     if means and reading["findings"]:
         out.append(f"  {means[0].upper()}{means[1:]}.")
+    if reading.get("reads_against") == "reach":
+        return out + _against_the_reach(reading)
     # A rule with a bar of its own per horizon (a long daily history) shows it; where the
     # bar is the cost at every horizon the lines are as stage 1 printed them.
     bar = reading.get("bar")
