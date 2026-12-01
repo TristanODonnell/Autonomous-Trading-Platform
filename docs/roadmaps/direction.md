@@ -88,8 +88,8 @@ person; the stages between them run by themselves.
 
 | # | Step | Needs | State |
 |---|---|---|---|
-| P1 | The event test: "something happened to a company on a date; what follows?" Built on the screen's statistics, its reach and its planted-edge check. First use: dividend dates (idea 2). Three pieces, each with its finish line: **1** the dividend dates table (the table on B for all 734 names); **2** the test itself (it finds a planted edge and says what size of edge it could see); **3** idea 2 declared and run once (a bet: a verdict in % a year) | A medium build: nothing in the code tests events today | 🟡 piece 1 built 2026-12-01 on `research/event-test-dividend-dates`, not merged (`atp datasets build-dividend-dates`; rehearsed at size: 24,707 of 24,731 planted dates found, none false). Next, on the user's word: the merge, the deploy, one build on B. Research plan, top board, "The event test" |
-| P2 | An idea as a card, not code: the idea, its reason, the rule and the data, locked with a fingerprint before the run | With P1 | ⚪ |
+| P1 | The event test: "something happened to a company on a date; what follows?" Built on the screen's statistics, its reach and its planted-edge check. First use: dividend dates (idea 2). Three pieces, each with its finish line: **1** the dividend dates table (the table on B for all 734 names); **2** the test itself (it finds a planted edge and says what size of edge it could see); **3** idea 2 declared and run once (a bet: a verdict in % a year) | A medium build: nothing in the code tests events today | 🟡 piece 1 ✅ done 2026-12-01 UTC: merged as PR #221, on A and B, and the table built on B (`dividend_dates_20261201T070040Z_a9b6ea54`): **16,677 dividend dates on member days, 578 tickers, about 1,600 a year, 98% confirmed by both sources**; rounding made no false date. **Piece 2 built and rehearsed on the laptop 2026-12-01 UTC, not committed**: the user chose "The published rule" (a stock is "on" for the month a dividend is predicted in, against the other payers); on made-up prices at real size a planted edge is found as often as the arithmetic says (15 of 20 whole made-up markets, 16 expected; 2 of 20 with nothing planted, 2 expected). **Its finish line is the reach on B's real bars**, after the merge and on the user's go-ahead. Research plan, top board, "The event test" |
+| P2 | An idea as a card, not code: the idea, its reason, the rule and the data, locked with a fingerprint before the run | With P1 | 🟡 started inside P1's piece 2: the dividend month is a card with a fingerprint over every field, declared "measured only" (what a run could see: yes; a run: refused). The lock before a run, and the card confirmed by the user, come with piece 3 |
 | P3 | Attempts counted by the system: every idea run is recorded, and the bar rises with the count. Without it, easy testing turns into trying everything | With P2 | ⚪ |
 | P4 | One command that runs the stages in order and stops at the first that fails: the card, the data check, what the run could see, the planted edge, the one run, the count, the hand-off to the research pipeline | P1 to P3 | ⚪ |
 
@@ -172,8 +172,25 @@ column is a judgement, not a measurement.
 - [x] Where the dividend dates come from: both sources, and the prices lead ("Both,
       prices lead", 2026-12-01).
 - [x] P1 piece 1: the commit and the push ("Commit and push", 2026-12-01).
-- [ ] P1 piece 1: the merge, the deploy and the one build on B.
-- [ ] FI's seven days on the leave-out list (proposed).
+- [x] P1 piece 1: the merge and the deploy ("merged and deployed"), and the one build
+      on B ("Plan, then build", 2026-12-01).
+- [x] FI's seven days on the leave-out list: withdrawn by the one who proposed it
+      (2026-12-01). They are six years before FI is a member; nothing reads them.
+- [ ] The dividend records of the window's last weeks (77 dates carry no amount): ask
+      the provider past the window's end, keeping records by ex-date (proposed). Not
+      needed for the dividend month: nothing there reads those weeks (found while
+      building piece 2), so it can wait for an idea that reads amounts.
+- [x] P1 piece 2, what counts as the event: the published rule ("The published rule",
+      2026-12-01). A stock is "on" for the calendar month a dividend is predicted in
+      from its own past payments (one 3, 6, 9 or 12 months earlier), and is compared
+      with the other dividend payers that month. Not chosen: the days before the
+      predicted date (our own variant, more knobs); both together.
+- [ ] P1 piece 2: the commit and the push; then the merge, the deploy, and the reach
+      on B's real bars (it reads out no result of the idea).
+- [ ] P1 piece 3, before any run: the idea's card (the rule in full, read from the
+      paper) and the rule a result is read by, both confirmed by the user. On the
+      card and not yet confirmed: at least 20 names a basket, one test at 10%, a
+      payer's twelve months, the lags as summaries of the paper give them.
 
 ## Closed chapters
 
@@ -195,3 +212,5 @@ column is a judgement, not a measurement.
 | 2026-12-01 | P1 chosen as the next piece ("Event test"). Scouted: the screen's core statistic takes plain tables, so the event test reuses it; the store holds 280 dividends for 24 names. Read-only check on B on the user's go-ahead: the dividend dates are in the price history we hold, on the day, with rounding to deal with |
 | 2026-12-01 | Second read-only check on B ("Ask the provider"): the free plan serves dividend records from 2016; records and price steps agree where a ticker had one owner; rounding explains all the noise once the allowance is set date by date. Found on the way: FI's restated closes carry another company's dividends (seven days, 2016 and 2017) |
 | 2026-12-01 | Decided: both sources, and the prices lead. P1 piece 1 built on the laptop: the dividend dates of a daily history as a versioned table, each date read as confirmed, price only, too small or disagreeing. Committed and pushed on `research/event-test-dividend-dates` on the user's word; the merge and the build on B are theirs |
+| 2026-12-01 | P1 piece 1 done: merged as PR #221, on A and B; the table built on B on the user's go-ahead. 16,677 dividend dates on member days, 98% confirmed by both sources; rounding made no false date. Found: the window's last weeks come back without records (77 dates without an amount); FI's seven days are not read by anything (proposal withdrawn) |
+| 2026-12-01 | P1 piece 2 built on the laptop: the user chose "The published rule"; the two baskets a month, the gap between them, its luck, the placebo, the idea's card and the command `atp research event-test --reach`, which reads out no result of the idea. 74 tests; 47 rules weakened one at a time, each caught. On made-up prices at real size a planted edge is found as often as the arithmetic says. Found: what a run could see is blind to which way the gap points, not quite to its size. Not committed; the finish line is the reach on B |
