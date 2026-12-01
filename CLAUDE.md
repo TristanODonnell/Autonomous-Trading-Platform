@@ -151,6 +151,7 @@ Airflow is a dev-only overlay (`docker compose -f docker-compose.yml -f docker-c
 ## Docs
 
 Canonical architecture docs live in `docs/`. Key references:
+- `docs/roadmaps/direction.md` — **the front door** (started 2026-11-30): the goal, where the project stands, and one Now / Next / Later board across deployment and research. Read it first; it points to the plans below and stays short (detail goes in them, not here).
 - `docs/architecture/layering.md` — layer boundaries and domain ownership
 - `docs/architecture/safety-doctrine.md` — safety invariants (read before touching safety/ or execution/)
 - `docs/architecture/invariants.md` — hard invariants that must not be violated

@@ -72,6 +72,51 @@ trading loop, the bench re-sim, the research windows, the bar datasets). A daily
 strategy can run inside a 5-minute loop by acting once a day; what else assumes
 intraday is to be checked.
 
+**Answered 2026-11-30 (`direction.md`, N2; a read of the code, its main points checked by
+hand).** The loop is not the obstacle. A strategy that gives no signal holds
+(`portfolio_evaluation.py`, `portfolio_construction_service.py`), and one registered
+strategy already acts by the time of day (`planted_oracle_strategy.py`), so a strategy
+can act once a day inside the 5-minute loop. Staying on 5-minute bars keeps the simulator,
+the annualising and the bench re-sim consistent; true daily-bar simulation stays refused
+(`simulation_runner.py`, `DAILY_RESAMPLE_REFUSED`) and would be a large build. What a
+daily strategy on a few funds does run into:
+
+1. **One name at a time.** A strategy sees one name's last 5-minute bars
+   (`base_strategy.py`, `evaluate_symbol`): no view across names, so one fund cannot be
+   ranked against another without a new kind of strategy.
+2. **Long look-backs, live.** The live context read `lookback_bars // 78 + 5` calendar
+   days and returns nothing with too few bars, so a long look-back never signalled.
+   **Confirmed and repaired 2026-11-30** (`direction.md`, N4;
+   `lookback_calendar_days` in `strategy_context_builder.py`). The window counted
+   sessions as calendar days. Held to the exchange calendar from 2006 on (4,959 trading
+   days): it always served 4 sessions, fell short on 2% of days at 5, on half at 12 and
+   on every day from 15 up. The new window is short on none from 5 to 252 sessions and
+   holds two spare sessions. Look-backs of up to four sessions read the window they
+   always did, and no registered strategy reads more than 201 bars, so nothing on Box A
+   changes. Research was repaired for the same thing in R17, another way: it looks
+   further back until the bars are there. Two things are left:
+   - **A name with missing bars.** The window is sized for a bar in every slot. A name
+     is served if it keeps about 84% of its bars at a month of look-back and 94% at a
+     year; under that it gets no context, and research would give it one. On IEX 9 of
+     22 names keep less than 91% (research plan, "The five-minute SIP look").
+   - **The cost of a long window.** Building the context for 20 names takes about 1.3
+     seconds a tick at a month of look-back, 4 at a quarter and 15 at a year (the
+     laptop, bars already in memory; reading about 284 daily files a name comes on
+     top). A rule that looks back a year needs a daily view of the bars, not a wider
+     window of 5-minute bars.
+3. **The names.** Live: the monthly screener's top 20 by dollar volume
+   (`universe/types.py`, `target_universe_size`), not a list. Research: S&P 500 members
+   by default. Funds are not shut out, and cannot be pinned.
+4. **Sizing.** A strategy's sleeve is split over the whole universe
+   (`portfolio_evaluation.py:289`): three funds among 20 names would leave about 85% in
+   cash.
+5. **Few trades, short history.** The admission filters expect 5, 10 and 30 trades at
+   their stages and folds of 60 sessions; the research bars are 24 months of 5-minute
+   bars, thin for a rule that decides monthly.
+
+Smaller: the volatility scalar reads the last 20 five-minute closes; one or two orders a
+tick. Not checked: order timing at the close, sector limits for funds, what is on disk.
+
 ## 4. Phase B: the improvement loop
 
 Once one strategy works, improvement is a loop run through the same gates, not a list.

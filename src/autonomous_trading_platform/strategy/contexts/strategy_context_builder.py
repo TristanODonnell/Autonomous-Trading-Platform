@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -14,6 +15,7 @@ from autonomous_trading_platform.accounting.corporate_actions import (
     adjust_bars_for_splits,
     split_factor_for,
 )
+from autonomous_trading_platform.common.annualisation import BARS_PER_DAY
 from autonomous_trading_platform.research.simulation.services.lookahead_guard_service import (
     LookaheadGuardService,
 )
@@ -31,6 +33,39 @@ def _arrow_ts(value: datetime, table: pa.Table) -> pa.Scalar:
 
 
 DatasetVersionResolver = Callable[[date, date], list[str]]
+
+# Up to four sessions of bars the window is ten calendar days. Measured against the
+# exchange calendar from 2006 on: ten days always hold four whole sessions.
+_TEN_DAY_WINDOW_MAX_BARS = 4 * BARS_PER_DAY
+
+
+def lookback_calendar_days(lookback_bars: int) -> int:
+    """Calendar days to read back so ``lookback_bars`` 5-minute bars lie before today.
+
+    Three ranges:
+
+    - up to one session of bars: twice the count plus 14 days, so a 31-bar warmup
+      reads 76 calendar days;
+    - up to four sessions: ten days;
+    - beyond: the count becomes whole sessions, spare sessions are added for holidays
+      and early closes (one in ten, and five more for a cluster of them or a closure
+      nobody scheduled), and sessions become calendar days at seven for five, plus
+      two for where the weekends fall.
+
+    Research finds its warmup bars by looking further back until they are there
+    (``SimulationWindowLoaderService._warmup_read_start``). That is one search for a
+    run; this window is read on every tick, so it carries the spare itself.
+
+    It is sized for a name with a bar in every slot. A name that misses more bars
+    than the spare sessions hold gets no context on a long look-back.
+    """
+    if lookback_bars <= BARS_PER_DAY:
+        return lookback_bars * 2 + 14
+    if lookback_bars <= _TEN_DAY_WINDOW_MAX_BARS:
+        return 10
+    sessions = math.ceil(lookback_bars / BARS_PER_DAY)
+    sessions += sessions // 10 + 5
+    return math.ceil(sessions * 7 / 5) + 2
 
 
 class StrategyContextBuilder:
@@ -90,16 +125,8 @@ class StrategyContextBuilder:
     # ------------------------------------------------------------------
 
     def lookback_window(self, bar_timestamp: datetime) -> tuple[date, date]:
-        """Calendar window read for ``lookback_bars`` bars ending at ``bar_timestamp``.
-
-        For 5-min bars (~78/day): lookback_bars // 78 days + buffer. For short lookbacks
-        (<= 78): twice the count plus a holiday buffer, so a 31-bar warmup covers ~62
-        calendar days (~44 trading days).
-        """
-        if self.lookback_bars <= 78:
-            lookback_days = self.lookback_bars * 2 + 14
-        else:
-            lookback_days = max(self.lookback_bars // 78 + 5, 10)
+        """Calendar window read for ``lookback_bars`` bars ending at ``bar_timestamp``."""
+        lookback_days = lookback_calendar_days(self.lookback_bars)
         return (bar_timestamp - timedelta(days=lookback_days)).date(), bar_timestamp.date()
 
     def dataset_versions_for(self, start_date: date, end_date: date) -> list[str]:
@@ -186,8 +213,8 @@ class StrategyContextBuilder:
         rows to MarketBar using ParquetBarRepository._row_to_market_bar,
         which handles all enum casting and Decimal conversion correctly.
 
-        Derives a date window from bar_timestamp — assumes ~78 5-min bars
-        per trading day. Returns None if fewer than lookback_bars available.
+        Derives a date window from bar_timestamp (``lookback_calendar_days``).
+        Returns None if fewer than lookback_bars are available in it.
         """
         from autonomous_trading_platform.storage.parquet.repositories.parquet_bar_repository import (
             ParquetBarRepository,
