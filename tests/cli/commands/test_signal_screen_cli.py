@@ -298,7 +298,11 @@ def test_a_library_that_is_only_measured_is_not_run(monkeypatch, capsys):
     from autonomous_trading_platform.application.services import (
         history_screen_service as history_service,
     )
+    from autonomous_trading_platform.research.signal_screen import libraries
 
+    # No library is held to this now (v3 was, until it was declared): one is put back.
+    assert frozenset() == libraries.MEASURED_ONLY
+    monkeypatch.setattr(libraries, "MEASURED_ONLY", frozenset({"v3"}))
     monkeypatch.setattr(research_cmd, "get_session", lambda: pytest.fail("no session expected"))
     monkeypatch.setattr(
         history_service, "run_history_screen", lambda *a, **k: pytest.fail("a result was read")
@@ -307,6 +311,33 @@ def test_a_library_that_is_only_measured_is_not_run(monkeypatch, capsys):
     said = capsys.readouterr().out
     assert "library v3 is declared to be measured, not yet to be run" in said
     assert "--reach" in said
+
+
+def test_library_v3_declared_is_run_on_its_daily_history(monkeypatch, capsys):
+    from autonomous_trading_platform.application.services import (
+        history_screen_service as history_service,
+    )
+    from autonomous_trading_platform.research.signal_screen.libraries import V3
+
+    session = _Session()
+    seen: dict = {}
+    report = {"library": {"name": "v3"}, "marker": 7}
+
+    def run(given, *, library, settings, progress):
+        seen["run"] = (given, library, settings.flips, settings.seed)
+        return report
+
+    monkeypatch.setattr(research_cmd, "get_session", lambda: session)
+    monkeypatch.setattr(history_service, "history_screen_source", lambda given, **k: "the history")
+    monkeypatch.setattr(history_service, "run_history_screen", run)
+    monkeypatch.setattr(
+        history_service, "run_history_reach", lambda *a, **k: pytest.fail("the reach alone")
+    )
+    args = build_parser().parse_args([*_V3, "--format", "json"])
+    assert research_cmd.handle_signal_screen(args) == 0
+    # The declared settings; the service reads the return and the rule off the library.
+    assert seen["run"] == ("the history", V3, 10_000, 20261127)
+    assert json.loads(capsys.readouterr().out) == report and session.closed
 
 
 def test_the_reach_of_v3_is_on_the_return_it_is_declared_for(monkeypatch, capsys):

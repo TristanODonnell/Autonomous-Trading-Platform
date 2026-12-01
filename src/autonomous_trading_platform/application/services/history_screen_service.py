@@ -19,6 +19,11 @@ by the rules fixed with the user on 2026-11-27 (``research/signal_screen/history
   switch for it: every run and every reach reads the history this way, and the report
   says what was left out.
 
+A library is read on the kinds of return it is declared for (``libraries.RETURNS``) and
+by the rule declared with it. Library v3 is read against what its run could see
+(``reading_score.py``): the run works that out first, from its own draws of luck, and
+only then reads the row's result.
+
 **The holdout is not read.** A history whose window reaches ``HOLDOUT_START``, or that
 holds a bar dated there, stops the run. Returns that would end after the history's last
 day are not measured: there is no bar to measure them to.
@@ -55,14 +60,24 @@ from autonomous_trading_platform.research.signal_screen.history import (
     left_out_sessions,
     members_in_force,
 )
-from autonomous_trading_platform.research.signal_screen.libraries import MEASURED_ONLY, RUNS_ON
+from autonomous_trading_platform.research.signal_screen.libraries import (
+    MEASURED_ONLY,
+    READ_AGAINST_REACH,
+    RETURNS,
+    RUNS_ON,
+)
 from autonomous_trading_platform.research.signal_screen.library import Library
 from autonomous_trading_platform.research.signal_screen.panel import Panel, Scale
 from autonomous_trading_platform.research.signal_screen.reach import run_reach
 from autonomous_trading_platform.research.signal_screen.reading_history import (
     read_history_into_g10,
 )
-from autonomous_trading_platform.research.signal_screen.screen import ScreenSettings, run_screen
+from autonomous_trading_platform.research.signal_screen.reading_score import read_score_into_g10
+from autonomous_trading_platform.research.signal_screen.screen import (
+    RETURN_KINDS,
+    ScreenSettings,
+    run_screen,
+)
 from autonomous_trading_platform.research.signal_screen.sensitivity import (
     MIN_DAYS,
     WINDOW,
@@ -262,6 +277,26 @@ def _sensitivity(loaded: _Loaded) -> np.ndarray:
     return sensitivity_grid(slopes, loaded.warmup)
 
 
+def _sensitivity_facts(loaded: _Loaded, grid: np.ndarray) -> dict[str, Any]:
+    """Of the decisions counted, how many have a sensitivity, and how far the names
+    differ in it."""
+    counted = np.isfinite(
+        loaded.panel.grid([np.ones(len(made)) for made in loaded.panel.decisions])
+    )
+    have = grid[counted & np.isfinite(grid)]
+    quarters = np.percentile(have, [5, 25, 50, 75, 95]) if len(have) else [np.nan] * 5
+    return {
+        "window_sessions": WINDOW,
+        "fewest_days": MIN_DAYS,
+        "decisions_counted": int(counted.sum()),
+        "decisions_with_one": int(len(have)),
+        "spread": {
+            label: round(float(value), 3)
+            for label, value in zip(("5%", "25%", "middle", "75%", "95%"), quarters, strict=True)
+        },
+    }
+
+
 def _source_facts(
     source: HistoryScreenSource, loaded: _Loaded, failures: Mapping[str, date]
 ) -> dict[str, Any]:
@@ -363,21 +398,67 @@ def run_history_screen(
             "run_history_reach works out what a run could see"
         )
     loaded = _load(source, library=library, progress=progress, failures=failures, left_out=left_out)
+    # The kinds of return the library is declared to be read on: the screen's own two,
+    # unless it names others.
+    kinds = RETURNS.get(library.name, RETURN_KINDS)
+    sensitivity: dict[Scale, np.ndarray] | None = None
+    known: dict[str, Any] | None = None
+    if "residual" in kinds:
+        if progress is not None:
+            progress("each name's sensitivity to the market")
+        grid = _sensitivity(loaded)
+        sensitivity, known = {"daily": grid}, _sensitivity_facts(loaded, grid)
+    panels: dict[Scale, Panel] = {"daily": loaded.panel}
+    # The rule is told which feed the bars came from and which the platform trades on.
+    read: Callable[..., dict[str, Any]] = partial(
+        read_history_into_g10,
+        history_feed=source.history.feed,
+        traded_feed=source.traded_feed,
+    )
+    reach_cells: int | None = None
+    if library.name in READ_AGAINST_REACH:
+        # What the run could see of each of its cells, before any result is read: the
+        # same bars, settings and draws of luck as the run below (``reach.py``).
+        reach_cells = len(library.on_scale("daily")) * len(HISTORY_HORIZONS) * len(kinds)
+        could = run_reach(
+            panels=panels,
+            library=library,
+            kinds=kinds,
+            cells_tried=(reach_cells,),
+            groups=loaded.groups,
+            settings=settings,
+            horizons={"daily": HISTORY_HORIZONS},
+            sensitivity=sensitivity,
+            progress=progress,
+        )
+        read = partial(
+            read_score_into_g10,
+            reach={
+                (cell["row"], cell["horizon"], cell["returns"]): cell["reach"].get(
+                    str(reach_cells), {}
+                )
+                for cell in could["cells"]
+            },
+            history_feed=source.history.feed,
+            traded_feed=source.traded_feed,
+        )
     report = run_screen(
-        panels={"daily": loaded.panel},
+        panels=panels,
         library=library,
         groups=loaded.groups,
         settings=settings,
         horizons={"daily": HISTORY_HORIZONS},
         progress=progress,
-        # The rule is told which feed the bars came from and which the platform trades on.
-        read=partial(
-            read_history_into_g10,
-            history_feed=source.history.feed,
-            traded_feed=source.traded_feed,
-        ),
+        read=read,
+        kinds=kinds,
+        sensitivity=sensitivity,
     )
     report["source"] = _source_facts(source, loaded, failures)
+    if known is not None:
+        report["sensitivity"] = known
+    if reach_cells is not None:
+        # As one of how many cells the reach beside each cell was worked out.
+        report["reading"]["reach_cells"] = reach_cells
     return report
 
 
@@ -404,25 +485,7 @@ def run_history_reach(
         if progress is not None:
             progress("each name's sensitivity to the market")
         grid = _sensitivity(loaded)
-        sensitivity = {"daily": grid}
-        # Of the decisions counted, how many have one, and how far the names differ.
-        counted = np.isfinite(
-            loaded.panel.grid([np.ones(len(made)) for made in loaded.panel.decisions])
-        )
-        have = grid[counted & np.isfinite(grid)]
-        quarters = np.percentile(have, [5, 25, 50, 75, 95]) if len(have) else [np.nan] * 5
-        known = {
-            "window_sessions": WINDOW,
-            "fewest_days": MIN_DAYS,
-            "decisions_counted": int(counted.sum()),
-            "decisions_with_one": int(len(have)),
-            "spread": {
-                label: round(float(value), 3)
-                for label, value in zip(
-                    ("5%", "25%", "middle", "75%", "95%"), quarters, strict=True
-                )
-            },
-        }
+        sensitivity, known = {"daily": grid}, _sensitivity_facts(loaded, grid)
     report = run_reach(
         panels={"daily": loaded.panel},
         library=library,

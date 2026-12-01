@@ -12,6 +12,7 @@ from autonomous_trading_platform.research.signal_screen.libraries import (
     LIBRARIES,
     MEASURED_ONLY,
     RANKED,
+    READ_AGAINST_REACH,
     RETURNS,
     RUNS_ON,
     V1,
@@ -390,12 +391,15 @@ def test_v3s_ideas_are_every_ranking_idea_of_v2_as_v2_declared_it():
     assert all(value.unit == "none" for value in V3.rows[0].readings)
 
 
-def test_v3_is_declared_for_the_daily_history_on_the_residual_return_and_only_measured():
+def test_v3_is_declared_for_the_daily_history_on_the_residual_return_and_read_against_its_reach():
     assert LIBRARIES == {"v1": V1, "v2": V2, "v3": V3} and library_named("v3") is V3
     assert RUNS_ON["v3"] == "daily_history"
     assert V3.on_scale("5min") == () and len(V3.on_scale("daily")) == 1
     assert RETURNS == {"v3": ("residual",)}
-    assert {"v3"} == MEASURED_ONLY
+    # Measured before it was run, and held from running until it was declared
+    # (2026-11-30): its rule reads a horizon with no finding against the run's reach.
+    assert frozenset() == MEASURED_ONLY
+    assert {"v3"} == READ_AGAINST_REACH
 
 
 def test_the_libraries_approved_before_scores_existed_have_not_moved():

@@ -44,6 +44,11 @@ from autonomous_trading_platform.research.signal_screen.reading_history import (
     RULE_ON_ANOTHER_FEED,
     read_history_into_g10,
 )
+from autonomous_trading_platform.research.signal_screen.reading_score import (
+    NO_EDGE_PAYS,
+    no_edge_above,
+)
+from autonomous_trading_platform.research.signal_screen.reading_score import RULE as SCORE_RULE
 from autonomous_trading_platform.research.signal_screen.report import render_report
 from autonomous_trading_platform.research.signal_screen.screen import ScreenSettings
 
@@ -695,9 +700,21 @@ def test_the_reach_refuses_what_it_cannot_measure():
 # --------------------------------------------------------------------- library v3
 
 
-def test_library_v3_is_measured_and_is_not_run():
+def test_a_library_that_is_only_measured_is_not_run(monkeypatch):
+    # No library is held to this now (v3 was, until it was declared): one is put back.
+    assert frozenset() == history_screen_service.MEASURED_ONLY
+    monkeypatch.setattr(history_screen_service, "MEASURED_ONLY", frozenset({"v3"}))
     with pytest.raises(ValueError, match="library v3 is declared to be measured, not yet to be"):
         run_history_screen(_noise_source(), library=V3)
+    # What it could see can still be worked out.
+    could = run_history_reach(
+        _noise_source(),
+        library=V3,
+        kinds=("residual",),
+        cells_tried=(4,),
+        settings=ScreenSettings(flips=200),
+    )
+    assert len(could["cells"]) == 4
 
 
 def _long_noise_source() -> HistoryScreenSource:
@@ -760,6 +777,108 @@ def test_what_v3_could_see_is_four_cells_and_reads_out_no_result(reach_v3):
     text = render_reach(reach_v3)
     assert text.startswith("What the screen could see: library v3, 1 of 1 rows")
     assert "if 4" in text
+
+
+# ----------------------------------------------------------- library v3, declared and run
+
+SCORE = "s.v2_ideas_top"
+V3_SETTINGS = ScreenSettings(flips=1_000)  # as the ``reach_v3`` fixture
+
+
+@pytest.fixture(scope="module")
+def ran_v3():
+    """Library v3 run on the noise ``reach_v3`` was measured on, at its settings."""
+    return run_history_screen(_long_noise_source(), library=V3, settings=V3_SETTINGS)
+
+
+def test_v3_is_run_on_the_residual_return_as_four_cells(ran_v3, reach_v3):
+    assert ran_v3["library"]["name"] == "v3" and ran_v3["library"]["complete"]
+    assert ran_v3["library"]["hash"] == V3.content_hash()
+    assert ran_v3["settings"]["returns"] == ["residual"]
+    cells = ran_v3["cells"]
+    assert [(c["row"], c["returns"], c["tested"]) for c in cells] == [(SCORE, "residual", True)] * 4
+    assert [c["horizon"] for c in cells] == [h.key for h in HISTORY_HORIZONS]
+    assert ran_v3["summary"]["cells"] == ran_v3["summary"]["tested"] == 4
+    # What was read is said as for a reach: the same history, and the same sensitivities.
+    assert ran_v3["source"] == reach_v3["source"]
+    assert ran_v3["sensitivity"] == reach_v3["sensitivity"]
+    assert ran_v3["sensitivity"]["decisions_with_one"] > 0
+
+
+def test_v3_is_read_against_what_its_own_run_could_see(ran_v3, reach_v3):
+    """The reach beside each cell is the one the reach alone gives on the same history
+    and settings, and the run holds the cell to it: it passes alone when, and only when,
+    its edge is above that number."""
+    reading = ran_v3["reading"]
+    assert reading["rule"] == SCORE_RULE and reading["reads_against"] == "reach"
+    assert reading["readable"] and reading["reach_cells"] == 4
+    assert (reading["history_feed"], reading["traded_feed"]) == ("iex", None)
+    lines = {line["horizon"]: line for line in reading["by_horizon"]}
+    for cell, could in zip(ran_v3["cells"], reach_v3["cells"], strict=True):
+        assert cell["reach"] == could["reach"]["4"]
+        assert (cell["firings"], cell["flip_blocks"]) == (could["firings"], could["flip_blocks"])
+        passes_alone = cell["p_value"] <= 1 / 4 * 0.10
+        assert passes_alone == (cell["edge_bp"] > cell["reach"]["passes_alone_bp"])
+        # One cell a horizon: the horizon's reach is the cell's.
+        line = lines[cell["horizon"]]
+        assert line["reach_bp"] == cell["reach"]["found_4_in_5_bp"]
+        assert line["reach_a_year_pct"] == pytest.approx(
+            could["reach"]["4"]["found_4_in_5_a_year_pct"], abs=0.001
+        )
+        assert line["bar_a_year_pct"] == 5.04
+    # Noise: nothing is found, and each horizon says what the run could have seen.
+    assert reading["findings"] == 0 and not any(cell["finding"] for cell in ran_v3["cells"])
+    for line in lines.values():
+        sees = line["reach_bp"] <= line["bar_bp"]
+        assert line["sees_the_bar"] is sees
+        assert line["reads"] == (NO_EDGE_PAYS if sees else no_edge_above(line["reach_a_year_pct"]))
+    keys = {outcome["key"] for outcome in reading["applies"]}
+    assert keys and keys <= {"no_edge_to_pay_costs", "no_edge_above_reach"}
+    text = render_report(ran_v3)
+    assert "Signal screen: library v3 (1 of 1 rows run)" in text
+    assert f"Reading into G10 (rule {SCORE_RULE})" in text
+    assert "found 4 in 5 (bp)" in text and "as one of its 4 cells" in text
+    assert "daily closes, residual: less the market at the name's own sensitivity" in text
+
+
+def test_a_planted_reversal_is_found_by_the_score_and_read_as_a_candidate():
+    """Two of the score's six readings are reversal. With the names that rose most over
+    five sessions falling after, the top fifth by the score earns more, and the rule
+    reads it as a tradeable finding on the score."""
+    days = _weekdays(1_100)
+    source = _source(days, _frame(days, _closes(1_100, 30, seed=7, reversal=0.003)))
+    report = run_history_screen(source, library=V3, settings=V3_SETTINGS)
+    cell = _cell(report, SCORE, "sessions:1", "residual")
+    assert cell["passes"] and cell["finding"] and cell["tradeable"]
+    assert cell["edge_bp"] > cell["reach"]["passes_alone_bp"] > 0
+    assert (
+        cell["edge_by_piece_bp"]["first_half"] > 0 and cell["edge_by_piece_bp"]["second_half"] > 0
+    )
+    reading = report["reading"]
+    assert [outcome["key"] for outcome in reading["applies"]] == ["score_tradeable"]
+    assert "1 session" in reading["applies"][0]["horizons"]
+    text = render_report(report)
+    assert "tradeable findings on the score" in text and "a finding, tradeable as is" in text
+    # Said beside the findings, with how often the rule reads one where there is none.
+    assert (
+        "A finding is a candidate, not a result: of 40 made-up markets with nothing in "
+        "them, 2 read tradeable findings by this rule." in text
+    )
+
+
+def test_a_history_too_short_for_the_score_is_run_and_reads_nothing():
+    report = run_history_screen(_noise_source(), library=V3, settings=ScreenSettings(flips=200))
+    assert [cell["tested"] for cell in report["cells"]] == [False] * 4
+    reading = report["reading"]
+    assert {line["reads"] for line in reading["by_horizon"]} == {"not tested"}
+    assert reading["applies"] == [] and "no cell could be read" in reading["note"]
+
+
+def test_v2_is_read_as_it_was_by_its_own_rule_on_its_own_returns(planted):
+    assert planted["settings"]["returns"] == ["excess", "raw"]
+    assert "sensitivity" not in planted and "reach_cells" not in planted["reading"]
+    assert "reads_against" not in planted["reading"]
+    assert all("reach" not in cell for cell in planted["cells"])
 
 
 def test_a_library_of_one_row_can_have_several_placebos(reach_v3):
