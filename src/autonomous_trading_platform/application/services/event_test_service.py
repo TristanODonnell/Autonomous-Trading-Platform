@@ -1,5 +1,6 @@
-"""Loads what the event test reads and works out what a run of an idea could see
-(``atp research event-test --idea dividend_month --reach``; ``research/event_test/``).
+"""Loads what the event test reads, works out what a run of an idea could see
+(``atp research event-test --idea dividend_month --reach``) and runs the idea once
+(``--run``; ``research/event_test/``).
 
 The prices are a long daily history and the index members on each date, read as the
 signal screen's stage 2 reads them (``history_screen_service.py``): the adjusted close,
@@ -19,9 +20,15 @@ listed bar:
   prediction reads dates up to ``months_read`` months back: the name stays out for that
   many of the longest months after the bar, where that is longer than the year.
 
-**Nothing of the idea's result is read out.** ``run_event_reach`` works out the luck of
-the gap and what a run could see by it; the idea's edge is not computed
+**The reach reads out nothing of the idea's result.** ``run_event_reach`` works out the
+luck of the gap and what a run could see by it; the idea's edge is not computed
 (``gap.gap_luck``).
+
+**The run is the idea's one reading.** ``run_event_idea`` works out the edge, its
+p-value, the two halves and the cost, and reads them by the rule the user adopted
+before it (``reading.py``). It runs the confirmed card at the card's own settings and
+nothing else; with ``placebo`` it is a rehearsal on the same bars that reads no result
+of the idea (``month_run.py``).
 
 **The holdout is not read.** A history that reaches ``HOLDOUT_START`` stops the run, and
 so does a dates table holding a date there.
@@ -53,8 +60,9 @@ from autonomous_trading_platform.research.event_test.gap import (
     why_not_held,
     written_off,
 )
-from autonomous_trading_platform.research.event_test.ideas import Idea
+from autonomous_trading_platform.research.event_test.ideas import Idea, why_not_run
 from autonomous_trading_platform.research.event_test.month_reach import run_month_reach
+from autonomous_trading_platform.research.event_test.month_run import run_month_idea
 from autonomous_trading_platform.research.event_test.predicted_month import (
     NEAREST_MONTH,
     PredictedMonths,
@@ -312,6 +320,49 @@ def run_event_reach(
         flips=flips,
         seed=seed,
         progress=progress,
+    )
+    report["source"] = _source_facts(source, laid, failures)
+    return report
+
+
+def run_event_idea(
+    source: EventTestSource,
+    *,
+    idea: Idea,
+    placebo: bool = False,
+    flips: int | None = None,
+    seed: int | None = None,
+    progress: Callable[[str], None] | None = None,
+    failures: Mapping[str, date] = FAILURES,
+    left_out: Sequence[LeftOut] = LEFT_OUT,
+) -> dict[str, Any]:
+    """The run of ``idea`` on the history and its dividend dates, and its reading by
+    the adopted rule (``month_run.py``).
+
+    Without ``placebo`` it is the idea's one run, refused before anything is loaded
+    unless the card is the one confirmed and ``flips`` and ``seed`` are the card's own.
+    With ``placebo`` it rehearses the run on a placebo and reads no result of the idea."""
+    if not placebo:
+        refused = why_not_run(idea)
+        if refused is not None:
+            raise EventTestError(refused)
+        asked = (idea.flips if flips is None else flips, idea.seed if seed is None else seed)
+        if asked != (idea.flips, idea.seed):
+            raise EventTestError(
+                f"idea {idea.name} is run at its card's own draws and seed; a rehearsal "
+                "is a placebo"
+            )
+    laid = _lay_out(source, idea=idea, progress=progress, failures=failures, left_out=left_out)
+    if progress is not None:
+        progress("the placebo's gap and its luck" if placebo else "the gap and its luck")
+    report = run_month_idea(
+        laid.found,
+        laid.returns,
+        idea=idea,
+        sessions=laid.sessions,
+        placebo=placebo,
+        flips=flips,
+        seed=seed,
     )
     report["source"] = _source_facts(source, laid, failures)
     return report

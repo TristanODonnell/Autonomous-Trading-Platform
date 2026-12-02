@@ -88,7 +88,7 @@ person; the stages between them run by themselves.
 
 | # | Step | Needs | State |
 |---|---|---|---|
-| P1 | The event test: "something happened to a company on a date; what follows?" Built on the screen's statistics, its reach and its planted-edge check. First use: dividend dates (idea 2). Three pieces, each with its finish line: **1** the dividend dates table (the table on B for all 734 names); **2** the test itself (it finds a planted edge and says what size of edge it could see); **3** idea 2 declared and run once (a bet: a verdict in % a year) | A medium build: nothing in the code tests events today | 🟡 piece 1 ✅ done 2026-12-01 UTC: merged as PR #221, on A and B, and the table built on B (`dividend_dates_20261201T070040Z_a9b6ea54`): **16,677 dividend dates on member days, 578 tickers, about 1,600 a year, 98% confirmed by both sources**; rounding made no false date. **Piece 2 ✅ done 2026-12-01 UTC: merged as PR #222, on B (A's deploy of it was skipped by the market-hours freeze; A takes it with the next merge outside the freeze)**: the user chose "The published rule" (a stock is "on" for the month a dividend is predicted in, against the other payers); on made-up prices at real size a planted edge is found as often as the arithmetic says (15 of 20 whole made-up markets, 16 expected; 2 of 20 with nothing planted, 2 expected). **Its finish line, the reach on B's real bars, run on the user's go-ahead ("Run it now"): a run would find the dividend month four times in five at 1.9% a year (0.16% a month)**, two to three times sharper than library v3's score, before costs; a planted drift is found as often as the arithmetic says; no result of the idea was read. Found, and counted on B with only counts of dates read out ("Count hits, then the paper"): **four predicted months in five hold a dividend (78.8%)**, and the misses are ex-dates wandering across a month border, so the test is thinned by about a fifth. **Piece 3 has started**: the paper in full next, then the card and the rule a result is read by, with the user. Research plan, top board, "The event test" |
+| P1 | The event test: "something happened to a company on a date; what follows?" Built on the screen's statistics, its reach and its planted-edge check. First use: dividend dates (idea 2). Three pieces, each with its finish line: **1** the dividend dates table (the table on B for all 734 names); **2** the test itself (it finds a planted edge and says what size of edge it could see); **3** idea 2 declared and run once (a bet: a verdict in % a year) | A medium build: nothing in the code tests events today | 🟡 piece 1 ✅ done 2026-12-01 UTC: merged as PR #221, on A and B, and the table built on B (`dividend_dates_20261201T070040Z_a9b6ea54`): **16,677 dividend dates on member days, 578 tickers, about 1,600 a year, 98% confirmed by both sources**; rounding made no false date. **Piece 2 ✅ done 2026-12-01 UTC: merged as PR #222, on B (A's deploy of it was skipped by the market-hours freeze; A takes it with the next merge outside the freeze)**: the user chose "The published rule" (a stock is "on" for the month a dividend is predicted in, against the other payers); on made-up prices at real size a planted edge is found as often as the arithmetic says (15 of 20 whole made-up markets, 16 expected; 2 of 20 with nothing planted, 2 expected). **Its finish line, the reach on B's real bars, run on the user's go-ahead ("Run it now"): a run would find the dividend month four times in five at 1.9% a year (0.16% a month)**, two to three times sharper than library v3's score, before costs; a planted drift is found as often as the arithmetic says; no result of the idea was read. Found, and counted on B with only counts of dates read out ("Count hits, then the paper"): **four predicted months in five hold a dividend (78.8%)**, and the misses are ex-dates wandering across a month border, so the test is thinned by about a fifth. **Piece 3, 2026-12-01**: the paper read in full (our declared rule is the paper's rule for a dividend of unknown frequency; the size against the other payers is 0.28% a month weighted by size, 0.37% with every stock the same weight); **the card confirmed and the rule its result is read by adopted by the user**, before any result was read; what trading the baskets costs counted on B (2.97 bp a month at 1 bp a trade); **the code for the one run built and tested on the laptop** (`atp research event-test --run`). Next, each on the user's word: the merge, a rehearsal on B on a placebo, then the one run. Research plan, top board, "The event test" |
 | P2 | An idea as a card, not code: the idea, its reason, the rule and the data, locked with a fingerprint before the run | With P1 | 🟡 started inside P1's piece 2: the dividend month is a card with a fingerprint over every field, declared "measured only" (what a run could see: yes; a run: refused). The lock before a run, and the card confirmed by the user, come with piece 3 |
 | P3 | Attempts counted by the system: every idea run is recorded, and the bar rises with the count. Without it, easy testing turns into trying everything | With P2 | ⚪ |
 | P4 | One command that runs the stages in order and stops at the first that fails: the card, the data check, what the run could see, the planted edge, the one run, the count, the hand-off to the research pipeline | P1 to P3 | ⚪ |
@@ -188,19 +188,39 @@ column is a judgement, not a measurement.
 - [x] P1 piece 2: the commit and the push ("Commit and push", 2026-12-01).
 - [x] P1 piece 2: the merge (PR #222), the deploy to B, and the reach on B's real bars
       ("Run it now", 2026-12-01; it read out no result of the idea).
-- [ ] Box A's deploy of PR #222: skipped by the market-hours freeze (merged 13:48 New
-      York). A takes it with the next merge outside the freeze, or with a re-run of
-      "Deploy to EC2". Nothing on A reads this code.
+- [x] Box A's deploy of PR #222: skipped by the market-hours freeze (merged 13:48 New
+      York); A took it with PR #223's merge the same evening, outside the freeze
+      (checked on the box, 2026-12-01 22:49 UTC).
 - [x] P1 piece 3, how to start: the count of how often a predicted month holds a
       dividend, on B, then the paper ("Count hits, then the paper", 2026-12-01).
-- [ ] P1 piece 3: the paper as a file (the working paper on SSRN, or the journal
-      through a library). It could not be fetched from here; with it the rule's lags,
-      the size and the sample are read from the source and not from summaries. The
-      user downloads it ("I'll download it", 2026-12-01); not yet in hand.
-- [ ] P1 piece 3, before any run: the idea's card (the rule in full, read from the
-      paper) and the rule a result is read by, both confirmed by the user. On the
-      card and not yet confirmed: at least 20 names a basket, one test at 10%, a
-      payer's twelve months, the lags as summaries of the paper give them.
+- [x] P1 piece 3: the paper as a file. It could not be fetched from here; the user
+      downloaded the journal's version ("I'll download it", 2026-12-01) and it was read
+      in full. The rule's lags, the size and the sample are now from the source.
+- [x] P1 piece 3, the card's lags: 3, 6, 9 and 12 months for every payer, the paper's
+      rule for a dividend of unknown frequency ("Keep 3, 6, 9, 12 for all", 2026-12-01).
+- [x] P1 piece 3, the count of how much the baskets change each month, for the cost in
+      the reading rule: run on B, read-only ("Run it now", 2026-12-01).
+- [x] P1 piece 3, the level a result has to pass: 10%, as on the card ("Keep 10%",
+      2026-12-01).
+- [x] P1 piece 3, the rule the one result is read by: a finding passes at 10% and is
+      above zero in each half of the sessions; no pass reads "no edge above" what the
+      run could see ("Pass + both halves", 2026-12-01, before any result was read).
+- [x] P1 piece 3, before any run: the idea's card (the rule in full, read from the
+      paper) and the rule a result is read by, both confirmed by the user on
+      2026-12-01 (the three answers above). At least 20 names a basket and a payer's
+      twelve months stay as they were, said to the user with the reason.
+- [x] P1 piece 3: the commit and the push of the code for the one run ("Commit and
+      push now", 2026-12-01).
+- [ ] P1 piece 3: the merge and the deploy to B.
+- [ ] P1 piece 3: the rehearsal on B on a placebo (`--run --placebo`: no result of the
+      idea is read). A placebo has baskets of its own, so its reach and its cost come
+      out near the measured ones and not equal; what it has to hold to the letter is
+      the months, the sessions and the names held (111, 2,316 and 559).
+- [ ] P1 piece 3: the one run on B, and its reading by the adopted rule. Before any
+      result is worked out, the reach is worked out again and has to say what it said
+      on 2026-12-01 (found four times in five at 1.88% a year), so the run is on the
+      baskets that were measured; the run then has to say that again, and 2.97 bp a
+      month to trade the two baskets.
 
 ## Closed chapters
 
@@ -226,3 +246,6 @@ column is a judgement, not a measurement.
 | 2026-12-01 | P1 piece 2 built on the laptop: the user chose "The published rule"; the two baskets a month, the gap between them, its luck, the placebo, the idea's card and the command `atp research event-test --reach`, which reads out no result of the idea. 74 tests; 47 rules weakened one at a time, each caught. On made-up prices at real size a planted edge is found as often as the arithmetic says. Found: what a run could see is blind to which way the gap points, not quite to its size. Committed and pushed on `research/event-test-dividend-month` on the user's word; the merge, the deploy and the reach on B, its finish line, are theirs |
 | 2026-12-01 | P1 piece 2 done: merged as PR #222, on B (A's deploy skipped by the market-hours freeze). The reach run on B on the user's go-ahead, 26 seconds: a run would find the dividend month four times in five at 1.9% a year (0.16% a month), a pass alone needs 1.1%; planted on 40 placebos, a drift is found as often as the arithmetic says. Summaries of the paper put the published size near 0.4% a month, so the test sees the idea if two fifths of it is left. Found: names are predicted in two fifths of their months, not a third. Before costs. No result of the idea was read |
 | 2026-12-01 | P1 piece 3 started ("Count hits, then the paper"). Read-only count on B, 15 seconds, on the reach's own baskets, only counts of dates read out: of the predicted name-months 78.8% had a dividend, of the others 1.1%, and 98.0% of dividend months were predicted. 87% of the misses had the dividend a month before or after: ex-dates wander across month borders. Names paying once or twice a year are 4% of the holdings. So the gap a run measures is about 78% of an effect that sits in the true dividend months. Three other ways to predict counted beside it; the decision ("The published rule") stands until the paper is read. The paper itself could not be fetched (a paywall; the free copies refuse automated readers, and neither was worked around): the abstract and the authors' later paper were read, which confirm the comparison and a rise before the ex-day with a fall after it. The rule's lags and the size stay unconfirmed until a person downloads the paper |
+| 2026-12-01 | Results merged as PR #223, on A and B (A took PR #222 with it). The user downloaded the paper (the journal's version) and it was read in full. The rule: lags by how often a company pays, and 3, 6, 9, 12 for a dividend of unknown frequency, which is our case, so the declared rule is the paper's. The size against the other payers: 0.37% a month with every stock the same weight, 0.28% weighted by size (0.47% and 0.27% in 1986 to 2011). Our run finds 0.156% a month four times in five: 56 to 58% of the size-weighted figure. The edge is in the timing: +0.54% from the announcement to the ex-day, -0.72% in the 40 days after. Costs are not in the paper. Next: the card, one point at a time |
+| 2026-12-01 | The card's lags decided: 3, 6, 9 and 12 months for every payer ("Keep 3, 6, 9, 12 for all"). Read-only count on B on the user's go-ahead, 14 seconds, who is held and no return: four fifths of the predicted basket changes each month. At the pipeline's 1 bp a trade that costs 2.97 bp a month (0.36% a year) for the two baskets together and 1.71 bp a month (0.21% a year) for the predicted basket alone: a fifth of what a run can find. At about 5 bp a trade the cost is the size of what a run can find. Next: the level a result has to pass, then the rule it is read by |
+| 2026-12-01 | The card confirmed and the reading rule adopted by the user, before any result was read: the level stays 10% ("Keep 10%"), and a finding passes and is above zero in each half of the sessions ("Pass + both halves"); no pass reads "no edge above" what the run could see, with the paper's size beside it. The code for the one run built and tested on the laptop (`atp research event-test --run`, 152 tests on a made-up market): it runs the confirmed card at the card's own settings and refuses anything else, and a rehearsal is a placebo that reads no result of the idea. Next: the commit, the merge, a rehearsal on B on a placebo, then the one run, each on the user's word |

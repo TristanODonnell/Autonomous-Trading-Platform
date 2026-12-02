@@ -27,7 +27,11 @@ payer. Each month still splits the same payers into two baskets of about the sam
 sizes, and no name's months are its own. If dividends do move prices in their month,
 both placebo baskets hold the same share of names truly in theirs, so the placebo's gap
 is still luck alone. A known drift planted on a placebo's first basket has to be found
-as often as the arithmetic of the reach says (``planted_check``).
+as often as the arithmetic of the reach says (``planted_check``). A run is rehearsed on
+one placebo of its own (``one_placebo``): the same bars, and no result of the idea.
+
+**What holding the gap costs** follows from who is held alone: the part of each basket
+that is traded at a month's turn (``traded_at_turns``), times the cost of a trade.
 """
 
 from __future__ import annotations
@@ -58,6 +62,8 @@ from .predicted_month import PredictedMonths
 MIN_BASKET = 20
 # The stream of the seed the placebos are drawn from.
 _PLACEBO_STREAM = 2
+# The stream of the one placebo a run is rehearsed on: not one of the planted check's.
+_REHEARSAL_STREAM = 3
 
 
 @dataclass(frozen=True)
@@ -196,6 +202,38 @@ def month_books(found: PredictedMonths, returns: Returns) -> Books:
     )
 
 
+def traded_at_turns(books: Books, session_month: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The part of each basket traded at every turn between two held months next to
+    each other: ``(predicted, others)``, one number a turn.
+
+    A basket holds its names at the same weight. The part traded is the sum over the
+    names of how far each weight moves: 2.0 is a basket sold whole and bought whole,
+    1.0 one that keeps half of its names and its size. Times the cost of a trade one
+    way, that is what the turn costs, as a share of the basket's worth. A turn with an
+    empty basket on either side is NaN; two held months with a month between them are
+    not a turn."""
+
+    def weights(held: np.ndarray) -> np.ndarray | None:
+        names = int(held.sum())
+        return None if names == 0 else held / names
+
+    def moved(before: np.ndarray | None, after: np.ndarray | None) -> float:
+        if before is None or after is None:
+            return float("nan")
+        return float(np.abs(after - before).sum())
+
+    firsts = np.searchsorted(session_month, books.months, side="left")
+    on_parts: list[float] = []
+    off_parts: list[float] = []
+    for index in range(1, len(books.months)):
+        if books.months[index] != books.months[index - 1] + 1:
+            continue
+        before, after = int(firsts[index - 1]), int(firsts[index])
+        on_parts.append(moved(weights(books.on[before]), weights(books.on[after])))
+        off_parts.append(moved(weights(books.off[before]), weights(books.off[after])))
+    return np.array(on_parts), np.array(off_parts)
+
+
 @dataclass(frozen=True)
 class Gap:
     """One number a session; NaN where the day is not counted."""
@@ -297,6 +335,12 @@ def placebo_of(found: PredictedMonths, rng: np.random.Generator) -> PredictedMon
     predicted = found.predicted.copy()
     predicted[:, ever] = moved_to_other_names(found.predicted[:, ever], rng)
     return replace(found, predicted=predicted)
+
+
+def one_placebo(found: PredictedMonths, *, seed: int) -> PredictedMonths:
+    """The one placebo a run is rehearsed on (``month_run.py``): drawn from a stream of
+    the seed that the planted check's placebos are not."""
+    return placebo_of(found, np.random.default_rng([seed, _REHEARSAL_STREAM]))
 
 
 @dataclass(frozen=True)

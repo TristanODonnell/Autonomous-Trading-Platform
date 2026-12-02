@@ -1147,7 +1147,8 @@ def _register_event_test(subparsers) -> None:
     parser = subparsers.add_parser(
         "event-test",
         help=(
-            "Work out what a run of a declared idea could see on its dates (no holdout day is read)"
+            "Work out what a run of a declared idea could see on its dates, or run it "
+            "once (no holdout day is read)"
         ),
     )
     parser.add_argument("--idea", default="dividend_month")
@@ -1177,6 +1178,22 @@ def _register_event_test(subparsers) -> None:
         help="With --reach: plant a known drift on this many placebos and count how often it is found",
     )
     parser.add_argument(
+        "--run",
+        action="store_true",
+        help=(
+            "Run the idea once, on its confirmed card and at the card's own settings, "
+            "and read its result by the adopted rule"
+        ),
+    )
+    parser.add_argument(
+        "--placebo",
+        action="store_true",
+        help=(
+            "With --run: a rehearsal. Every payer's predicted months are handed to "
+            "another payer, and no result of the idea is read"
+        ),
+    )
+    parser.add_argument(
         "--flips", type=int, default=None, help="Rehearsal only: fewer draws of luck than declared"
     )
     parser.add_argument("--seed", type=int, default=None, help="Rehearsal only: another seed")
@@ -1186,13 +1203,14 @@ def _register_event_test(subparsers) -> None:
 
 
 def handle_event_test(args: argparse.Namespace) -> int:
-    """Work out what a run of an idea could see; with ``--describe``, print its card."""
+    """Work out what a run of an idea could see (``--reach``), or run it once
+    (``--run``); with ``--describe``, print its card."""
     import sys
 
     from autonomous_trading_platform.research.event_test.ideas import (
-        MEASURED_ONLY,
         idea_named,
         render_idea,
+        why_not_run,
     )
 
     try:
@@ -1210,42 +1228,70 @@ def handle_event_test(args: argparse.Namespace) -> int:
     if not args.daily_history or not args.dividend_dates:
         print_error("--daily-history and --dividend-dates are needed to read an idea's dates")
         return 2
-    if not args.reach:
-        # An idea is run once, after its card and the rule its result is read by are
-        # confirmed. Until then the one thing done on the data is the reach.
+    if args.reach == args.run:
+        # Nothing is read without saying which: the reach reads out no result of the
+        # idea, and the run is its one reading.
         print_error(
-            f"idea {idea.name} is declared to be measured, not yet to be run: --reach "
-            "works out what a run could see and reads out no result"
-            if idea.name in MEASURED_ONLY
-            else f"no run is built for idea {idea.name}: --reach works out what one could see"
+            "say one of --reach (what a run could see; no result of the idea is read "
+            "out) and --run (the idea's one run)"
         )
         return 2
     if args.plants < 0:
         print_error("--plants is not negative")
         return 2
+    if args.placebo and not args.run:
+        print_error("--placebo goes with --run: it is a rehearsal of the run")
+        return 2
+    if args.run and args.plants:
+        print_error("--plants goes with --reach")
+        return 2
+    if args.run and not args.placebo:
+        # The idea's one run: the confirmed card, at the card's own settings. Its edge
+        # is the same at any draws and seed, so a run at others would read its result.
+        refused = why_not_run(idea)
+        if refused is None and (args.flips is not None or args.seed is not None):
+            refused = (
+                f"idea {idea.name} is run at its card's own draws and seed: --flips and "
+                "--seed go with --reach, or with --run --placebo"
+            )
+        if refused is not None:
+            print_error(refused)
+            return 2
 
     def say(message: str) -> None:
         print(message, file=sys.stderr, flush=True)
 
     from autonomous_trading_platform.application.services.event_test_service import (
         event_test_source,
+        run_event_idea,
         run_event_reach,
     )
     from autonomous_trading_platform.research.event_test.month_reach import render_month_reach
+    from autonomous_trading_platform.research.event_test.month_run import render_month_run
 
     session = get_session()
     try:
         source = event_test_source(
             session, daily_history=args.daily_history, dividend_dates=args.dividend_dates
         )
-        report = run_event_reach(
-            source,
-            idea=idea,
-            plants=args.plants,
-            flips=args.flips,
-            seed=args.seed,
-            progress=say,
-        )
+        if args.run:
+            report = run_event_idea(
+                source,
+                idea=idea,
+                placebo=args.placebo,
+                flips=args.flips,
+                seed=args.seed,
+                progress=say,
+            )
+        else:
+            report = run_event_reach(
+                source,
+                idea=idea,
+                plants=args.plants,
+                flips=args.flips,
+                seed=args.seed,
+                progress=say,
+            )
     except (RuntimeError, ValueError, LookupError, OSError) as exc:
         # The loaders' own errors (a version not registered, a file that does not
         # match its hash) and the test's: say why, report nothing.
@@ -1258,7 +1304,7 @@ def handle_event_test(args: argparse.Namespace) -> int:
     if args.format == "json":
         print_json(report)
     else:
-        print(render_month_reach(report))
+        print(render_month_run(report) if args.run else render_month_reach(report))
     return 0
 
 

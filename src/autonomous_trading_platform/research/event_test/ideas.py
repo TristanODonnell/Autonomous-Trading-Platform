@@ -7,13 +7,32 @@ is over every field, so a card changed after its result was seen has another has
 - **Measured only** (``MEASURED_ONLY``): what a run could see is worked out (``--reach``:
   no edge and no p-value read out), and a run is refused. An idea is declared to be run
   once the user has confirmed its card and the rule its result is read by.
+- **Confirmed** (``CONFIRMED``): the hash of the card as the user confirmed it. An idea
+  is run on that card alone (``why_not_run``): a card changed afterwards has another
+  hash, and is refused until it is confirmed again, as another look.
 
 **The dividend month** (direction board, idea 2; the user's choice 2026-12-01, "The
 published rule"). A stock is held "on" for the calendar month a dividend is predicted
 in from its own past payments, and is compared with the other dividend payers that
 month. Not chosen: the days before the predicted date (a variant of our own, with more
-to choose), and both together. The lags are the rule as summaries of the paper give it:
-the card is checked against the paper itself before it is confirmed.
+to choose), and both together.
+
+The card was checked against the paper itself (read in full, 2026-12-01) and confirmed
+by the user that day, before any result of the idea was read:
+
+- **The lags** ("Keep 3, 6, 9, 12 for all"). The paper sets them by how often a company
+  pays, and uses 3, 6, 9 and 12 months for "a dividend of unknown frequency" (p. 644).
+  The dividend dates here carry no such code, so every one of them is that case.
+- **The level** ("Keep 10%"): one cell, a tenth of passes allowed to be luck.
+- **Kept as they were, said to the user with the reason.** At least 20 names a basket
+  (it decides nothing on the index: the smallest basket held had 83). A payer's twelve
+  months end two back, where the paper's end one back: the month before is not over
+  when the baskets are decided. Monthly payers, REITs and members incorporated abroad
+  are held, where the paper leaves them out: the test is of the index as it is.
+- **The rule its result is read by** ("Pass + both halves"): ``reading.py``.
+
+What a run could see was worked out for this card (2026-12-01, the hash below): an
+edge of 0.156% a month is found four times in five.
 """
 
 from __future__ import annotations
@@ -61,6 +80,8 @@ class Idea:
             "lags": list(self.lags),
             "hash": self.content_hash(),
             "measured_only": self.name in MEASURED_ONLY,
+            # The card the user confirmed, and not one changed since.
+            "confirmed": CONFIRMED.get(self.name) == self.content_hash(),
         }
 
 
@@ -82,8 +103,30 @@ DIVIDEND_MONTH = Idea(
 
 IDEAS: dict[str, Idea] = {DIVIDEND_MONTH.name: DIVIDEND_MONTH}
 
-# Ideas whose reach is worked out and whose run is refused (module docstring).
-MEASURED_ONLY: frozenset[str] = frozenset({DIVIDEND_MONTH.name})
+# Ideas whose reach is worked out and whose run is refused (module docstring). None
+# now: the dividend month's card and reading rule were confirmed on 2026-12-01.
+MEASURED_ONLY: frozenset[str] = frozenset()
+
+# The hash of each card as the user confirmed it (module docstring). The dividend
+# month's is the card its reach was worked out for on 2026-12-01.
+CONFIRMED: dict[str, str] = {
+    DIVIDEND_MONTH.name: "5570627e393906dfabbbc4ebd6eadcf818e70caab3722d621d34cfeb1be523ac",
+}
+
+
+def why_not_run(idea: Idea) -> str | None:
+    """Why ``idea`` may not be run; None when it may: the card the user confirmed."""
+    if idea.name in MEASURED_ONLY:
+        return f"idea {idea.name} is declared to be measured, not yet to be run"
+    confirmed = CONFIRMED.get(idea.name)
+    if confirmed is None:
+        return f"idea {idea.name} has no confirmed card: it is not run"
+    if confirmed != idea.content_hash():
+        return (
+            f"idea {idea.name} is not the card that was confirmed "
+            f"({idea.content_hash()[:12]}, confirmed {confirmed[:12]}): it is not run"
+        )
+    return None
 
 
 def idea_named(name: str) -> Idea:
@@ -113,4 +156,8 @@ def render_idea(described: dict[str, Any]) -> str:
     ]
     if described["measured_only"]:
         lines.append("  Declared to be measured, not yet to be run.")
+    elif described["confirmed"]:
+        lines.append("  Confirmed by the user: declared to be run once, on this card.")
+    else:
+        lines.append("  Not the card that was confirmed: not to be run.")
     return "\n".join(lines)

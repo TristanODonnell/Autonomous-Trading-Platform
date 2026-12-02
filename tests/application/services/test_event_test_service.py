@@ -1,5 +1,6 @@
-"""run_event_reach: what a run of the dividend month could see on a daily history and
-its dividend dates, end to end on a made-up market."""
+"""run_event_reach and run_event_idea: what a run of the dividend month could see on a
+daily history and its dividend dates, and the run itself, end to end on a made-up
+market."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ from autonomous_trading_platform.application.services.dividend_dates_loader impo
 from autonomous_trading_platform.application.services.event_test_service import (
     EventTestError,
     EventTestSource,
+    run_event_idea,
     run_event_reach,
 )
 from autonomous_trading_platform.application.services.history_screen_service import (
@@ -28,6 +30,11 @@ from autonomous_trading_platform.research.event_test.ideas import DIVIDEND_MONTH
 from autonomous_trading_platform.research.event_test.month_reach import (
     READ_OUT_NOWHERE,
     render_month_reach,
+)
+from autonomous_trading_platform.research.event_test.month_run import (
+    A_PLACEBO,
+    THE_RUN,
+    render_month_run,
 )
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
 from autonomous_trading_platform.research.signal_screen.history import LeftOut
@@ -299,3 +306,85 @@ def test_a_history_with_no_session_or_a_slip_in_the_list_is_refused():
     saturday = LeftOut("C0N00", date(2018, 3, 3), date(2018, 3, 3), "not a session")
     with pytest.raises(EventTestError, match="no\\s+session of the history is in that"):
         _reach(left_out=(saturday,))
+
+
+# --------------------------------------------------------------------- the one run
+
+
+def _run(source: EventTestSource | None = None, **more: Any) -> dict[str, Any]:
+    settings = {"idea": DIVIDEND_MONTH, "failures": {}, "left_out": (), **more}
+    return run_event_idea(source or _source(), **settings)
+
+
+@pytest.fixture(scope="module")
+def run() -> dict[str, Any]:
+    said: list[str] = []
+    # The same made-up market as the reach above: 5 bp a session in the dividend month.
+    report = _run(_source(price_frame(seed=3, drift=0.0005)), progress=said.append)
+    report["said"] = said
+    return report
+
+
+def test_the_run_finds_the_dividend_month_of_the_made_up_market(run):
+    assert run["of"] == THE_RUN and run["settings"]["rehearsal"] is False
+    assert run["idea"]["confirmed"] is True
+    result = run["result"]
+    assert result["edge"]["bp_a_session"] == pytest.approx(5.0, abs=2.0)
+    assert result["p_value"] < 0.001
+    assert run["reading"]["key"] == "finding_above_cost"
+    assert run["reading"]["halves_above_zero"] == {"first_half": True, "second_half": True}
+    # The predicted cycle is replaced whole each month, and one of the two others stays.
+    assert run["cost"]["traded_a_turn"] == {"predicted": 2.0, "others": 1.0, "both": 3.0}
+    assert run["cost"]["turns"] == HELD_MONTHS - 1
+    assert "each name's sensitivity to the market" in run["said"]
+    assert run["said"][-1] == "the gap and its luck"
+    text = render_month_run(run)
+    assert text.splitlines()[0].startswith("The one run of dividend_month")
+    assert "  a finding: " in text
+
+
+def test_the_run_is_laid_out_and_sourced_as_the_reach_is(run):
+    """The same months, baskets and luck as the reach at the card's own settings, and
+    the same account of what was read."""
+    reach = _reach(_source(price_frame(seed=3, drift=0.0005)), flips=None)
+    for part in ("months", "sessions", "baskets", "luck", "reach", "source"):
+        assert run[part] == reach[part], part
+    assert run["months"]["held"] == HELD_MONTHS
+    assert run["source"]["holdings"]["held"] == HELD_MONTHS * PAYERS
+
+
+def test_a_rehearsal_of_the_run_is_on_a_placebo_and_reads_no_result_of_the_idea(run):
+    said: list[str] = []
+    report = _run(
+        _source(price_frame(seed=3, drift=0.0005)), placebo=True, flips=500, progress=said.append
+    )
+    assert report["of"] == A_PLACEBO
+    assert report["settings"]["placebo"] is True and report["settings"]["rehearsal"] is True
+    assert said[-1] == "the placebo's gap and its luck"
+    assert report["months"] == run["months"] and report["baskets"] == run["baskets"]
+    assert report["source"] == run["source"]
+    # The made-up market pays 5 bp in the dividend month; the placebo shows luck.
+    assert abs(report["result"]["edge"]["bp_a_session"]) < 2.5
+    assert render_month_run(report).startswith("A rehearsal of the run of dividend_month")
+
+
+def test_the_one_run_is_refused_before_anything_is_loaded():
+    """A source that cannot be read at all: the refusal comes first."""
+    nothing: Any = object()
+    for other in ({"flips": 500}, {"seed": 7}):
+        with pytest.raises(EventTestError, match="run at its card's own draws and seed"):
+            _run(nothing, **other)
+    with pytest.raises(EventTestError, match="is not the card that was confirmed"):
+        _run(nothing, idea=replace(DIVIDEND_MONTH, lags=(3, 6)))
+    with pytest.raises(EventTestError, match="has no confirmed card"):
+        _run(nothing, idea=replace(DIVIDEND_MONTH, name="another"))
+    # The card's own settings, said out loud, are not another look: it goes on to load.
+    with pytest.raises(AttributeError):
+        _run(nothing, flips=DIVIDEND_MONTH.flips, seed=DIVIDEND_MONTH.seed)
+
+
+def test_the_run_reads_nothing_from_the_holdout_and_no_dates_of_another_history():
+    with pytest.raises(HistoryScreenError, match=f"nothing from {HOLDOUT_START} on may be read"):
+        _run(_source(last_day=HOLDOUT_START))
+    with pytest.raises(EventTestError, match="were read from daily history daily_history_old"):
+        _run(_source(read_from=("daily_history_old", "c" * 64)), placebo=True)
