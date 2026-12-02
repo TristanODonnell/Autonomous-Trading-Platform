@@ -10,7 +10,8 @@ the two baskets costs, and the reading of it all (``reading.py``).
   rehearse" on other settings would read the idea's result. Other settings, and a card
   that is not the one confirmed, are refused.
 - **A rehearsal is a placebo** (``placebo=True``): every payer's predicted months handed
-  to another payer (``gap.placebo_of``). The whole path runs on the same bars, and what
+  to another payer (``gap.placebo_of``; for the earnings month, every regular
+  announcer's to another). The whole path runs on the same bars, and what
   comes out is luck by construction: it says nothing of the idea, and its report says
   that it is a placebo. Any settings may be rehearsed on.
 - **The halves** are the sessions counted, cut in two in order (``history.halves``).
@@ -40,7 +41,7 @@ from .gap import (
     one_placebo,
     traded_at_turns,
 )
-from .ideas import Idea, why_not_run
+from .ideas import DIVIDENDS, WORDS, Idea, Words, why_not_run, words_of
 from .month_reach import (
     held_and_counted,
     held_lines,
@@ -54,10 +55,18 @@ from .predicted_month import PredictedMonths
 from .reading import NOT_IN_THE_COST, ONE_WAY_COST, PUBLISHED, read_month_result, reading_lines
 
 THE_RUN = "the idea's one run"
-A_PLACEBO = (
-    "a placebo: every payer's predicted months handed to another payer. Not the idea's "
-    "result: what it shows is luck"
-)
+
+
+def placebo_said(words: Words) -> str:
+    """What a rehearsal's report says it is of."""
+    return (
+        f"a placebo: every {words.one}'s predicted months handed to another {words.one}. "
+        "Not the idea's result: what it shows is luck"
+    )
+
+
+# The dividend month's, as its rehearsals said it.
+A_PLACEBO = placebo_said(WORDS[DIVIDENDS])
 
 
 def _mean(values: np.ndarray) -> float | None:
@@ -173,7 +182,7 @@ def run_month_idea(
     )
     return {
         "idea": idea.describe(),
-        "of": A_PLACEBO if placebo else THE_RUN,
+        "of": placebo_said(WORDS[idea.events]) if placebo else THE_RUN,
         "settings": {
             "flips": draws,
             "seed": stream,
@@ -196,10 +205,12 @@ def render_month_run(report: Mapping[str, Any]) -> str:
     idea, settings = report["idea"], report["settings"]
     luck, result, cost = report["luck"], report["result"], report["cost"]
     card = idea["hash"][:12]
+    words = words_of(idea)
     if settings["placebo"]:
         lines = [
             f"A rehearsal of the run of {idea['name']} on a placebo (card {card})",
-            "  Every payer's predicted months are handed to another payer: what is read",
+            f"  Every {words.one}'s predicted months are handed to another {words.one}: "
+            "what is read",
             "  below is luck, and no result of the idea.",
         ]
         if settings["rehearsal"]:
@@ -214,10 +225,10 @@ def render_month_run(report: Mapping[str, Any]) -> str:
         return "\n".join(lines)
 
     lines += [
-        "The gap, the predicted basket less the other payers, net of the market:",
+        f"The gap, the predicted basket less {words.others}, net of the market:",
         size_line("the edge", result["edge"]),
         size_line("the predicted basket alone", result["baskets"]["predicted"]),
-        size_line("the other payers alone", result["baskets"]["others"]),
+        size_line(f"{words.others} alone", result["baskets"]["others"]),
         f"  against luck: p = {result['p_value']:.4f} (one-sided: a predicted month is "
         "declared to do better)",
     ]

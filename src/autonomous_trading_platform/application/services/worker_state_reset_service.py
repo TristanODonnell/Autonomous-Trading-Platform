@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.contracts.runtime.daily_history import DAILY_HISTORY_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.dividend_dates import DIVIDEND_DATES_LIFECYCLE
+from autonomous_trading_platform.contracts.runtime.earnings_dates import EARNINGS_DATES_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.research_window_dataset import (
     RESEARCH_WINDOW_LIFECYCLE,
 )
@@ -55,12 +56,16 @@ RESETTABLE_APP_ENVS = frozenset({"backtest", "dev", "test"})
 # A dividend dates table is another: an event test names the dates it ran on by version
 # id, and the provider's records can be amended, so a second build is not promised to
 # give the same dates.
+#
+# An earnings dates table is another, for the same reason: the SEC's list of tickers is
+# of the day it is asked for, and hundreds of requests are made of a public service.
 BUILT_RESEARCH_LIFECYCLES = frozenset(
     {
         RESEARCH_WINDOW_LIFECYCLE,
         UNIVERSE_TIMELINE_LIFECYCLE,
         DAILY_HISTORY_LIFECYCLE,
         DIVIDEND_DATES_LIFECYCLE,
+        EARNINGS_DATES_LIFECYCLE,
     }
 )
 

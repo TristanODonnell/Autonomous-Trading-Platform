@@ -1164,6 +1164,11 @@ def _register_event_test(subparsers) -> None:
         help="A dividend dates version, built from that daily history",
     )
     parser.add_argument(
+        "--earnings-dates",
+        default=None,
+        help="An earnings dates version, built from that daily history",
+    )
+    parser.add_argument(
         "--reach",
         action="store_true",
         help=(
@@ -1189,8 +1194,8 @@ def _register_event_test(subparsers) -> None:
         "--placebo",
         action="store_true",
         help=(
-            "With --run: a rehearsal. Every payer's predicted months are handed to "
-            "another payer, and no result of the idea is read"
+            "With --run: a rehearsal. Every counted name's predicted months are handed "
+            "to another, and no result of the idea is read"
         ),
     )
     parser.add_argument(
@@ -1208,6 +1213,7 @@ def handle_event_test(args: argparse.Namespace) -> int:
     import sys
 
     from autonomous_trading_platform.research.event_test.ideas import (
+        EARNINGS,
         idea_named,
         render_idea,
         why_not_run,
@@ -1225,8 +1231,18 @@ def handle_event_test(args: argparse.Namespace) -> int:
         else:
             print(render_idea(described))
         return 0
-    if not args.daily_history or not args.dividend_dates:
-        print_error("--daily-history and --dividend-dates are needed to read an idea's dates")
+    # The idea's card names the kind of dates it reads; the other kind is not taken.
+    wanted, other = (
+        ("--earnings-dates", "--dividend-dates")
+        if idea.events == EARNINGS
+        else ("--dividend-dates", "--earnings-dates")
+    )
+    dates = args.earnings_dates if idea.events == EARNINGS else args.dividend_dates
+    if not args.daily_history or not dates:
+        print_error(f"--daily-history and {wanted} are needed to read an idea's dates")
+        return 2
+    if args.dividend_dates and args.earnings_dates:
+        print_error(f"idea {idea.name} reads {wanted}: {other} is not read with it")
         return 2
     if args.reach == args.run:
         # Nothing is read without saying which: the reach reads out no result of the
@@ -1272,7 +1288,10 @@ def handle_event_test(args: argparse.Namespace) -> int:
     session = get_session()
     try:
         source = event_test_source(
-            session, daily_history=args.daily_history, dividend_dates=args.dividend_dates
+            session,
+            daily_history=args.daily_history,
+            dividend_dates=None if idea.events == EARNINGS else dates,
+            earnings_dates=dates if idea.events == EARNINGS else None,
         )
         if args.run:
             report = run_event_idea(

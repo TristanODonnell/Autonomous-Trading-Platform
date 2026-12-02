@@ -158,6 +158,30 @@ def register(subparsers) -> None:
     dividends.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     dividends.set_defaults(func=handle_build_dividend_dates)
 
+    earnings = sub.add_parser(
+        "build-earnings-dates",
+        help=(
+            "Read the results announcements of a daily history's tickers from the SEC's "
+            "public filing lists into one versioned dataset, with a report of what was "
+            "matched. Needs SEC_USER_AGENT. Nothing from the holdout is read."
+        ),
+    )
+    earnings.add_argument(
+        "--daily-history", required=True, help="The daily history's dataset version id."
+    )
+    earnings_mode = earnings.add_mutually_exclusive_group(required=True)
+    earnings_mode.add_argument(
+        "--plan", action="store_true", help="Count the tickers; ask the SEC nothing."
+    )
+    earnings_mode.add_argument(
+        "--enforce", action="store_true", help="Ask for the filing lists, read the dates, register."
+    )
+    earnings.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    earnings.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    earnings.set_defaults(func=handle_build_earnings_dates)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -293,6 +317,37 @@ def handle_build_dividend_dates(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Dividend dates not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_earnings_dates(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.earnings_dates_service import (
+        EarningsDatesService,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    print_header(f"Earnings dates of {args.daily_history}")
+    with session_scope() as session:
+        result = EarningsDatesService(session, base_path=args.data_root).build(
+            daily_history=args.daily_history,
+            now_utc=datetime.now(UTC),
+            plan_only=args.plan,
+            progress=say,
+        )
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Earnings dates not built: " + "; ".join(result.errors))
         return 1
     return 0
 

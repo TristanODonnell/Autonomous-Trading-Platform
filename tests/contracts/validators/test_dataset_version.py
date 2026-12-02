@@ -18,6 +18,7 @@ from autonomous_trading_platform.storage.parquet.datasets import (
     ADJUSTED_BARS_DATASET,
     CORPORATE_ACTIONS_DATASET,
     DIVIDEND_DATES_DATASET,
+    EARNINGS_DATES_DATASET,
     RAW_BARS_DATASET,
     UNIVERSE_TIMELINE_DATASET,
 )
@@ -68,6 +69,15 @@ def test_the_dividend_dates_table_is_a_known_dataset_at_its_own_schema_version()
     key = DIVIDEND_DATES_DATASET.dataset_key
     assert SUPPORTED_SCHEMA_VERSIONS[key] == {DIVIDEND_DATES_DATASET.schema_version}
     known = _version(dataset_name=key, schema_version=DIVIDEND_DATES_DATASET.schema_version)
+    assert _codes(known) == []
+    other = _version(dataset_name=key, schema_version="9.9.9")
+    assert _codes(other) == ["SCHEMA_VERSION_SUPPORTED_FOR_DATASET"]
+
+
+def test_the_earnings_dates_table_is_a_known_dataset_at_its_own_schema_version() -> None:
+    key = EARNINGS_DATES_DATASET.dataset_key
+    assert SUPPORTED_SCHEMA_VERSIONS[key] == {EARNINGS_DATES_DATASET.schema_version}
+    known = _version(dataset_name=key, schema_version=EARNINGS_DATES_DATASET.schema_version)
     assert _codes(known) == []
     other = _version(dataset_name=key, schema_version="9.9.9")
     assert _codes(other) == ["SCHEMA_VERSION_SUPPORTED_FOR_DATASET"]

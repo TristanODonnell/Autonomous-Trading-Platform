@@ -15,6 +15,7 @@ import pytest
 from autonomous_trading_platform.application.services import event_test_service as service
 from autonomous_trading_platform.application.services.daily_history_loader import DailyHistory
 from autonomous_trading_platform.application.services.dividend_dates_loader import DividendDates
+from autonomous_trading_platform.application.services.earnings_dates_loader import EarningsDates
 from autonomous_trading_platform.application.services.event_test_service import (
     EventTestError,
     EventTestSource,
@@ -26,7 +27,11 @@ from autonomous_trading_platform.application.services.history_screen_service imp
     HistoryScreenSource,
 )
 from autonomous_trading_platform.research.event_test.gap import month_books
-from autonomous_trading_platform.research.event_test.ideas import DIVIDEND_MONTH
+from autonomous_trading_platform.research.event_test.ideas import (
+    DIVIDEND_MONTH,
+    EARNINGS,
+    EARNINGS_MONTH,
+)
 from autonomous_trading_platform.research.event_test.month_reach import (
     READ_OUT_NOWHERE,
     render_month_reach,
@@ -36,6 +41,7 @@ from autonomous_trading_platform.research.event_test.month_run import (
     THE_RUN,
     render_month_run,
 )
+from autonomous_trading_platform.research.event_test.reading import PUBLISHED
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
 from autonomous_trading_platform.research.signal_screen.history import LeftOut
 from autonomous_trading_platform.research.signal_screen.sensitivity import WINDOW
@@ -388,3 +394,116 @@ def test_the_run_reads_nothing_from_the_holdout_and_no_dates_of_another_history(
         _run(_source(last_day=HOLDOUT_START))
     with pytest.raises(EventTestError, match="were read from daily history daily_history_old"):
         _run(_source(read_from=("daily_history_old", "c" * 64)), placebo=True)
+
+
+# --------------------------------------------------------------------- the earnings month
+
+
+def _earnings_source(
+    frame: pd.DataFrame | None = None, dates: pd.DataFrame | None = None
+) -> EventTestSource:
+    """The made-up market read as an earnings month's: every name of a cycle announces
+    on the tenth session of its months, four times in any twelve."""
+    announced = dividend_dates()[["symbol", "session"]] if dates is None else dates
+    return replace(
+        _source(frame),
+        dates=EarningsDates(
+            dataset_version_id="earnings_dates_test",
+            content_hash="e" * 64,
+            daily_history=HISTORY,
+            daily_history_content_hash="c" * 64,
+            frame=announced,
+        ),
+        events=EARNINGS,
+    )
+
+
+def test_what_a_run_of_the_earnings_month_could_see_is_worked_out_on_its_dates():
+    report = _reach(_earnings_source(price_frame(seed=3, drift=0.0005)), idea=EARNINGS_MONTH)
+    # A year before is the same cycle: the months and the baskets are the market's.
+    assert report["months"]["held"] == HELD_MONTHS
+    assert report["baskets"]["predicted"]["middle"] == float(A_CYCLE)
+    assert report["baskets"]["others"]["middle"] == float(2 * A_CYCLE)
+    assert report["idea"]["name"] == "earnings_month" and report["idea"]["measured_only"] is True
+    source = report["source"]
+    assert "dividend_dates" not in source
+    assert source["earnings_dates"] == {
+        "dataset_version": "earnings_dates_test",
+        "content_hash": "e" * 64,
+        "rows": len(dividend_dates()),
+        "name_months_announced": len(dividend_dates()),
+    }
+    assert not _keys(report) & set(READ_OUT_NOWHERE)
+    text = render_month_reach(report)
+    assert text.startswith("What a run of earnings_month could see")
+    assert ("results expected 30 (30 to 30); the other regular announcers 60 (60 to 60)") in text
+    assert "dividend" not in text and "payer" not in text
+
+
+def test_a_company_that_announces_a_fifth_time_is_not_held_while_its_year_holds_it():
+    extra = pd.DataFrame(
+        [(SYMBOLS[0], SESSIONS[first_session(20) + 3])], columns=["symbol", "session"]
+    )
+    dates = pd.concat([dividend_dates()[["symbol", "session"]], extra], ignore_index=True)
+    laid = _lay_out(_earnings_source(dates=dates), idea=EARNINGS_MONTH)
+    books = month_books(laid.found, laid.returns)
+    held = books.on | books.off
+    # Month 20's fifth is in the twelve months of months 22 to 33.
+    assert not held[first_session(22) : first_session(34), 0].any()
+    assert held[first_session(21) - 1, 0] and held[first_session(34), 0]
+    assert held[first_session(25), 1]
+
+
+def test_the_earnings_month_is_rehearsed_on_a_placebo_and_its_run_is_refused():
+    source = _earnings_source(price_frame(seed=3, drift=0.0005))
+    with pytest.raises(EventTestError, match="declared to be measured, not yet to be run"):
+        _run(source, idea=EARNINGS_MONTH)
+    report = _run(source, idea=EARNINGS_MONTH, placebo=True, flips=500)
+    assert report["of"] != A_PLACEBO and report["of"].startswith(
+        "a placebo: every regular announcer's predicted months handed to another regular"
+    )
+    assert abs(report["result"]["edge"]["bp_a_session"]) < 2.5
+    # The paper's size is beside the reading: its own two figures.
+    assert (
+        report["reading"]["beside_the_paper"]["pct_a_month"]
+        == (PUBLISHED["earnings_month"]["pct_a_month"])
+    )
+    text = render_month_run(report)
+    assert text.startswith("A rehearsal of the run of earnings_month on a placebo")
+    assert "Every regular announcer's predicted months are handed to another" in text
+    assert "less the other regular announcers, net of the market" in text
+    assert "payer" not in text and "dividend" not in text
+
+
+def test_an_idea_is_laid_out_on_the_kind_of_dates_its_card_names():
+    with pytest.raises(
+        EventTestError,
+        match="earnings_month reads earnings dates; it was pointed at dividend dates",
+    ):
+        _reach(_source(), idea=EARNINGS_MONTH)
+    with pytest.raises(
+        EventTestError,
+        match="dividend_month reads dividend dates; it was pointed at earnings dates",
+    ):
+        _reach(_earnings_source())
+    with pytest.raises(EventTestError, match="reads 'filings' dates; there are none"):
+        _reach(_source(), idea=replace(DIVIDEND_MONTH, events="filings"))
+    # The dividend rule reads no exact count and no month before: a card that sets one
+    # would say what is not done.
+    for more in ({"exactly": 4}, {"not_month_before": True}):
+        with pytest.raises(EventTestError, match="the dividend rule reads neither"):
+            _reach(_source(), idea=replace(DIVIDEND_MONTH, **more))
+    # Earnings dates laid on another history are refused as dividend dates are.
+    other = replace(
+        _earnings_source(),
+        dates=replace(_earnings_source().dates, daily_history="daily_history_old"),
+    )
+    with pytest.raises(EventTestError, match="earnings dates earnings_dates_test were read from"):
+        _reach(other, idea=EARNINGS_MONTH)
+
+
+def test_one_dates_table_is_named_to_load_and_not_both():
+    nothing: Any = object()
+    for given in ({}, {"dividend_dates": "a", "earnings_dates": "b"}):
+        with pytest.raises(EventTestError, match="reads one dates table"):
+            service.event_test_source(nothing, daily_history=HISTORY, **given)

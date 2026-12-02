@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import fields, replace
+import hashlib
+import json
+from dataclasses import asdict, fields, replace
 
 import pytest
 
@@ -11,6 +13,7 @@ from autonomous_trading_platform.research.event_test.gap import MIN_BASKET
 from autonomous_trading_platform.research.event_test.ideas import (
     CONFIRMED,
     DIVIDEND_MONTH,
+    EARNINGS_MONTH,
     IDEAS,
     MEASURED_ONLY,
     idea_named,
@@ -21,8 +24,11 @@ from autonomous_trading_platform.research.event_test.ideas import (
 
 def test_the_dividend_month_is_declared_as_the_published_rule():
     idea = idea_named("dividend_month")
-    assert idea is DIVIDEND_MONTH and {"dividend_month": idea} == IDEAS
+    assert idea is DIVIDEND_MONTH
+    assert {"dividend_month": idea, "earnings_month": EARNINGS_MONTH} == IDEAS
     assert (idea.lags, idea.payer_months, idea.min_basket) == ((3, 6, 9, 12), 12, MIN_BASKET)
+    # It reads the dividend dates, and uses neither of the rule's later options.
+    assert (idea.events, idea.exactly, idea.not_month_before) == ("dividends", None, False)
     # One cell, read on the return net of each name's market sensitivity.
     assert (idea.returns, idea.cells, idea.q) == ("residual", 1, 0.10)
     assert "Hartzmark and Solomon" in idea.published
@@ -31,7 +37,7 @@ def test_the_dividend_month_is_declared_as_the_published_rule():
 def test_the_card_is_the_one_the_user_confirmed_and_is_declared_to_be_run():
     """Confirmed on 2026-12-01 with the rule its result is read by: the card what a run
     could see was worked out for, to the letter."""
-    assert frozenset() == MEASURED_ONLY
+    assert "dividend_month" not in MEASURED_ONLY
     assert CONFIRMED == {
         "dividend_month": "5570627e393906dfabbbc4ebd6eadcf818e70caab3722d621d34cfeb1be523ac"
     }
@@ -74,11 +80,57 @@ def test_the_hash_covers_every_field_of_the_card():
         "q": 0.05,
         "flips": 100,
         "seed": 1,
+        "events": "earnings",
+        "exactly": 4,
+        "not_month_before": True,
     }
     # Every field of the card is in the list above: a field added later has to be too.
     assert set(other) == {field.name for field in fields(DIVIDEND_MONTH)}
     for name, value in other.items():
         assert replace(DIVIDEND_MONTH, **{name: value}).content_hash() != base, name
+
+
+def test_a_field_added_later_is_hashed_only_on_a_card_that_sets_it():
+    """The dividend month's card was confirmed before the earnings month's fields were
+    there: it has the hash of the twelve fields it had then."""
+    later = {"events", "exactly", "not_month_before"}
+    then = {name: value for name, value in asdict(DIVIDEND_MONTH).items() if name not in later}
+    assert len(then) == 12
+    body = json.dumps(then, sort_keys=True, separators=(",", ":"))
+    assert hashlib.sha256(body.encode("utf-8")).hexdigest() == DIVIDEND_MONTH.content_hash()
+    # A card that sets them is hashed over them: each on its own moves the hash.
+    base = EARNINGS_MONTH.content_hash()
+    for name, value in {"events": "dividends", "exactly": None, "not_month_before": False}.items():
+        assert replace(EARNINGS_MONTH, **{name: value}).content_hash() != base, name
+    assert replace(EARNINGS_MONTH, exactly=5).content_hash() != base
+
+
+def test_the_earnings_month_is_declared_as_the_papers_rule_and_only_to_be_measured():
+    idea = idea_named("earnings_month")
+    assert idea is EARNINGS_MONTH and "Lamont and Frazzini" in idea.published
+    # Announced a year before, exactly four in twelve months, and not if it has
+    # announced again in the month before.
+    assert (idea.events, idea.lags, idea.payer_months) == ("earnings", (12,), 12)
+    assert (idea.exactly, idea.not_month_before, idea.min_basket) == (4, True, MIN_BASKET)
+    # Counted as the dividend month was: one cell, a tenth of passes allowed to be luck.
+    assert (idea.returns, idea.cells, idea.q, idea.flips) == ("residual", 1, 0.10, 10_000)
+
+    assert frozenset({"earnings_month"}) == MEASURED_ONLY and "earnings_month" not in CONFIRMED
+    assert why_not_run(idea) == "idea earnings_month is declared to be measured, not yet to be run"
+    described = idea.describe()
+    assert described["measured_only"] is True and described["confirmed"] is False
+    text = render_idea(described)
+    assert (
+        "  Results are expected in a month the company announced 12 months before, unless "
+        "it has announced again in the month before, as far as the decision sees."
+    ) in text
+    assert (
+        "  A regular announcer: exactly 4 announcements in 12 months, the last of them two back."
+    ) in text
+    assert "dividend" not in text and "payer" not in text
+    assert text.splitlines()[-1] == "  Declared to be measured, not yet to be run."
+    # Taken off the list of the measured, it still has no confirmed card.
+    assert "has no confirmed card" in (why_not_run(replace(idea, name="another")) or "")
 
 
 def test_a_card_is_described_as_data_and_as_lines():
@@ -99,5 +151,7 @@ def test_a_card_is_described_as_data_and_as_lines():
 
 
 def test_an_idea_that_is_not_declared_is_not_found():
-    with pytest.raises(ValueError, match="no idea is named 'momentum' .there is: dividend_month."):
+    with pytest.raises(
+        ValueError, match="no idea is named 'momentum' .there is: dividend_month, earnings_month."
+    ):
         idea_named("momentum")

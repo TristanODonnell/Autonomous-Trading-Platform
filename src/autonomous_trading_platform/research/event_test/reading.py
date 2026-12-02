@@ -74,9 +74,10 @@ NOT_IN_THE_COST = (
     "what borrowing shares to sell short costs; a spread wider than the cost of a trade"
 )
 
-# What the paper reports for an idea, the size its result is held against. The paper
-# was read in full from the journal's version (research plan, "The paper, read in
-# full").
+# What the paper reports for an idea, the size its result is held against: two figures
+# each, and which of the two is the nearer to index members. The dividend paper was read
+# in full from the journal's version (research plan, "The paper, read in full"); the
+# earnings paper is a working paper, read in full from the NBER's file (2026-12-02).
 PUBLISHED: dict[str, dict[str, Any]] = {
     "dividend_month": {
         "where": (
@@ -87,6 +88,25 @@ PUBLISHED: dict[str, dict[str, Any]] = {
         # Index members are large companies: the figure weighted by size is the nearer.
         "nearer_ours": "weighted_by_size",
     },
+    "earnings_month": {
+        "where": (
+            "Lamont and Frazzini (2007), Tables IV and V: long the expected announcers, "
+            "short the expected non-announcers; weighted by size, US shares with four "
+            "announcements in the year before, 1973 to 2004"
+        ),
+        # The paper weights by size throughout: it gives no figure with every stock at
+        # the same weight, which is how the test holds its baskets.
+        "pct_a_month": {"all_sizes": 0.613, "largest_tenth": 0.621},
+        "nearer_ours": "largest_tenth",
+    },
+}
+
+# How each figure of a paper is said.
+FIGURES: dict[str, str] = {
+    "weighted_by_size": "weighted by size",
+    "same_weight": "with every stock the same weight",
+    "all_sizes": "over companies of every size",
+    "largest_tenth": "in the largest tenth of companies",
 }
 
 CANDIDATE = (
@@ -254,13 +274,16 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
     beside = reading["beside_the_paper"]
     if beside is not None:
         figures, share = beside["pct_a_month"], beside["share_of_it"]
+        # A paper's two figures, in the order it is declared with (``PUBLISHED``).
+        first, second = figures
+        nearer = "first" if beside["nearer_ours"] == first else "second"
         lines += [
             f"  The paper's size ({beside['where']}): "
-            f"{figures['weighted_by_size']:.3f}% a month weighted by size, "
-            f"{figures['same_weight']:.3f}% with every stock the same weight.",
+            f"{figures[first]:.3f}% a month {FIGURES[first]}, "
+            f"{figures[second]:.3f}% {FIGURES[second]}.",
             f"  {beside['size'][0].upper()}{beside['size'][1:]}, "
             f"{beside['size_pct_a_month']:.3f}% a month, is "
-            f"{share['weighted_by_size']:.0%} of the first and {share['same_weight']:.0%} "
-            "of the second. Index members are large companies: the first is the nearer.",
+            f"{share[first]:.0%} of the first and {share[second]:.0%} "
+            f"of the second. Index members are large companies: the {nearer} is the nearer.",
         ]
     return lines
