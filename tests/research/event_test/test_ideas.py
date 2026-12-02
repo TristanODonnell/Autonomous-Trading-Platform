@@ -37,9 +37,10 @@ def test_the_dividend_month_is_declared_as_the_published_rule():
 def test_the_card_is_the_one_the_user_confirmed_and_is_declared_to_be_run():
     """Confirmed on 2026-12-01 with the rule its result is read by: the card what a run
     could see was worked out for, to the letter."""
-    assert "dividend_month" not in MEASURED_ONLY
+    assert frozenset() == MEASURED_ONLY
     assert CONFIRMED == {
-        "dividend_month": "5570627e393906dfabbbc4ebd6eadcf818e70caab3722d621d34cfeb1be523ac"
+        "dividend_month": "5570627e393906dfabbbc4ebd6eadcf818e70caab3722d621d34cfeb1be523ac",
+        "earnings_month": "fe43123ced6ae5b394a320c8ac979b1d2d58446dffe97ca62bb947c266af16e5",
     }
     assert DIVIDEND_MONTH.content_hash() == CONFIRMED["dividend_month"]
     described = DIVIDEND_MONTH.describe()
@@ -105,7 +106,7 @@ def test_a_field_added_later_is_hashed_only_on_a_card_that_sets_it():
     assert replace(EARNINGS_MONTH, exactly=5).content_hash() != base
 
 
-def test_the_earnings_month_is_declared_as_the_papers_rule_and_only_to_be_measured():
+def test_the_earnings_month_is_declared_as_the_papers_rule_and_confirmed_as_measured(monkeypatch):
     idea = idea_named("earnings_month")
     assert idea is EARNINGS_MONTH and "Lamont and Frazzini" in idea.published
     # Announced a year before, exactly four in twelve months, and not if it has
@@ -115,10 +116,13 @@ def test_the_earnings_month_is_declared_as_the_papers_rule_and_only_to_be_measur
     # Counted as the dividend month was: one cell, a tenth of passes allowed to be luck.
     assert (idea.returns, idea.cells, idea.q, idea.flips) == ("residual", 1, 0.10, 10_000)
 
-    assert frozenset({"earnings_month"}) == MEASURED_ONLY and "earnings_month" not in CONFIRMED
-    assert why_not_run(idea) == "idea earnings_month is declared to be measured, not yet to be run"
+    # Confirmed on 2026-12-02 with what a run could see in hand: the card the reach was
+    # worked out for on the real bars, to the letter.
+    assert idea.content_hash() == CONFIRMED["earnings_month"]
+    assert idea.content_hash().startswith("fe43123ced6a")
+    assert "earnings_month" not in MEASURED_ONLY and why_not_run(idea) is None
     described = idea.describe()
-    assert described["measured_only"] is True and described["confirmed"] is False
+    assert described["measured_only"] is False and described["confirmed"] is True
     text = render_idea(described)
     assert (
         "  Results are expected in a month the company announced 12 months before, unless "
@@ -128,9 +132,20 @@ def test_the_earnings_month_is_declared_as_the_papers_rule_and_only_to_be_measur
         "  A regular announcer: exactly 4 announcements in 12 months, the last of them two back."
     ) in text
     assert "dividend" not in text and "payer" not in text
-    assert text.splitlines()[-1] == "  Declared to be measured, not yet to be run."
-    # Taken off the list of the measured, it still has no confirmed card.
+    assert (
+        text.splitlines()[-1] == "  Confirmed by the user: declared to be run once, on this card."
+    )
+    # The floor and the level were kept as they were. Another of either is another card,
+    # with a reach of its own: not run until it is confirmed.
+    for changed in (replace(idea, min_basket=10), replace(idea, q=0.05)):
+        assert "is not the card that was confirmed" in (why_not_run(changed) or "")
     assert "has no confirmed card" in (why_not_run(replace(idea, name="another")) or "")
+    # Declared to be measured comes first, as for any idea.
+    monkeypatch.setattr(ideas, "MEASURED_ONLY", frozenset({"earnings_month"}))
+    assert why_not_run(idea) == "idea earnings_month is declared to be measured, not yet to be run"
+    assert render_idea(idea.describe()).splitlines()[-1] == (
+        "  Declared to be measured, not yet to be run."
+    )
 
 
 def test_a_card_is_described_as_data_and_as_lines():

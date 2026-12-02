@@ -300,9 +300,9 @@ dividend month's card and its fingerprint, the holdout. Size: medium, in three p
 
 | # | Piece | Finish line | State |
 |---|---|---|---|
-| 1 | The earnings dates of the daily history, as a versioned table (`atp datasets build-earnings-dates`): each announcement on the session it could first be traded | The table on B, its counts as in the look | 🟡 built and tested on the laptop 2026-12-02, on branch `research/event-test-earnings-month`. The build on B waits for the merge and for the SEC contact set on B, both the user's |
-| 2 | The rule and the card: results are expected in the month a company announced twelve months before; a regular announcer has exactly four announcements in twelve months; not expected if it has already announced in the month before | The reach on B's real bars. The card is declared "measure only": what a run could see is worked out, a run is refused | 🟡 built and tested on the laptop 2026-12-02, same branch. The reach on B is next after row 1's table |
-| 3 | The card confirmed, a rehearsal on a placebo, the one run | A verdict, in % a year | 🔴 one approval by the user, with the reach in hand |
+| 1 | The earnings dates of the daily history, as a versioned table (`atp datasets build-earnings-dates`): each announcement on the session it could first be traded | The table on B, its counts as in the look | 🟢 done 2026-12-02 UTC: merged as PR #226, on A and B. The table built on B (`earnings_dates_20261202T220635Z_84479d70`): 1,125 requests to the SEC, none refused; **578 tickers matched and 24,314 announcements, the look's counts to the number** |
+| 2 | The rule and the card: results are expected in the month a company announced twelve months before; a regular announcer has exactly four announcements in twelve months; not expected if it has already announced in the month before | The reach on B's real bars. For this piece the card was declared "measure only": what a run could see was worked out, a run refused | 🟢 done 2026-12-02 UTC, same merge. The reach on B, 23 seconds: **a run would find the earnings month four times in five at 4.42% a year (1.75 bp a session), 59% of the published size**; a pass alone needs 2.64% a year. A planted drift is found as often as the arithmetic says. No result of the idea was read |
+| 3 | The card confirmed, a rehearsal on a placebo, the one run | A verdict, in % a year | 🟡 2026-12-02 UTC: **the card confirmed by the user with the reach in hand ("Confirm, go")**: the floor of 20 names and the level of 10% kept, read by the dividend month's rule. The repair to the figure "a month" built with it (below). Next, inside the same word: a rehearsal on a placebo on B, then the one run |
 
 *The look (row 1), read-only, 2026-12-02 UTC.* The data plan serves no earnings dates.
 The SEC does, free: a company announces its results in a filing (form 8-K, item 2.02),
@@ -358,16 +358,53 @@ own code was then run on the files the look had downloaded (no request, no price
 578 tickers matched, 24,314 announcements, and the baskets below. Full suite, folder by
 folder: 7,036 pass, none fail; the hooks clean.
 
-*Open, for the card (row 3).*
+*On B (rows 1 and 2), 2026-12-02 UTC,* inside the chunk the user approved. Both boxes
+were on the merge (`76280fc06`) first. The contact for the SEC went into B's
+`.env.worker` by pipe: only its length was read back, from the file and from a job's
+container. The plan (734 tickers, nothing asked), then the build: 317 seconds, 617 MiB
+at most, and a report that says what the laptop's dry run said. Then the reach, behind
+three gates (the merged commit, the card's fingerprint as the laptop printed it, the
+card saying "measured, not run"). The numbers are in section 5, "The earnings month:
+what a run could see on B".
 
-- **The floor of 20 names a basket.** Few companies announce in March, June, September
-  and December: the expected basket's middle size is 28, 19, 18 and 24 names there,
-  against 115 to 226 in the other months. From dates and membership alone, 13 of 111
-  months have a side under 20 at the entry and would not be counted. The reach on B says
-  it with the bars. Whether the floor stays is the user's, with the card.
-- **A second look.** This would be the second idea run on the event test. Two looks at
-  10% each make it 19% that one passes by luck alone (my arithmetic). The counter (P3)
-  is not built.
+*Found at the finish line (row 2): the figure "a month" reads low for this idea.* The
+report spreads the sessions counted over every month held. Here 268 of the 2,316 held
+sessions are not counted (a basket under 20 names), so it prints 0.324% a month where a
+month that is counted holds 0.366%. The figures a session and a year are not touched,
+and for the dividend month the two were the same number. The reading rule holds this
+figure against the paper's: as it stood it would have said 52% where the like-for-like
+share is 59%.
+
+*Repaired (row 3), with the card's confirmation.* A size a month is now of the sessions
+a held month has, counted or not (`month_reach.held_and_counted`, the one place the
+reach, the run and the reading take it from). Where sessions are held and not counted,
+the report says so in a line of its own. With every held session counted the two are
+one number, so no line the dividend month printed changes. The reach as the merged code
+says it: passes alone above 0.218% a month, found four times in five at 0.366% a month.
+
+*Decided, for the card (row 3), by the user with the reach in hand ("Confirm, go",
+2026-12-02).*
+
+- **The floor of 20 names a basket: kept.** Few companies announce in March, June,
+  September and December: the expected basket's middle size is 28, 19, 18 and 24 names
+  there, against 115 to 226 in the other months. With the bars, on B: the expected
+  basket holds 14 to 256 names, and 268 of 2,316 held sessions (thirteen months' worth,
+  an eighth) are not counted. Another floor is another card, with a reach of its own.
+- **The level: kept at 10%, as a second look.** This is the second idea run on the event
+  test. Two looks at 10% each make it 19% that one passes by luck alone (my arithmetic),
+  and a pass is read with that. The counter (P3) is not built. Not taken: 5%, where this
+  run would pass alone above 3.4% a year and find 5.1% a year four times in five, 69%
+  of the published size (my arithmetic, luck as a bell curve).
+- **Read by the dividend month's rule** ("Pass + both halves", adopted 2026-12-01), with
+  the earnings paper's two figures beside the reading.
+
+*Built (row 3).* The card's fingerprint (`fe43123ced6a...`) is held in the code as the
+one confirmed, and the idea is off the list of the measured: `atp research event-test
+--idea earnings_month --run` runs that card at its own settings and refuses any other.
+Three new tests and five changed: the confirmed card and what is refused (another
+floor, another level, other draws), the run end to end on the made-up market, and the
+repair, on a made-up month too thin to count. The two tests of the repair fail on the
+arithmetic as it was. 183 event-test tests pass; lint clean.
 - **Not built, known:** linking the old tickers of renamed companies (26 tickers, 2.4%
   of member days) and a company's earlier number after a reorganization (XOM has no
   dates under its number of today).
@@ -9521,5 +9558,56 @@ just before. Long the expected announcers and short the rest, weighted by size, 
 shares 1973 to 2004: 0.613% a month (Tables III and IV), and 0.621% in the largest
 tenth of companies (Table V). No same-weight figure is given.
 
-**What it does not say.** Nothing about returns: no gap and no reach is measured yet.
-The reach on B's real bars is the next number, after the table is built there.
+**What it does not say.** Nothing about returns: no gap and no reach is measured here.
+The reach on B's real bars is in the next part.
+
+### The earnings month: what a run could see on B (2026-12-02 UTC)
+
+The earnings month's rows 1 and 2 (top board), inside the chunk the user approved
+("usual email, go"). No edge and no p-value of the idea was read.
+
+**The table on B.** `atp datasets build-earnings-dates`: the plan first (734 tickers,
+nothing asked), then the build. 1,125 requests to the SEC, none refused, 317 seconds,
+617 MiB at most. Version `earnings_dates_20261202T220635Z_84479d70`. Its report says
+what the laptop's dry run said, to the number: 578 tickers matched (574 companies), 147
+not on the list, 9 given to a later company, 24,314 announcements, 129 further filings
+on a session already counted; accepted before the open 50.9%, in the session 4.5%,
+after the close 44.6%; a ticker's whole years with exactly four announcements, 81.0%.
+
+**The reach** (`atp research event-test --idea earnings_month --reach --plants 40`, 23
+seconds, 624 MiB at most; card `fe43123ced6a`, the laptop's, checked before any bar was
+read):
+
+| | |
+|---|---|
+| Months held | 111 (2017-03 to 2026-05) |
+| Sessions counted | 2,048 of the 2,316 held. 268 are not counted: a basket under 20 names |
+| Names a month | results expected 122 (14 to 256); the other regular announcers 240 (110 to 385); 558 names held in all |
+| Luck, one standard deviation | 2.07% a year (0.82 bp a session) |
+| Passes alone above | 2.64% a year (1.05 bp a session) |
+| Found four times in five at | 4.42% a year (1.75 bp a session) |
+| Planted on 40 placebos | nothing planted: 4 pass (4.0 expected). Half the reach: found on 17 (16.6). The reach: 32 (32.0). One and a half times: 40 (38.9) |
+
+**Beside the dividend month.** That run could see 1.88% a year, this one 4.42%: luck is
+2.4 times as wide here. My reading, not measured apart: the expected basket is smaller
+(122 names against 193), and its names are held in the month they announce, when a
+stock moves most.
+
+**Beside the paper.** 0.613% a month over companies of every size, 0.621% in the
+largest tenth. A held month has 20.86 sessions, so the reach is 0.366% in a month that
+is counted: 59% of the largest tenth's figure, and a pass alone needs 35% of it. For
+the dividend month the same share was 56 to 58%: the two tests are about as sharp
+against their papers. My arithmetic, luck as a bell curve: with the published size
+still there the run passes 99 times in 100; with half of it, 7 times in 10; with a
+third, about half the time.
+
+**The report's figure "a month" read low here** (top board, "Found at the finish
+line"): 0.324% as that report printed it, 0.366% in a month that is counted. The table
+above gives the figures a session and a year, which were not touched. Repaired with the
+card's confirmation: a size a month is of the 20.86 sessions a held month has.
+
+**The card, confirmed by the user with this in hand** ("Confirm, go", 2026-12-02): the
+floor of 20 names and the level of 10% as they were, read by the dividend month's rule.
+
+**What it does not say.** Whether the idea holds. That is the one run, after a
+rehearsal on a placebo.

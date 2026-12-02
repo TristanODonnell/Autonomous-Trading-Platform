@@ -18,10 +18,12 @@ from tests.research.event_test.world import (
     A_CYCLE,
     FIRST_KNOWN,
     FOUND,
+    MONTH,
     MONTHS,
     SESSIONS,
     first_session,
     made_up_returns,
+    with_a_month_not_counted,
 )
 
 
@@ -88,6 +90,38 @@ def test_the_reach_is_one_size_said_three_ways():
         > reach["luck_sd"]["bp_a_session"]
         > 0
     )
+
+
+def test_a_size_a_month_is_of_a_month_whose_sessions_are_all_counted():
+    """One held month has a basket too thin to count: its sessions are held and not
+    counted. A gap a session is still the size a month it was. Spread over the month
+    that is not counted it would read smaller, and smaller beside a paper's figure."""
+    place = FIRST_KNOWN + 4
+    in_month = int((place == MONTH).sum())
+    report = _reach(returns=with_a_month_not_counted(made_up_returns(seed=1), place))
+    held = MONTHS - FIRST_KNOWN
+    all_held = len(SESSIONS) - first_session(FIRST_KNOWN)
+    sessions = report["sessions"]
+    assert (sessions["counted"], sessions["held_and_not_counted"]) == (
+        all_held - in_month,
+        in_month,
+    )
+    # The sessions counted a month stay a fact of the count.
+    assert sessions["a_month"] == round((all_held - in_month) / held, 2)
+    for name in ("passes_alone", "found_4_in_5", "luck_sd"):
+        size = report["reach"][name]
+        a_held_month = size["bp_a_session"] * all_held / held / 100
+        assert size["pct_a_month"] == pytest.approx(a_held_month, abs=0.001)
+        assert size["pct_a_month"] > size["bp_a_session"] * sessions["a_month"] / 100
+        assert size["pct_a_year"] == pytest.approx(size["bp_a_session"] * 252 / 100, abs=0.006)
+    text = render_month_reach(report)
+    assert (
+        f"  {in_month} sessions held are not counted (a basket under 20 names, or the "
+        f"market's move not known): a size a month is of the {all_held / held:.2f} sessions "
+        "a month holds"
+    ) in text
+    # With every held session counted there is one figure, and nothing to say.
+    assert "are not counted" not in render_month_reach(_reach())
 
 
 def test_no_result_of_the_idea_is_read_out_or_worked_out(monkeypatch):

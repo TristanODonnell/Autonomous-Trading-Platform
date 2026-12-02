@@ -300,7 +300,7 @@ def test_an_idea_is_given_the_kind_of_dates_its_card_names(monkeypatch, capsys):
     )
 
 
-def test_the_earnings_month_is_described_and_measured_and_not_run(monkeypatch, capsys):
+def test_the_earnings_month_is_described_measured_and_run_on_its_card(monkeypatch, capsys):
     from autonomous_trading_platform.application.services import event_test_service as service
 
     parse = build_parser().parse_args
@@ -309,12 +309,21 @@ def test_the_earnings_month_is_described_and_measured_and_not_run(monkeypatch, c
     assert research_cmd.handle_event_test(parse(describe)) == 0
     text = capsys.readouterr().out
     assert text.splitlines()[0] == "Idea earnings_month"
-    assert text.splitlines()[-1] == "  Declared to be measured, not yet to be run."
-    # Its run is refused before a session is opened.
-    assert research_cmd.handle_event_test(parse([*_EARNINGS_DATA, "--run"])) == 2
-    assert "idea earnings_month is declared to be measured, not yet to be run" in (
-        capsys.readouterr().out
+    assert f"  hash {EARNINGS_MONTH.content_hash()}" in text
+    assert (
+        text.splitlines()[-1] == "  Confirmed by the user: declared to be run once, on this card."
     )
+    # Its one run is at the card's own settings: at others it is refused before a
+    # session is opened, as any idea's is.
+    assert research_cmd.handle_event_test(parse([*_EARNINGS_DATA, "--run", "--flips", "200"])) == 2
+    assert "idea earnings_month is run at its card's own draws and seed" in capsys.readouterr().out
+    # And while an idea is declared to be measured, its run is refused whole.
+    with monkeypatch.context() as patch:
+        patch.setattr(ideas, "MEASURED_ONLY", frozenset({"earnings_month"}))
+        assert research_cmd.handle_event_test(parse([*_EARNINGS_DATA, "--run"])) == 2
+        assert "idea earnings_month is declared to be measured, not yet to be run" in (
+            capsys.readouterr().out
+        )
 
     # What a run could see is worked out, on the earnings dates.
     session = _Session()
@@ -336,3 +345,14 @@ def test_the_earnings_month_is_described_and_measured_and_not_run(monkeypatch, c
     assert seen["reach"] == ("the source", EARNINGS_MONTH, 0)
     assert capsys.readouterr().out.startswith("What a run of earnings_month could see")
     assert session.closed
+
+    # Its one run: the confirmed card, on the earnings dates, at the card's own settings.
+    def run(given, *, idea, placebo, flips, seed, progress):
+        seen["run"] = (given, idea, placebo, flips, seed)
+        return {**_run_report(), "idea": EARNINGS_MONTH.describe()}
+
+    monkeypatch.setattr(service, "run_event_idea", run)
+    assert research_cmd.handle_event_test(parse([*_EARNINGS_DATA, "--run"])) == 0
+    assert seen["source"] == (session, "daily_history_x", None, "earnings_dates_z")
+    assert seen["run"] == ("the source", EARNINGS_MONTH, False, None, None)
+    assert capsys.readouterr().out.startswith("The one run of earnings_month (card fe43123ced6a)")

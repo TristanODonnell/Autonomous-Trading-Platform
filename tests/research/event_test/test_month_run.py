@@ -25,10 +25,12 @@ from tests.research.event_test.world import (
     FIRST_KNOWN,
     FOUND,
     IN_ITS_MONTH,
+    MONTH,
     MONTHS,
     SESSIONS,
     first_session,
     made_up_returns,
+    with_a_month_not_counted,
 )
 
 HELD_MONTHS = MONTHS - FIRST_KNOWN  # 26
@@ -147,6 +149,33 @@ def test_with_nothing_there_the_run_reads_no_edge_above_what_it_could_see():
     )
     assert reading["beside_the_paper"]["size"] == "what the run could see"
     assert reading["beside_the_paper"]["size_pct_a_month"] == could_see["pct_a_month"]
+
+
+def test_a_month_not_counted_does_not_thin_what_is_held_against_the_paper():
+    """A held month with a basket too thin to count. The edge and what the run could see
+    are sizes of a month whose sessions are all counted, and those are the sizes the
+    reading holds against the paper's figure a month."""
+    place = FIRST_KNOWN + 4
+    thin = with_a_month_not_counted(made_up_returns(seed=1), place)
+    report = _run(returns=thin)
+    sessions = report["sessions"]
+    assert sessions["held_and_not_counted"] == int((place == MONTH).sum())
+    a_held_month = (sessions["counted"] + sessions["held_and_not_counted"]) / HELD_MONTHS
+    assert a_held_month == COUNTED / HELD_MONTHS > sessions["a_month"]
+    could_see = report["reach"]["found_4_in_5"]
+    assert could_see["pct_a_month"] == pytest.approx(
+        could_see["bp_a_session"] * a_held_month / 100, abs=0.001
+    )
+    reading = report["reading"]
+    assert reading["key"] == "no_edge_above_reach"
+    assert f"({could_see['pct_a_month']:.3f}% a month)" in reading["reads"]
+    beside = reading["beside_the_paper"]
+    assert beside["size_pct_a_month"] == could_see["pct_a_month"]
+    nearer = beside["pct_a_month"][beside["nearer_ours"]]
+    assert beside["share_of_it"][beside["nearer_ours"]] == round(
+        could_see["pct_a_month"] / nearer, 2
+    )
+    assert "sessions held are not counted" in render_month_run(report)
 
 
 def test_a_gap_the_other_way_does_not_pass_and_is_not_a_finding_turned_round():

@@ -9,9 +9,14 @@ the idea is read out**: nothing its card could be tuned on (``READ_OUT_NOWHERE``
 - **Found four times in five**: the true gap that clears that in four worlds of five.
   The number to hold the idea to: a published gap smaller than this is one the run
   would mostly miss, and "nothing found" would then say little.
-- Each as a gap a session, a month (the sessions counted over the months held) and a
-  year (252 sessions): what a book always in the first basket earns over one always in
-  the second, before costs.
+- Each as a gap a session, a month and a year (252 sessions): what a book always in the
+  first basket earns over one always in the second, before costs.
+- **A month is the sessions a held month has**, counted or not: the size of a month
+  whose sessions are all counted, which is what a paper's figure a month is. Where a
+  basket is too thin on some days (the earnings month: few companies announce in June,
+  September and December), those days are held and not counted. Spread over them too,
+  the same gap a session would read smaller a month than it is, and smaller beside the
+  paper. With every held session counted (the dividend month) the two are one number.
 - **Blind to which way the gap points, not quite to its size.** Luck flips the signs of
   whole weeks: it reads how large each week's gap is and never its sign. A true edge
   makes every week's gap a little larger, so the reach widens with it: by a few per
@@ -84,11 +89,14 @@ def held_and_counted(
     found: PredictedMonths, books: Books, gap: Gap, sessions: Sequence[date]
 ) -> tuple[dict[str, Any], float]:
     """The months held, the sessions counted and the baskets' sizes, as a report says
-    them, and the sessions counted a month held. Which days are counted is read, and no
-    return: the reach and the run say these alike (``month_run.py``)."""
+    them, and the sessions a held month has: what a size a month is of (module
+    docstring). Which days are counted is read, and no return: the reach and the run
+    say these alike (``month_run.py``)."""
     counted = np.flatnonzero(gap.counted)
     held = (books.on | books.off).any(axis=1)
-    sessions_a_month = len(counted) / max(len(books.months), 1)
+    months = max(len(books.months), 1)
+    # Every session counted is one held: both baskets have names with a move.
+    sessions_a_month = int(held.sum()) / months
     facts: dict[str, Any] = {
         "months": {
             "held": len(books.months),
@@ -103,7 +111,8 @@ def held_and_counted(
             "last": sessions[int(counted[-1])].isoformat() if len(counted) else None,
             # Held, and one basket too thin or the market's move not known.
             "held_and_not_counted": int((held & ~gap.counted).sum()),
-            "a_month": round(sessions_a_month, 2),
+            # The sessions counted, over the months held.
+            "a_month": round(len(counted) / months, 2),
         },
         "baskets": {
             # Names entered on each side, month by month.
@@ -223,6 +232,15 @@ def held_lines(report: Mapping[str, Any]) -> list[str]:
         f"sessions counted: {sessions['counted']} ({sessions['first']} to {sessions['last']}), "
         f"{sessions['a_month']} a month",
     ]
+    not_counted = sessions["held_and_not_counted"]
+    if not_counted:
+        # Said only where it is so: with every held session counted there is one figure.
+        a_held_month = (sessions["counted"] + not_counted) / max(months["held"], 1)
+        lines.append(
+            f"  {not_counted} sessions held are not counted (a basket under "
+            f"{report['idea']['min_basket']} names, or the market's move not known): a size "
+            f"a month is of the {a_held_month:.2f} sessions a month holds"
+        )
     if baskets["predicted"] is not None and baskets["others"] is not None:
         lines.append(
             f"Names a month: {words.predicted} {baskets['predicted']['middle']:.0f} "
