@@ -10,12 +10,14 @@ import pytest
 from autonomous_trading_platform.cli.commands import research as research_cmd
 from autonomous_trading_platform.cli.main import build_parser
 from autonomous_trading_platform.research.event_test import ideas
-from autonomous_trading_platform.research.event_test.ideas import DIVIDEND_MONTH
+from autonomous_trading_platform.research.event_test.ideas import DIVIDEND_MONTH, EARNINGS_MONTH
 
 _BASE = ["research", "event-test"]
 _DATA = [*_BASE, "--daily-history", "daily_history_x", "--dividend-dates", "dividend_dates_y"]
 _REACH = [*_DATA, "--reach"]
 _RUN = [*_DATA, "--run"]
+_EARNINGS = [*_BASE, "--idea", "earnings_month", "--daily-history", "daily_history_x"]
+_EARNINGS_DATA = [*_EARNINGS, "--earnings-dates", "earnings_dates_z"]
 
 
 class _Session:
@@ -56,6 +58,7 @@ def test_the_command_is_registered_with_its_defaults():
         "text",
     )
     assert args.daily_history is None and args.dividend_dates is None
+    assert args.earnings_dates is None
     assert (args.plants, args.flips, args.seed, args.output) == (0, None, None, None)
     assert (args.run, args.placebo) == (False, False)
     args = build_parser().parse_args([*_RUN, "--placebo", "--flips", "200"])
@@ -150,8 +153,8 @@ def test_a_run_hands_the_service_its_options_and_prints_the_reading(monkeypatch,
     session = _Session()
     seen: dict = {}
 
-    def source(given, *, daily_history, dividend_dates):
-        seen["source"] = (given, daily_history, dividend_dates)
+    def source(given, *, daily_history, dividend_dates, earnings_dates):
+        seen["source"] = (given, daily_history, dividend_dates, earnings_dates)
         return "the source"
 
     def run(given, *, idea, placebo, flips, seed, progress):
@@ -168,7 +171,7 @@ def test_a_run_hands_the_service_its_options_and_prints_the_reading(monkeypatch,
     monkeypatch.setattr(service, "run_event_reach", no_reach)
 
     assert research_cmd.handle_event_test(build_parser().parse_args(_RUN)) == 0
-    assert seen["source"] == (session, "daily_history_x", "dividend_dates_y")
+    assert seen["source"] == (session, "daily_history_x", "dividend_dates_y", None)
     assert seen["run"] == ("the source", DIVIDEND_MONTH, False, None, None)
     assert session.closed
     captured = capsys.readouterr()
@@ -218,8 +221,8 @@ def test_a_reach_hands_the_service_its_options_and_writes_the_result(monkeypatch
     seen: dict = {}
     report = _report()
 
-    def source(given, *, daily_history, dividend_dates):
-        seen["source"] = (given, daily_history, dividend_dates)
+    def source(given, *, daily_history, dividend_dates, earnings_dates):
+        seen["source"] = (given, daily_history, dividend_dates, earnings_dates)
         return "the source"
 
     def reach(given, *, idea, plants, flips, seed, progress):
@@ -235,7 +238,7 @@ def test_a_reach_hands_the_service_its_options_and_writes_the_result(monkeypatch
         [*_REACH, "--plants", "40", "--flips", "200", "--format", "json", "--output", str(output)]
     )
     assert research_cmd.handle_event_test(args) == 0
-    assert seen["source"] == (session, "daily_history_x", "dividend_dates_y")
+    assert seen["source"] == (session, "daily_history_x", "dividend_dates_y", None)
     # The seed stays the card's own (None here) when only the draws are changed.
     assert seen["reach"] == ("the source", DIVIDEND_MONTH, 40, 200, None)
     assert session.closed
@@ -256,7 +259,7 @@ def test_data_that_cannot_be_loaded_says_why_and_exits_one(monkeypatch, capsys):
 
     session = _Session()
 
-    def source(given, *, daily_history, dividend_dates):
+    def source(given, *, daily_history, dividend_dates, earnings_dates):
         raise RuntimeError("dataset version dividend_dates_y is not registered in this database")
 
     monkeypatch.setattr(research_cmd, "get_session", lambda: session)
@@ -272,4 +275,64 @@ def test_data_that_cannot_be_loaded_says_why_and_exits_one(monkeypatch, capsys):
     assert "event test: dataset version dividend_dates_y is not registered" in (
         capsys.readouterr().out
     )
+    assert session.closed
+
+
+# ------------------------------------------------------------- the earnings month
+
+
+def test_an_idea_is_given_the_kind_of_dates_its_card_names(monkeypatch, capsys):
+    monkeypatch.setattr(research_cmd, "get_session", lambda: pytest.fail("no session expected"))
+    parse = build_parser().parse_args
+    # The earnings month reads earnings dates: dividend dates do not stand in for them.
+    for without in ([*_EARNINGS, "--reach"], [*_EARNINGS, "--dividend-dates", "y", "--reach"]):
+        assert research_cmd.handle_event_test(parse(without)) == 2
+        assert "--daily-history and --earnings-dates are needed" in capsys.readouterr().out
+    # One table, of the idea's kind: the other is not read beside it.
+    both = [*_EARNINGS_DATA, "--dividend-dates", "y", "--reach"]
+    assert research_cmd.handle_event_test(parse(both)) == 2
+    assert "idea earnings_month reads --earnings-dates: --dividend-dates is not read" in (
+        capsys.readouterr().out
+    )
+    assert research_cmd.handle_event_test(parse([*_REACH, "--earnings-dates", "z"])) == 2
+    assert "idea dividend_month reads --dividend-dates: --earnings-dates is not read" in (
+        capsys.readouterr().out
+    )
+
+
+def test_the_earnings_month_is_described_and_measured_and_not_run(monkeypatch, capsys):
+    from autonomous_trading_platform.application.services import event_test_service as service
+
+    parse = build_parser().parse_args
+    monkeypatch.setattr(research_cmd, "get_session", lambda: pytest.fail("no session expected"))
+    describe = [*_BASE, "--idea", "earnings_month", "--describe"]
+    assert research_cmd.handle_event_test(parse(describe)) == 0
+    text = capsys.readouterr().out
+    assert text.splitlines()[0] == "Idea earnings_month"
+    assert text.splitlines()[-1] == "  Declared to be measured, not yet to be run."
+    # Its run is refused before a session is opened.
+    assert research_cmd.handle_event_test(parse([*_EARNINGS_DATA, "--run"])) == 2
+    assert "idea earnings_month is declared to be measured, not yet to be run" in (
+        capsys.readouterr().out
+    )
+
+    # What a run could see is worked out, on the earnings dates.
+    session = _Session()
+    seen: dict = {}
+
+    def source(given, *, daily_history, dividend_dates, earnings_dates):
+        seen["source"] = (given, daily_history, dividend_dates, earnings_dates)
+        return "the source"
+
+    def reach(given, *, idea, plants, flips, seed, progress):
+        seen["reach"] = (given, idea, plants)
+        return {**_report(), "idea": EARNINGS_MONTH.describe()}
+
+    monkeypatch.setattr(research_cmd, "get_session", lambda: session)
+    monkeypatch.setattr(service, "event_test_source", source)
+    monkeypatch.setattr(service, "run_event_reach", reach)
+    assert research_cmd.handle_event_test(parse([*_EARNINGS_DATA, "--reach"])) == 0
+    assert seen["source"] == (session, "daily_history_x", None, "earnings_dates_z")
+    assert seen["reach"] == ("the source", EARNINGS_MONTH, 0)
+    assert capsys.readouterr().out.startswith("What a run of earnings_month could see")
     assert session.closed

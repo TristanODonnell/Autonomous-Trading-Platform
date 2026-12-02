@@ -280,6 +280,98 @@ Key: 🟢 done (shipped; anything left is a follow-up or waits on something else
 Keep this board in step with the boxes: when a box changes in section 3, change its row.
 "Done / open" counts checkboxes.
 
+**The earnings month, the event test's second idea (opened 2026-12-02; `direction.md`, idea 6)**
+
+Where this comes from: the dividend month closed with no finding, and the next bet
+proposed was the earnings ideas. The user gave the go for this build on 2026-12-02
+("usual email, go"). **New work, opened by that word.** The idea: in a calendar month a
+company's results are expected in, its stock earns more than the other regular
+announcers do that month (Lamont and Frazzini 2007).
+
+A plain picture: the same two baskets a month as the dividend month, sorted by another
+calendar. Last time the question was who is expected to pay a dividend this month; this
+time it is who is expected to announce results.
+
+Reused, unchanged: the whole event test (the two baskets, the gap, its luck, the reach,
+the planted check, the placebo, the one run, the reading rule). New: a table of
+announcement dates read from the SEC's filing lists; the rule for the expected month; a
+card that names which kind of dates it reads. Untouched: Box A, every result so far, the
+dividend month's card and its fingerprint, the holdout. Size: medium, in three pieces.
+
+| # | Piece | Finish line | State |
+|---|---|---|---|
+| 1 | The earnings dates of the daily history, as a versioned table (`atp datasets build-earnings-dates`): each announcement on the session it could first be traded | The table on B, its counts as in the look | 🟡 built and tested on the laptop 2026-12-02, on branch `research/event-test-earnings-month`. The build on B waits for the merge and for the SEC contact set on B, both the user's |
+| 2 | The rule and the card: results are expected in the month a company announced twelve months before; a regular announcer has exactly four announcements in twelve months; not expected if it has already announced in the month before | The reach on B's real bars. The card is declared "measure only": what a run could see is worked out, a run is refused | 🟡 built and tested on the laptop 2026-12-02, same branch. The reach on B is next after row 1's table |
+| 3 | The card confirmed, a rehearsal on a placebo, the one run | A verdict, in % a year | 🔴 one approval by the user, with the reach in hand |
+
+*The look (row 1), read-only, 2026-12-02 UTC.* The data plan serves no earnings dates.
+The SEC does, free: a company announces its results in a filing (form 8-K, item 2.02),
+stamped with the time the SEC accepted it. The SEC asks every automated reader to give a
+contact. The user's is given on their word, sent to the SEC alone, and kept out of the
+repo and the logs. The numbers are in section 5, "The earnings dates: what the SEC holds
+for our tickers".
+
+*Decided (row 1), mine, each said to the user in a line.* An announcement is a session
+with such a filing, dated by its acceptance time: accepted at or after 16:00 New York,
+or on a day with no session, it counts on the next session (45% of them are accepted
+after the close). Not taken: pairing each announcement with the quarterly report that
+follows it, which lets a later filing decide an earlier date. A ticker gets its company
+from the SEC's list of today. Left out, and named in the table's report: a ticker the
+list does not hold, and a ticker the list now gives to a company that had filed nothing
+by the day the history looked the ticker up (a reused ticker).
+
+*Built (row 1).* The client (`ingestion/filings/clients/edgar_client.py`) asks under
+five times a second, stops at the first refusal and does not ask again, and never puts
+the contact in an error. The pure reading is `research/event_test/earnings_dates.py`.
+The build (`EarningsDatesService`) loads a daily history by version id, asks for the
+list once and for each matched company once, and registers one file with its report;
+the loader checks the file against its registered content hash. With `SEC_USER_AGENT`
+empty the build refuses before any request, and so does a history that reaches the
+holdout. A worker reset keeps the table: the SEC's list is of the day it is asked, so a
+second build is not promised to give the same dates.
+
+*Built (row 2).* `research/event_test/earnings_month.py`. Nothing nearer than two
+months back is read as a whole month, as in the dividend rule: a month's holdings are
+decided before the month before it is over. The month before is read as far as the
+decision sees (the close two sessions before the month). The card gained three fields:
+which dates it reads, the exact count, and the month-before rule. A field added later is
+part of a card's fingerprint only on a card that sets it, so the dividend month's
+confirmed fingerprint is unchanged (a test holds it to the letter). An idea pointed at
+the other kind of dates is refused.
+
+*Where it departs from the paper (row 2); for the card's page.*
+
+- Every stock has the same weight. The paper weights by size and gives no same-weight
+  figure, so its two figures beside a reading are all sizes (0.613% a month) and the
+  largest tenth of companies (0.621%), the second being nearer index members.
+- A regular announcer's twelve months end two months back (the paper: one back), and the
+  month before is seen only up to the decision.
+- An announcement belongs to the month of the session it can first be traded in.
+- Tickers are matched with today's list, so 156 of 734 tickers have no dates (11.6% of
+  member days for the 147 not on the list). A name with no dates is in neither basket.
+  A wrong match puts noise in both baskets and favours neither.
+
+*Checked.* 60 new tests: 10 of the reading, 7 of the rule, 8 of the client (against a
+stand-in, no request leaves a test), 19 of the build and the loader, 16 of the card, the
+commands, the registry and the event test end to end on a made-up market. The build's
+own code was then run on the files the look had downloaded (no request, no price read):
+578 tickers matched, 24,314 announcements, and the baskets below. Full suite, folder by
+folder: 7,036 pass, none fail; the hooks clean.
+
+*Open, for the card (row 3).*
+
+- **The floor of 20 names a basket.** Few companies announce in March, June, September
+  and December: the expected basket's middle size is 28, 19, 18 and 24 names there,
+  against 115 to 226 in the other months. From dates and membership alone, 13 of 111
+  months have a side under 20 at the entry and would not be counted. The reach on B says
+  it with the bars. Whether the floor stays is the user's, with the card.
+- **A second look.** This would be the second idea run on the event test. Two looks at
+  10% each make it 19% that one passes by luck alone (my arithmetic). The counter (P3)
+  is not built.
+- **Not built, known:** linking the old tickers of renamed companies (26 tickers, 2.4%
+  of member days) and a company's earlier number after a reorganization (XOM has no
+  dates under its number of today).
+
 **The event test, dividend dates first (opened 2026-12-01; `direction.md`, P1)**
 
 Where this comes from: after library v3 the user asked for ideas from published research,
@@ -9388,3 +9480,46 @@ itself is proved on real bars from end to end (the dates table, the reach, the p
 edge, the placebo, the one run, the reading), and the earnings ideas (direction page,
 ideas 5 and 6) use it. What they need that is not built: their dates, and a rule for
 who is held on which days after an event (today's baskets are by calendar month).
+
+### The earnings dates: what the SEC holds for our tickers (2026-12-02 UTC)
+
+The earnings month's row 1 (top board). Read-only, no return of any stock read.
+
+**How it was looked at.** From the laptop, the SEC's public files for the daily
+history's 734 tickers: its list of tickers and 583 company filing lists with 611 older
+parts, under five requests a second, none refused, 266 MB kept outside the repo. On B,
+one read-only job of 14 seconds: which tickers the list lacks share a price series with
+one it holds. Then the build's own code was run on the downloaded files, with no request
+and no price. The numbers below are that code's.
+
+| | |
+|---|---|
+| On the SEC's list of today | 587 of 734 tickers (583 companies), 86.2% of the bars |
+| Not on it | 147 tickers, 11.6% of member days. 26 are the old tickers of companies renamed since (FB, ANTM, UTX: 2.4%); 121 share a price series with no listed ticker (9.2%) |
+| Given by the list to a later company, left out | 9: ADT, APC, LB, NAVI, POM, SE, STI, TE, XOM |
+| Matched | 578 tickers, 574 companies; 1,125 requests for the build |
+| Announcements, one a ticker a session | 24,314, about 2,200 to 2,400 a year; 129 further filings fall on a session already counted |
+| Accepted | before the open 50.9%, in the session 4.5%, after the close 44.6% |
+| A ticker's whole years, by announcements | four: 81.0%; five: 11.1%; six: 2.1%; seven or more: 2.0%; one to three: 1.8%; none: 1.9% |
+
+**The rule on these dates** (the dates and the index's membership alone):
+
+- 111 months are laid out. Regular announcers are 70.3% of the members at the entries.
+- Of 13,089 expected name-months, 89.2% had an announcement in the month (the paper: 93%
+  for companies with four announcements in the year before). Of 26,184 not expected,
+  7.9% had one all the same.
+- 533 expectations are taken away by an announcement already seen in the month before.
+- Names expected, the middle month of each calendar month, January to December: 122,
+  226, 28, 194, 137, 19, 202, 119, 18, 214, 115, 24. Not expected: 261, 167, 312, 172,
+  231, 277, 150, 236, 313, 147, 251, 308. Thirteen of the 111 months have fewer than 20
+  expected names at the entry, all in June, September and December.
+
+**The paper, read from the file itself** (Lamont and Frazzini 2007, NBER working paper
+13090; the file is not in the repo). The rule (Table II): the expected month is the
+month of last year's announcement, unless the company announced in the calendar month
+just before. Long the expected announcers and short the rest, weighted by size, US
+shares 1973 to 2004: 0.613% a month (Tables III and IV), and 0.621% in the largest
+tenth of companies (Table V). No same-weight figure is given.
+
+**What it does not say.** Nothing about returns: no gap and no reach is measured yet.
+The reach on B's real bars is the next number, after the table is built there.

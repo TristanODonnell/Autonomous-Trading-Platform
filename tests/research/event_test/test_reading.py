@@ -8,6 +8,7 @@ import pytest
 
 from autonomous_trading_platform.research.event_test.reading import (
     CANDIDATE,
+    FIGURES,
     ONE_WAY_COST,
     OUTCOMES,
     PUBLISHED,
@@ -181,3 +182,29 @@ def test_a_reading_as_lines():
     assert "would be gone" not in text
     # With no paper beside it, the reading and what follows are all there is.
     assert len(reading_lines(read_month_result(tested=False, reason="too short"))) == 3
+
+
+def test_every_paper_has_two_figures_each_with_a_name_and_one_of_them_the_nearer():
+    for idea, paper in PUBLISHED.items():
+        figures = paper["pct_a_month"]
+        assert len(figures) == 2 and set(figures) <= set(FIGURES), idea
+        assert paper["nearer_ours"] in figures, idea
+
+
+def test_the_earnings_papers_size_is_said_by_its_own_two_figures():
+    """The paper weights by size throughout: its two figures are every size of company
+    and the largest tenth, and index members are nearer the second."""
+    paper = PUBLISHED["earnings_month"]
+    assert paper["pct_a_month"] == {"all_sizes": 0.613, "largest_tenth": 0.621}
+    assert paper["nearer_ours"] == "largest_tenth"
+    assert "Tables IV and V" in paper["where"] and "1973 to 2004" in paper["where"]
+    text = "\n".join(reading_lines(_read(published=paper)))
+    assert (
+        "0.613% a month over companies of every size, 0.621% in the largest tenth of companies."
+    ) in text
+    assert (
+        "The edge, 0.210% a month, is 34% of the first and 34% of the second. Index "
+        "members are large companies: the second is the nearer."
+    ) in text
+    # The dividend paper's lines are as they were: its first figure is the nearer.
+    assert "the first is the nearer." in "\n".join(reading_lines(_read()))

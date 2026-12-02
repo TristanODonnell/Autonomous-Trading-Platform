@@ -5,9 +5,11 @@
 The prices are a long daily history and the index members on each date, read as the
 signal screen's stage 2 reads them (``history_screen_service.py``): the adjusted close,
 the exchange's sessions, the members by day, the named failures written off, and not
-the names whose bars the provider has wrong. The dates are a dividend dates table built
-from that same history (``atp datasets build-dividend-dates``): a table read from
-another history, or from this one before it changed, is refused.
+the names whose bars the provider has wrong. The dates are a table built from that same
+history, of the kind the idea's card names: a dividend dates table (``atp datasets
+build-dividend-dates``) or an earnings dates table (``build-earnings-dates``). A table
+read from another history, or from this one before it changed, is refused, and so is a
+table of the other kind.
 
 **What is left out, and for how long.** A name on the list of wrong bars
 (``history.LEFT_OUT``) is not held while anything read for a holding could touch a
@@ -16,9 +18,10 @@ listed bar:
 - the holding's own return: from the longest month before the bar (a holding entered
   that far before it is still open on it);
 - the sensitivity to the market, fitted on a year of moves;
-- the name's dividend dates. A date read off a wrong bar is not the member's own, and a
+- the name's dates. A dividend date read off a wrong bar is not the member's own, and a
   prediction reads dates up to ``months_read`` months back: the name stays out for that
-  many of the longest months after the bar, where that is longer than the year.
+  many of the longest months after the bar, where that is longer than the year. An
+  earnings date is not read off a bar; the same span is kept, the wider of the two.
 
 **The reach reads out nothing of the idea's result.** ``run_event_reach`` works out the
 luck of the gap and what a run could see by it; the idea's edge is not computed
@@ -49,18 +52,28 @@ from autonomous_trading_platform.application.services.dividend_dates_loader impo
     DividendDates,
     load_dividend_dates,
 )
+from autonomous_trading_platform.application.services.earnings_dates_loader import (
+    EarningsDates,
+    load_earnings_dates,
+)
 from autonomous_trading_platform.application.services.history_screen_service import (
     HistoryScreenSource,
     history_names,
     history_screen_source,
     refuse_the_holdout,
 )
+from autonomous_trading_platform.research.event_test.earnings_month import expected_months
 from autonomous_trading_platform.research.event_test.gap import (
     Returns,
     why_not_held,
     written_off,
 )
-from autonomous_trading_platform.research.event_test.ideas import Idea, why_not_run
+from autonomous_trading_platform.research.event_test.ideas import (
+    DIVIDENDS,
+    EARNINGS,
+    Idea,
+    why_not_run,
+)
 from autonomous_trading_platform.research.event_test.month_reach import run_month_reach
 from autonomous_trading_platform.research.event_test.month_run import run_month_idea
 from autonomous_trading_platform.research.event_test.predicted_month import (
@@ -92,6 +105,10 @@ from autonomous_trading_platform.research.signal_screen.sensitivity import (
 RESIDUAL = "residual"
 
 
+# How a dates table of each kind is named, where a report or a refusal says it.
+DATES_SAID = {DIVIDENDS: "dividend dates", EARNINGS: "earnings dates"}
+
+
 class EventTestError(RuntimeError):
     """The test cannot be laid out on what it was pointed at; nothing is reported."""
 
@@ -102,25 +119,41 @@ class EventTestSource:
     database session; a test hands its own."""
 
     prices: HistoryScreenSource
-    dates: DividendDates
+    dates: DividendDates | EarningsDates
+    # The kind of dates (``ideas.DIVIDENDS`` or ``ideas.EARNINGS``): an idea is laid
+    # out on the kind its card names.
+    events: str = DIVIDENDS
 
 
 def event_test_source(
     session: Session,
     *,
     daily_history: str,
-    dividend_dates: str,
+    dividend_dates: str | None = None,
+    earnings_dates: str | None = None,
     base_path: str | Path | None = None,
 ) -> EventTestSource:
+    """The prices and one dates table: ``dividend_dates`` or ``earnings_dates``."""
+    if (dividend_dates is None) == (earnings_dates is None):
+        raise EventTestError("an event test reads one dates table: dividend or earnings")
+    prices = history_screen_source(session, daily_history=daily_history, base_path=base_path)
+    if earnings_dates is not None:
+        return EventTestSource(
+            prices=prices,
+            dates=load_earnings_dates(session, earnings_dates, base_path=base_path),
+            events=EARNINGS,
+        )
+    assert dividend_dates is not None
     return EventTestSource(
-        prices=history_screen_source(session, daily_history=daily_history, base_path=base_path),
+        prices=prices,
         dates=load_dividend_dates(session, dividend_dates, base_path=base_path),
+        events=DIVIDENDS,
     )
 
 
 @dataclass(frozen=True)
 class _Laid:
-    """A daily history and its dividend dates, laid out as a month idea reads them."""
+    """A daily history and its dates, laid out as a month idea reads them."""
 
     sessions: list[date]
     names: list[NameBars]
@@ -150,19 +183,33 @@ def _lay_out(
             f"idea {idea.name} is declared on the {idea.returns!r} return; the event test "
             f"measures the {RESIDUAL!r} one"
         )
+    if idea.events not in DATES_SAID or source.events not in DATES_SAID:
+        raise EventTestError(f"idea {idea.name} reads {idea.events!r} dates; there are none")
+    if idea.events != source.events:
+        raise EventTestError(
+            f"idea {idea.name} reads {DATES_SAID[idea.events]}; it was pointed at "
+            f"{DATES_SAID[source.events]}"
+        )
+    if idea.events == DIVIDENDS and (idea.exactly is not None or idea.not_month_before):
+        # The dividend rule has neither: a card that sets one would say what is not done.
+        raise EventTestError(
+            f"idea {idea.name} sets an exact count or the month before; the dividend "
+            "rule reads neither"
+        )
+    said = DATES_SAID[source.events]
     refuse_the_holdout(history)
     if (dates.daily_history, dates.daily_history_content_hash) != (
         history.dataset_version_id,
         history.content_hash,
     ):
         raise EventTestError(
-            f"dividend dates {dates.dataset_version_id} were read from daily history "
+            f"{said} {dates.dataset_version_id} were read from daily history "
             f"{dates.daily_history} ({dates.daily_history_content_hash[:12]}), not from "
             f"{history.dataset_version_id} ({history.content_hash[:12]})"
         )
     if len(dates.frame) and max(dates.frame["session"]) >= HOLDOUT_START:
         raise EventTestError(
-            f"dividend dates {dates.dataset_version_id} hold a date on "
+            f"{said} {dates.dataset_version_id} hold a date on "
             f"{max(dates.frame['session'])}; nothing from {HOLDOUT_START} on may be read"
         )
 
@@ -173,13 +220,25 @@ def _lay_out(
         history, sessions, failures=failures, progress=progress
     )
     symbols = [name.symbol for name in names]
-    found = predicted_months(
-        dates.frame, symbols, sessions, lags=idea.lags, payer_months=idea.payer_months
-    )
+    if idea.events == EARNINGS:
+        found = expected_months(
+            dates.frame,
+            symbols,
+            sessions,
+            lags=idea.lags,
+            months=idea.payer_months,
+            exactly=idea.exactly,
+            not_month_before=idea.not_month_before,
+        )
+    else:
+        found = predicted_months(
+            dates.frame, symbols, sessions, lags=idea.lags, payer_months=idea.payer_months
+        )
 
     members = members_in_force(source.prices.spells, symbols, sessions)
     longest_month = int(np.bincount(found.session_month).max())
-    # The furthest month a prediction reads (``predicted_month.py``).
+    # The furthest whole month a prediction reads (``predicted_month.py``, and the same
+    # in ``earnings_month.py``).
     months_read = max(max(idea.lags), NEAREST_MONTH + idea.payer_months - 1)
     out_after = max(WINDOW, months_read * longest_month)
     try:
@@ -240,12 +299,16 @@ def _source_facts(
             "traded_feed": source.prices.traded_feed,
             "index": history.index_name,
         },
-        "dividend_dates": {
+        # ``dividend_dates`` or ``earnings_dates``: the table the idea's dates are read
+        # from. A name and a calendar month it went ex-dividend in, or announced in, as
+        # the idea reads it.
+        ("earnings_dates" if source.events == EARNINGS else "dividend_dates"): {
             "dataset_version": dates.dataset_version_id,
             "content_hash": dates.content_hash,
             "rows": len(dates.frame),
-            # A name and a calendar month it went ex-dividend in, as the idea reads it.
-            "name_months_paid": int(laid.found.paid.sum()),
+            ("name_months_announced" if source.events == EARNINGS else "name_months_paid"): int(
+                laid.found.paid.sum()
+            ),
         },
         "first_session": sessions[0].isoformat(),
         "last_session": sessions[-1].isoformat(),
@@ -263,7 +326,8 @@ def _source_facts(
             for name in laid.names
             if name.worthless_after is not None
         },
-        # Of the payers that are members on a month's entry, summed over the months.
+        # Of the names counted (payers, regular announcers) that are members on a month's
+        # entry, summed over the months.
         "holdings": why_not_held(laid.found, laid.returns, laid.members),
         "left_out": {
             "sessions_before": laid.out_before,
@@ -303,7 +367,7 @@ def run_event_reach(
     failures: Mapping[str, date] = FAILURES,
     left_out: Sequence[LeftOut] = LEFT_OUT,
 ) -> dict[str, Any]:
-    """What a run of ``idea`` could see on the history and its dividend dates; with
+    """What a run of ``idea`` could see on the history and its dates; with
     ``plants``, a known drift planted on that many placebos and how often it is found.
     No edge and no p-value of the idea is in what comes back, nor worked out
     (``month_reach.py``). ``flips`` and ``seed`` other than the idea's own make it a
@@ -336,7 +400,7 @@ def run_event_idea(
     failures: Mapping[str, date] = FAILURES,
     left_out: Sequence[LeftOut] = LEFT_OUT,
 ) -> dict[str, Any]:
-    """The run of ``idea`` on the history and its dividend dates, and its reading by
+    """The run of ``idea`` on the history and its dates, and its reading by
     the adopted rule (``month_run.py``).
 
     Without ``placebo`` it is the idea's one run, refused before anything is loaded

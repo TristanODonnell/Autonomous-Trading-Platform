@@ -525,3 +525,24 @@ DIVIDEND_DATES_SCHEMA = pa.schema(
         pa.field("special", pa.bool_(), nullable=True),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Earnings dates (research): the results announcements of a daily history
+# ---------------------------------------------------------------------------
+
+# One row per ticker per session with a results announcement: a form 8-K under item
+# 2.02 in the SEC's filing list of the ticker's company. ``session`` is the first session
+# the news could be traded on: the day it was accepted, or the next session when it was
+# accepted after the close or on a day that is not a session. ``accepted_at`` and
+# ``accession`` are those of the session's first such filing, and ``filings`` how many
+# there were. ``cik`` is the SEC's number of the company.
+EARNINGS_DATES_SCHEMA = pa.schema(
+    [
+        pa.field("symbol", pa.string(), nullable=False),
+        pa.field("session", pa.date32(), nullable=False),
+        pa.field("cik", pa.int64(), nullable=False),
+        pa.field("accession", pa.string(), nullable=False),
+        pa.field("accepted_at", UTC_TIMESTAMP, nullable=False),
+        pa.field("filings", pa.int32(), nullable=False),
+    ]
+)

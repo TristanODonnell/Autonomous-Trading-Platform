@@ -449,3 +449,108 @@ class TestBuildDividendDatesCli:
         assert (
             "Dividend dates not built: dataset version daily_history_x" in capsys.readouterr().out
         )
+
+
+class TestBuildEarningsDatesCli:
+    """``atp datasets build-earnings-dates``: options, the result file, the exit codes."""
+
+    _BASE = ["datasets", "build-earnings-dates", "--daily-history", "daily_history_x"]
+    result: Any
+
+    @pytest.fixture()
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """Replaces the service: records each call and returns ``self.result``."""
+        from autonomous_trading_platform.application.services import (
+            earnings_dates_service as dates_service,
+        )
+
+        calls: list[dict[str, Any]] = []
+        test = self
+
+        class _Service:
+            def __init__(self, session: Any, *, base_path: Any = None) -> None:
+                calls.append({"base_path": base_path})
+
+            def build(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs)
+                kwargs["progress"]("company 0 of 583")
+                return test.result
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(dates_service, "EarningsDatesService", _Service)
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        return calls
+
+    def _result(self, status: str, **fields: Any) -> Any:
+        from autonomous_trading_platform.contracts.runtime.earnings_dates import (
+            EarningsDatesBuildResult,
+        )
+
+        return EarningsDatesBuildResult(
+            status=status,  # type: ignore[arg-type]
+            daily_history="daily_history_x",
+            first_day=date(2016, 1, 4),
+            last_day=date(2026, 5, 15),
+            **fields,
+        )
+
+    def test_registered_and_needs_a_history_and_one_mode(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([*self._BASE, "--plan"])
+        assert args.func is datasets_cmd.handle_build_earnings_dates
+        assert args.daily_history == "daily_history_x"
+        assert (args.plan, args.enforce, args.output, args.data_root) == (True, False, None, None)
+        for incomplete in (
+            self._BASE,
+            [*self._BASE, "--plan", "--enforce"],
+            ["datasets", "build-earnings-dates", "--plan"],
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args(incomplete)
+
+    def test_a_plan_asks_nothing_and_exits_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned", tickers=734)
+        args = build_parser().parse_args([*self._BASE, "--plan", "--data-root", "data"])
+        assert args.func(args) == 0
+        assert built[0]["base_path"] == Path("data") and built[0]["plan_only"] is True
+        assert built[0]["daily_history"] == "daily_history_x"
+        assert built[0]["now_utc"].tzinfo is UTC and isinstance(built[0]["now_utc"], datetime)
+        captured = capsys.readouterr()
+        assert "Earnings dates of daily_history_x" in captured.out
+        assert '"status": "planned"' in captured.out and '"tickers": 734' in captured.out
+        # How far the asking is goes to the other stream: the result stays JSON alone.
+        assert "company 0 of 583" in captured.err and "company 0 of" not in captured.out
+
+    def test_a_build_writes_its_result_to_the_output_file(
+        self, built: list[dict[str, Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        self.result = self._result(
+            "created",
+            dataset_version_id="earnings_dates_x",
+            tickers=734,
+            requests=1195,
+            content_hash="ef" * 32,
+        )
+        output = tmp_path / "dates" / "result.json"
+        args = build_parser().parse_args([*self._BASE, "--enforce", "--output", str(output)])
+        assert args.func(args) == 0
+        assert built[0]["plan_only"] is False
+        written = json.loads(output.read_text(encoding="utf-8"))
+        assert (written["status"], written["dataset_version_id"]) == ("created", "earnings_dates_x")
+        assert written["requests"] == 1195 and written["content_hash"] == "ef" * 32
+        assert '"dataset_version_id": "earnings_dates_x"' in capsys.readouterr().out
+
+    def test_a_refusal_exits_one_and_says_why(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("refused", errors=["SEC_USER_AGENT is not set"])
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        assert "Earnings dates not built: SEC_USER_AGENT is not set" in capsys.readouterr().out

@@ -33,17 +33,41 @@ by the user that day, before any result of the idea was read:
 
 What a run could see was worked out for this card (2026-12-01, the hash below): an
 edge of 0.156% a month is found four times in five.
+
+**The earnings month** (direction board, idea 6; the user's go-ahead 2026-12-02). A
+stock is held "on" for the calendar month its results are expected in, from its own
+announcements a year before, and is compared with the other regular announcers that
+month. The rule is the paper's "previous year" method (Lamont and Frazzini 2007, read in
+full 2026-12-02; ``earnings_month.py``), with what differs here said on the card's page
+in the research plan: every stock at the same weight where the paper weights by size,
+the twelve months of a regular announcer ending two back, and the month before read as
+far as the decision sees it. Declared to be measured: what a run could see is worked
+out first, and the card is confirmed by the user before it is run.
+
+**A card grows, and an old card keeps its hash.** The fields the earnings month needed
+(``events``, ``exactly``, ``not_month_before``) came after the dividend month's card was
+confirmed. A field added later is hashed only on a card that sets it to something other
+than its default, so the confirmed card has the hash it was confirmed under.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from . import earnings_month
 from .gap import MIN_BASKET
 from .predicted_month import LAGS, PAYER_MONTHS
+
+# The dates an idea's rule reads: the dividend dates table, or the earnings dates table.
+DIVIDENDS = "dividends"
+EARNINGS = "earnings"
+# The fields added after the first card was confirmed, and the value each has on a card
+# that does not use it (module docstring).
+_ADDED_LATER: dict[str, Any] = {"events": DIVIDENDS, "exactly": None, "not_month_before": False}
 
 
 @dataclass(frozen=True)
@@ -54,9 +78,10 @@ class Idea:
     published: str
     # Why it should hold: an idea with no reason is a pattern.
     reason: str
-    # A dividend is predicted in a month the name paid this many months before.
+    # An event is predicted in a month the name had one this many months before.
     lags: tuple[int, ...]
-    # A payer: a payment in one of this many months, the last of them two back.
+    # A name is counted (a payer, a regular announcer) by its events in this many
+    # months, the last of them two back.
     payer_months: int
     # A day is counted when each basket holds at least this many names with a move.
     min_basket: int
@@ -69,9 +94,20 @@ class Idea:
     # Draws of luck and their seed.
     flips: int = 10_000
     seed: int = 20261201
+    # The dates the rule reads (``DIVIDENDS`` or ``EARNINGS``).
+    events: str = DIVIDENDS
+    # A name is counted with exactly this many events in its months; None: with one or
+    # more.
+    exactly: int | None = None
+    # An event of the month before that the decision can see takes the prediction away.
+    not_month_before: bool = False
 
     def content_hash(self) -> str:
-        body = json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        card = asdict(self)
+        for name, unused in _ADDED_LATER.items():
+            if card[name] == unused:
+                del card[name]
+        body = json.dumps(card, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
     def describe(self) -> dict[str, Any]:
@@ -101,11 +137,37 @@ DIVIDEND_MONTH = Idea(
     min_basket=MIN_BASKET,
 )
 
-IDEAS: dict[str, Idea] = {DIVIDEND_MONTH.name: DIVIDEND_MONTH}
+EARNINGS_MONTH = Idea(
+    name="earnings_month",
+    said=(
+        "In a calendar month its results are expected in, a stock earns more than the "
+        "other regular announcers do that month."
+    ),
+    published=(
+        "Lamont and Frazzini, The earnings announcement premium and trading volume, NBER "
+        "Working Paper 13090 (2007)"
+    ),
+    reason=(
+        "An announcement draws attention: small investors buy what catches their eye, "
+        "and the price is pushed up around it."
+    ),
+    lags=earnings_month.LAGS,
+    payer_months=earnings_month.MONTHS,
+    min_basket=MIN_BASKET,
+    events=EARNINGS,
+    exactly=earnings_month.EXACTLY,
+    not_month_before=True,
+)
 
-# Ideas whose reach is worked out and whose run is refused (module docstring). None
-# now: the dividend month's card and reading rule were confirmed on 2026-12-01.
-MEASURED_ONLY: frozenset[str] = frozenset()
+IDEAS: dict[str, Idea] = {
+    DIVIDEND_MONTH.name: DIVIDEND_MONTH,
+    EARNINGS_MONTH.name: EARNINGS_MONTH,
+}
+
+# Ideas whose reach is worked out and whose run is refused (module docstring). The
+# dividend month's card and reading rule were confirmed on 2026-12-01; the earnings
+# month's card waits for what a run of it could see.
+MEASURED_ONLY: frozenset[str] = frozenset({EARNINGS_MONTH.name})
 
 # The hash of each card as the user confirmed it (module docstring). The dividend
 # month's is the card its reach was worked out for on 2026-12-01.
@@ -137,17 +199,62 @@ def idea_named(name: str) -> Idea:
         raise ValueError(f"no idea is named {name!r} (there is: {known})") from None
 
 
-def render_idea(described: dict[str, Any]) -> str:
-    """An idea's card (``Idea.describe``) as lines to read."""
+@dataclass(frozen=True)
+class Words:
+    """How a report names the two sides of an idea."""
+
+    # What a name on the "on" side has: "a dividend predicted".
+    predicted: str
+    # The names it is compared with: "the other payers".
+    others: str
+    # One of the names counted: "payer".
+    one: str
+
+
+WORDS: dict[str, Words] = {
+    DIVIDENDS: Words(predicted="a dividend predicted", others="the other payers", one="payer"),
+    EARNINGS: Words(
+        predicted="results expected",
+        others="the other regular announcers",
+        one="regular announcer",
+    ),
+}
+
+
+def words_of(described: Mapping[str, Any]) -> Words:
+    """The words for a card as ``Idea.describe`` gives it."""
+    return WORDS[described.get("events", DIVIDENDS)]
+
+
+def _rule_lines(described: Mapping[str, Any]) -> list[str]:
     lags = ", ".join(str(lag) for lag in described["lags"])
+    months = described["payer_months"]
+    if described.get("events", DIVIDENDS) == DIVIDENDS:
+        return [
+            f"  A dividend is predicted in a month the name paid {lags} months before.",
+            f"  A payer: a payment in one of {months} months, the last of them two back.",
+        ]
+    unless = (
+        ", unless it has announced again in the month before, as far as the decision sees"
+        if described.get("not_month_before")
+        else ""
+    )
+    exactly = described.get("exactly")
+    counted = "one announcement or more" if exactly is None else f"exactly {exactly} announcements"
+    return [
+        f"  Results are expected in a month the company announced {lags} months before{unless}.",
+        f"  A regular announcer: {counted} in {months} months, the last of them two back.",
+    ]
+
+
+def render_idea(described: Mapping[str, Any]) -> str:
+    """An idea's card (``Idea.describe``) as lines to read."""
     lines = [
         f"Idea {described['name']}",
         f"  {described['said']}",
         f"  Published: {described['published']}",
         f"  Why it should hold: {described['reason']}",
-        f"  A dividend is predicted in a month the name paid {lags} months before.",
-        f"  A payer: a payment in one of {described['payer_months']} months, the last of "
-        "them two back.",
+        *_rule_lines(described),
         f"  Measured on the {described['returns']} return; a day is counted with at least "
         f"{described['min_basket']} names in each basket.",
         f"  Counted as {described['cells']} cell(s), {described['q']:.0%} of passes allowed "

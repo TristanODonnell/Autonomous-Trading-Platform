@@ -49,7 +49,7 @@ from .gap import (
     month_books,
     planted_check,
 )
-from .ideas import Idea
+from .ideas import Idea, words_of
 from .predicted_month import PredictedMonths
 
 __all__ = ["READ_OUT_NOWHERE", "render_month_reach", "run_month_reach"]
@@ -217,6 +217,7 @@ def size_line(label: str, size: Mapping[str, float] | None) -> str:
 def held_lines(report: Mapping[str, Any]) -> list[str]:
     """The months held, the sessions counted and the names a month, as lines."""
     months, sessions, baskets = report["months"], report["sessions"], report["baskets"]
+    words = words_of(report["idea"])
     lines = [
         f"Months held: {months['held']} ({months['first']} to {months['last']}); "
         f"sessions counted: {sessions['counted']} ({sessions['first']} to {sessions['last']}), "
@@ -224,9 +225,9 @@ def held_lines(report: Mapping[str, Any]) -> list[str]:
     ]
     if baskets["predicted"] is not None and baskets["others"] is not None:
         lines.append(
-            f"Names a month: a dividend predicted {baskets['predicted']['middle']:.0f} "
-            f"({baskets['predicted']['fewest']} to {baskets['predicted']['most']}); the other "
-            f"payers {baskets['others']['middle']:.0f} ({baskets['others']['fewest']} to "
+            f"Names a month: {words.predicted} {baskets['predicted']['middle']:.0f} "
+            f"({baskets['predicted']['fewest']} to {baskets['predicted']['most']}); "
+            f"{words.others} {baskets['others']['middle']:.0f} ({baskets['others']['fewest']} to "
             f"{baskets['others']['most']}); {baskets['names_ever_held']} names held in all"
         )
     return lines

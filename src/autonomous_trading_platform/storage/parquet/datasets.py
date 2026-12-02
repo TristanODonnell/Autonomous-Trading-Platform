@@ -9,6 +9,7 @@ from .schemas import (
     CORPORATE_ACTION_SCHEMA,
     DAILY_HISTORY_SCHEMA,
     DIVIDEND_DATES_SCHEMA,
+    EARNINGS_DATES_SCHEMA,
     FEATURE_LIQUIDITY_SCHEMA,
     FEATURE_MOVING_AVERAGE_SCHEMA,
     FEATURE_REGIME_CLASSIFICATION_SCHEMA,
@@ -306,5 +307,14 @@ DIVIDEND_DATES_DATASET = ParquetDataset(
     schema=DIVIDEND_DATES_SCHEMA,
     schema_version="1.0.0",
     root_parts=("dividend_dates",),
+    partition_cols=(),
+)
+
+# Some tens of thousands of rows, read whole by the event test: one file per version.
+EARNINGS_DATES_DATASET = ParquetDataset(
+    dataset_key="earnings_dates",
+    schema=EARNINGS_DATES_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("earnings_dates",),
     partition_cols=(),
 )

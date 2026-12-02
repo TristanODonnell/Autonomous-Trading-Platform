@@ -49,6 +49,12 @@ class Settings:
             os.getenv("ALPACA_DATA_BASE_URL") or ALPACA_DATA_BASE_URL
         ).rstrip("/")
 
+        # Who asks the SEC for its public filing lists (``ingestion/filings``): the SEC
+        # wants every client to name itself with a contact, as the User-Agent of each
+        # request. A contact is a person's: it is set where the job runs, never in the
+        # repository, and is not logged.
+        self.sec_user_agent = (os.getenv("SEC_USER_AGENT") or "").strip() or None
+
         self.universe_rebalance_cadence = os.getenv(
             "UNIVERSE_REBALANCE_CADENCE",
             "daily",
