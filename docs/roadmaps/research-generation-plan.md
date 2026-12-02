@@ -304,7 +304,7 @@ finish line.
 |---|---|---|---|
 | 1 | The dividend dates of the daily history, as a versioned table (`atp datasets build-dividend-dates`): both sources, and the prices lead | The table on B for all 734 names, its counts as in the sample | 🟢 done 2026-12-01 UTC: merged as PR #221 (`68e66ec93`), on A and B; built on B on the user's go-ahead ("Plan, then build"), 19 seconds, `dividend_dates_20261201T070040Z_a9b6ea54`. **16,677 dates on member days, 578 tickers, about 1,600 a year, 98% confirmed by both sources.** Section 5, "The dividend dates table, built on B" |
 | 2 | The test itself: what follows a date, read against luck, with what a run could see and a planted edge first | It finds the planted edge and says what size of edge it could see | 🟢 done 2026-12-01 UTC: built and rehearsed on the laptop, merged as PR #222 (`1b0bc56ab`), on B. A's deploy of it was skipped by the market-hours freeze (merged 13:48 New York); A takes it with the next merge outside the freeze, and nothing on A reads this code. **Decided 2026-12-01, "The published rule":** a stock is "on" for the calendar month a dividend is predicted in from its own past payments (one 3, 6, 9 or 12 months earlier; Hartzmark and Solomon 2013, the rule to be read from the paper in full for the card), compared with the other dividend payers that month. Not chosen: the days before the predicted date; both together. On made-up prices at real size a planted edge is found as often as the arithmetic says (below, "Checked (row 2)"). **The finish line, the reach on B's real bars** (`atp research event-test --reach`), run on the user's go-ahead ("Run it now"): **a run would find the dividend month four times in five at 1.9% a year (0.16% a month), and a pass alone needs 1.1%**; a drift planted on 40 placebos is found as often as the arithmetic says. No result of the idea was read. Section 5, "What a run of the dividend month could see, on B's real bars" |
-| 3 | Idea 2 declared and run once | A verdict, in % a year | 🟡 2026-12-01 UTC: the paper read in full; **the card confirmed and the rule its result is read by adopted by the user** ("Keep 3, 6, 9, 12 for all", "Keep 10%", "Pass + both halves"), before any result was read; what trading the baskets costs counted on B (2.97 bp a month). **The code for the one run is built and tested on the laptop** (`atp research event-test --run`; 152 tests on a made-up market), on branch `research/event-test-dividend-month-run`. Still a bet. Next, each on the user's word: the merge, a rehearsal on B on a placebo (no result of the idea is read), then the one run |
+| 3 | Idea 2 declared and run once | A verdict, in % a year | 🟢 done 2026-12-02 UTC: run once, no finding (the verdict closes this cell). 2026-12-01 UTC: the paper read in full; **the card confirmed and the rule its result is read by adopted by the user** ("Keep 3, 6, 9, 12 for all", "Keep 10%", "Pass + both halves"), before any result was read; what trading the baskets costs counted on B (2.97 bp a month). **The code for the one run is built and tested on the laptop** (`atp research event-test --run`; 152 tests on a made-up market), on branch `research/event-test-dividend-month-run`. Merged as PR #224 (`27b07360b`), on A and B. 2026-12-02 UTC, on B, each on the user's word: a rehearsal on a placebo, which read luck as it should, then the one run. **The verdict: no edge above 1.88% a year (0.156% a month) in the declared direction; a smaller one could not be told.** Measured: 0.99% a year (0.082% a month), p = 0.13 against a level of 0.10. Nothing is built on the idea as declared, and it is not run again. Section 5, "The dividend month's one run: the result" |
 
 *Decided (row 1).* 2026-12-01, "Both, prices lead": a date is read from the step in the
 daily history's two closes, and the provider's record confirms it and names the amount.
@@ -578,14 +578,22 @@ code for the one run". In short:
   see; an edge gone by the second half reads "passes the control, not a finding"; a
   gap the other way does not pass.
 
-The run itself waits: the merge and the deploy are the user's; then a rehearsal on B
-on a placebo, and the one run, each on the user's go-ahead. A placebo has baskets of
-its own: its reach and its cost come out near the measured ones and not equal, and
-what it holds to the letter is the months, the sessions and the names held (111, 2,316
-and 559). The one run has to say two numbers again, or it is not on the baskets that
-were measured: found four times in five at 1.88% a year, and 2.97 bp a month to trade
-the two baskets. The first is checked before any result is worked out: the launcher on
-B works the reach out again and stops unless it says what it said on 2026-12-01.
+*Run (row 3), the rehearsal and the one run.* 2026-12-02 UTC, on B, on the merge commit
+of PR #224 (`27b07360b`), each on the user's go-ahead. Section 5, "The dividend month's
+one run: the result". In short:
+
+- **The rehearsal on a placebo** held to the letter what a placebo can hold, the months,
+  the sessions and the names held (111, 2,316 and 559), and read luck: 0.21% a year,
+  p = 0.41. A placebo has baskets of its own, so its reach and its cost came out near
+  the measured ones and not equal.
+- **The one run was on the baskets that were measured.** Before any result was worked
+  out, the launcher on B worked the reach out again: found four times in five at 1.88%
+  a year, as on 2026-12-01. The run then said the cost again: 2.97 bp a month to trade
+  the two baskets.
+- **The result: 0.99% a year (0.082% a month), p = 0.13. No pass, so no finding.** By
+  the adopted rule: "no edge above 1.88% a year (0.156% a month) in the declared
+  direction; a smaller one could not be told". Nothing is built on the idea as
+  declared. It is not run again.
 
 **Signal screen, library v3: what the screen can see, worked out first (opened 2026-11-29)**
 
@@ -9266,8 +9274,8 @@ pipeline's own number, not a measured one.
 ### The code for the one run (2026-12-01, on the laptop)
 
 **What it is.** The last piece of the event test: the run of a confirmed idea, and its
-reading by the rule adopted before it. No result of the dividend month has been read:
-everything below is on a made-up market.
+reading by the rule adopted before it. No result of the dividend month had been read
+when this was built: everything below is on a made-up market.
 
 | File | What it holds |
 |---|---|
@@ -9306,5 +9314,77 @@ on the second half"; with 5 bp the other way, it does not pass.
 `ruff` is clean. `mypy` on the laptop names four lines, none of them changed here (two
 for stubs of `pandas` that this laptop lacks).
 
-**Not checked.** The run on real bars: that is the rehearsal on B on a placebo, after
-the merge and on the user's go-ahead.
+**Not checked here.** The run on real bars. That came on 2026-12-02 UTC, after the
+merge: the next section.
+
+### The dividend month's one run: the result (2026-12-02 UTC)
+
+The event test's row 3 (top board). **No finding.** By the adopted rule: "no edge above
+1.88% a year (0.156% a month) in the declared direction; a smaller one could not be
+told".
+
+**How it was run.** On B through `worker_job.sh`, on the merge commit of PR #224
+(`27b07360b`). Checked on both boxes first (A: app healthy, `NO_LIVE_TRADING=true`; B:
+the job lock free). Two jobs, each on the user's word:
+
+1. **The rehearsal on a placebo** ("you have my approval"), 04:50 UTC, exit 0, 19
+   seconds. Every payer's predicted months were handed to another payer. It held the
+   months, the sessions and the names to the letter (111, 2,316 and 559) and read luck:
+   0.21% a year, p = 0.41, "no edge above 2.06% a year". Its baskets are its own (160
+   and 243 names a month), so its reach and its cost are near the measured ones and not
+   equal.
+2. **The one run** ("Run it now"), 04:52 UTC, exit 0, 18 seconds, peak 562 MiB. The
+   launcher first worked the reach out again, with no result read: 111 months, 2,316
+   sessions, 193 and 214 names a month, found four times in five at 1.88% a year, as
+   on 2026-12-01. Only then the run, which said the cost again: 2.97 bp a month.
+   Result: `artifacts/event_test/month_run_20261202T045203Z.json` on B (sha256
+   `6853a4a3…`), a copy with the logs on the laptop (`b_month_run/`). The launcher left
+   a mark on B and refuses a second run.
+
+**The result** (net of the market, before costs; 44,984 holdings):
+
+| | % a year | % a month | bp a session |
+|---|---|---|---|
+| **The gap: the predicted basket less the other payers** | **0.99** | **0.082** | **0.40** |
+| The predicted basket alone | 0.85 | 0.070 | 0.34 |
+| The other payers alone | -0.15 | -0.012 | -0.06 |
+| The gap, first half (2017-03-01 to 2021-10-04) | 1.77 | 0.146 | 0.70 |
+| The gap, second half (2021-10-05 to 2026-05-15) | 0.22 | 0.018 | 0.09 |
+| A pass alone needs more than | 1.13 | 0.093 | 0.45 |
+| Found four times in five at | 1.88 | 0.156 | 0.75 |
+| Luck, one standard deviation | 0.88 | 0.073 | 0.35 |
+
+**The reading, by the rule.** p = 0.1309 against a level of 0.10: no pass, so no
+finding, and the halves do not enter. **Nothing is built on the idea as declared.** A
+smaller edge could not be told, which is not "nothing there". The paper's size beside
+it: 0.280% a month weighted by size, 0.366% with every stock the same weight. What the
+run could see is 56% of the first.
+
+**What the numbers look like, said beside the reading and not in its place.** My
+arithmetic, worked out after the result, with luck taken as a bell curve.
+
+- The gap points the declared way and is 1.1 times luck's spread: about one run in
+  eight with nothing in it shows as much. It is 88% of what a pass needed.
+- **It is 29% of the paper's size-weighted figure.** Were the paper's 0.28% a month
+  still there in these names, a gap this small would come up about 3 times in 1,000
+  (about 1 in 100 once our weaker prediction of the month is allowed for). So the
+  published size is very unlikely to be there in index members from 2017 to 2026.
+  The comparison is not exact: the paper's figure is for all US shares to 2011. What
+  the result leaves room for is between nothing and about 0.2% a month.
+- Both halves are above zero and nearly all of the gap is in the first. The halves
+  differ by less than one spread of such a difference (0.87), so "it faded" is not
+  shown either.
+- Less the cost of trading both baskets (2.97 bp a month) the measured gap is 5.2 bp a
+  month, and it is gone at 2.8 bp a trade one way. This is on a gap not told from
+  luck: it says what a real one of this size would be worth, and no more.
+- **A near miss is a miss.** The rule was fixed before the result so that it stays
+  one. Not done, and not to be done on this result: other lags, the days around the
+  date, another comparison basket, another level. Each is another card, declared
+  before it is read and counted as another look.
+
+**What it closes, and what it leaves.** The dividend month as declared is read once and
+is not run again. Counted: one idea run on the event test, no finding. The event test
+itself is proved on real bars from end to end (the dates table, the reach, the planted
+edge, the placebo, the one run, the reading), and the earnings ideas (direction page,
+ideas 5 and 6) use it. What they need that is not built: their dates, and a rule for
+who is held on which days after an event (today's baskets are by calendar month).
