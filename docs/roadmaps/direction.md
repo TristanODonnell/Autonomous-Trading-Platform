@@ -213,9 +213,14 @@ column is a judgement, not a measurement.
       push now", 2026-12-01).
 - [ ] P1 piece 3: the merge and the deploy to B.
 - [ ] P1 piece 3: the rehearsal on B on a placebo (`--run --placebo`: no result of the
-      idea is read). It has to say again what was measured: found four times in five
-      at 1.88% a year, 2.97 bp a month to trade the two baskets.
-- [ ] P1 piece 3: the one run on B, and its reading by the adopted rule.
+      idea is read). A placebo has baskets of its own, so its reach and its cost come
+      out near the measured ones and not equal; what it has to hold to the letter is
+      the months, the sessions and the names held (111, 2,316 and 559).
+- [ ] P1 piece 3: the one run on B, and its reading by the adopted rule. Before any
+      result is worked out, the reach is worked out again and has to say what it said
+      on 2026-12-01 (found four times in five at 1.88% a year), so the run is on the
+      baskets that were measured; the run then has to say that again, and 2.97 bp a
+      month to trade the two baskets.
 
 ## Closed chapters
 

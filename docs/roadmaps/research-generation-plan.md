@@ -579,9 +579,13 @@ code for the one run". In short:
   gap the other way does not pass.
 
 The run itself waits: the merge and the deploy are the user's; then a rehearsal on B
-on a placebo, and the one run, each on the user's go-ahead. Two numbers the run on B
-has to say again, or it is not on the baskets that were measured: found four times in
-five at 1.88% a year, and 2.97 bp a month to trade the two baskets.
+on a placebo, and the one run, each on the user's go-ahead. A placebo has baskets of
+its own: its reach and its cost come out near the measured ones and not equal, and
+what it holds to the letter is the months, the sessions and the names held (111, 2,316
+and 559). The one run has to say two numbers again, or it is not on the baskets that
+were measured: found four times in five at 1.88% a year, and 2.97 bp a month to trade
+the two baskets. The first is checked before any result is worked out: the launcher on
+B works the reach out again and stops unless it says what it said on 2026-12-01.
 
 **Signal screen, library v3: what the screen can see, worked out first (opened 2026-11-29)**
 
