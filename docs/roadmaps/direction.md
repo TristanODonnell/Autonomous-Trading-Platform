@@ -33,8 +33,10 @@ a research process that says honestly what it found.
   next ideas.
 - **The second idea is being prepared (2026-12-02).** The earnings month: a stock earns
   more in a month its results are expected in (2007). Its dates come free from the SEC.
-  The dates table, the rule and the card are built and tested on the laptop; no return
-  of the idea is read. Next: the table on B, what a run could see, then the card.
+  The dates table is built on B, and what a run could see is measured: it would find
+  the idea four times in five at 4.4% a year, 59% of the published size. The user
+  confirmed the card with that in hand. No return of the idea is read. Next: a
+  rehearsal on a placebo, then the one run.
 - **Why that is not a dead end.** A few percent a year is what such rules are known to
   give a book that only buys. Funds make more of the same edge by selling short, borrowing
   and holding thousands of names; none of the three makes an edge where there is none.
@@ -107,9 +109,9 @@ person; the stages between them run by themselves.
 | # | Step | Needs | State |
 |---|---|---|---|
 | L2.1 | Find where earnings dates come from for free, and how clean they are | Read-only scouting | ✅ 2026-12-02: the SEC's filing lists, free, each announcement with the time it became public. 578 of 734 tickers matched; a ticker's year shows exactly four announcements 81% of the time. Research plan, section 5, "The earnings dates: what the SEC holds for our tickers" |
-| L2.2 | An earnings dataset that records the day each number became known, versioned like the bars | L2.1; a medium build | 🟡 built and tested on the laptop 2026-12-02 (`atp datasets build-earnings-dates`): the dates of the announcements, not the numbers in them. The build on B waits for the merge and for the SEC contact set on B |
-| L2.3 | Declare the test before it is read, as an idea card (P2): the rule and its reason, buy-only and hedged, shared movement beyond the market's taken off, what the test could see worked out first | With the user | 🟡 the earnings month (idea 6) is a card declared "measure only" (2026-12-02). Shared movement beyond the market's is not taken off. Next: what a run could see on B, then the card to the user |
-| L2.4 | Run it once on the event test (P1) and read it by the rule | The user's go-ahead | ⚪ |
+| L2.2 | An earnings dataset that records the day each number became known, versioned like the bars | L2.1; a medium build | ✅ 2026-12-02 UTC (`atp datasets build-earnings-dates`): merged as PR #226, on A and B, and the table built on B (`earnings_dates_20261202T220635Z_84479d70`): 24,314 announcements for 578 tickers, the look's counts to the number. The dates of the announcements, not the numbers in them |
+| L2.3 | Declare the test before it is read, as an idea card (P2): the rule and its reason, buy-only and hedged, shared movement beyond the market's taken off, what the test could see worked out first | With the user | ✅ 2026-12-02 UTC: the earnings month (idea 6) is a card, measured first and then **confirmed by the user ("Confirm, go")**. What a run could see on B: found four times in five at 4.42% a year (1.75 bp a session), 59% of the published size; a pass alone needs 2.64% a year. Kept as they were: the floor of 20 names a basket (an eighth of the held sessions are not counted) and the level of 10%. Shared movement beyond the market's is not taken off. Research plan, section 5, "The earnings month: what a run could see on B" |
+| L2.4 | Run it once on the event test (P1) and read it by the rule | The user's go-ahead | 🟡 the user's word given with the card ("Confirm, go", 2026-12-02): a rehearsal on a placebo on B first, then the one run |
 
 ### Later (each waits for its trigger)
 
@@ -145,7 +147,7 @@ column is a judgement, not a measurement.
 | 3 | Intraday momentum on SPY (2018): the first half hour's direction carries into the last | Hedging and rebalancing late in the day | 5-minute SPY bars (99.8% whole on IEX) | One bet a day; the cost of trading may take it |
 | 4 | The turn of the month (1987): the market's return bunches around the month's end | Pay and pension money arriving | Daily prices | Twelve bets a year: our history can hardly judge it |
 | 5 | Earnings drift (1968): after good news the price keeps rising for weeks | Investors react too little to news | Earnings dates; the day's jump in price can stand in for the surprise | The best documented. Weaker in large stocks than it was |
-| 6 | The earnings month (2007): a stock does better in a month its results are expected in | An announcement draws attention, and small investors buy what catches their eye | The dates only; the month is known a year ahead | The paper reads it by the month, not the week: 0.61% a month published, weighted by size. **In work 2026-12-02**: dates from the SEC, the card declared "measure only". The same dataset as 5 |
+| 6 | The earnings month (2007): a stock does better in a month its results are expected in | An announcement draws attention, and small investors buy what catches their eye | The dates only; the month is known a year ahead | The paper reads it by the month, not the week: 0.61% a month published, weighted by size. **In work 2026-12-02**: dates from the SEC; a run would find it four times in five if 59% of the published size is left; the card confirmed by the user. The same dataset as 5 |
 | 7 | Quality (2013): profitable, steady companies beat weak ones | Investors overpay for exciting companies that earn nothing | Company financials, dated by the day they became public | Works for a book that only buys. Slow |
 | 8 | Value (1992): cheap stocks beat dear ones | Risk, or too much gloom | As 7 | Real over decades, with a drought of ten years |
 
@@ -235,9 +237,16 @@ column is a judgement, not a measurement.
 - [x] What comes after the dividend month: the earnings month (idea 6), its dates from
       the SEC, on the user's go for the look and the build ("usual email, go",
       2026-12-02 UTC).
-- [ ] The earnings month: the card confirmed with what a run could see on B in hand
-      (the floor of 20 names a basket with it), then one approval for the rehearsal on
-      a placebo and the one run.
+- [x] The earnings month's table on B, and what a run could see (2026-12-02 UTC,
+      inside "usual email, go"): found four times in five at 4.42% a year, 59% of the
+      published size. Found on the way: the report's figure "a month" reads low when
+      months are not counted (0.324% printed, 0.366% in a counted month).
+- [x] The earnings month's card confirmed by the user with what a run could see in
+      hand ("Confirm, go", 2026-12-02 UTC): the floor of 20 names a basket and the
+      level of 10% kept, read by the dividend month's rule. The same word covers the
+      rehearsal on a placebo and the one run. The figure "a month" repaired with it.
+- [ ] The earnings month: the rehearsal on a placebo on B, then the one run, read by
+      the adopted rule.
 
 ## Closed chapters
 
@@ -269,3 +278,5 @@ column is a judgement, not a measurement.
 | 2026-12-01 | The card confirmed and the reading rule adopted by the user, before any result was read: the level stays 10% ("Keep 10%"), and a finding passes and is above zero in each half of the sessions ("Pass + both halves"); no pass reads "no edge above" what the run could see, with the paper's size beside it. The code for the one run built and tested on the laptop (`atp research event-test --run`, 152 tests on a made-up market): it runs the confirmed card at the card's own settings and refuses anything else, and a rehearsal is a placebo that reads no result of the idea. Next: the commit, the merge, a rehearsal on B on a placebo, then the one run, each on the user's word |
 | 2026-12-02 | P1 piece 3 done, and with it P1. The code merged as PR #224, on A and B. On B, each on the user's word: a rehearsal on a placebo (it read luck, p = 0.41), then the dividend month's one run, on the baskets that were measured (the reach worked out again first: 1.88% a year). **No finding: 0.99% a year (0.082% a month), p = 0.13 against a level of 0.10. By the adopted rule, "no edge above 1.88% a year (0.156% a month); a smaller one could not be told".** Beside it, my arithmetic: the measured gap is 29% of the paper's size-weighted 0.28% a month, and a gap this small would be very unlikely if that size were still there. Nothing is built on the idea; it is not run again. Proposed next: the earnings ideas (5 and 6) |
 | 2026-12-02 | The earnings month (idea 6) started on the user's go. The data plan serves no earnings dates; the SEC does, free, and the user's contact is given to it on their word. Read-only look: 578 of 734 tickers matched, 24,314 announcements, 45% accepted after the close. The paper read from the file: the rule is by month, 0.61% a month published, weighted by size. Built and tested on the laptop, on `research/event-test-earnings-month`: the dates table, the rule, the card declared "measure only" (60 tests). No return of the idea is read. Open for the card: June, September and December have about 20 expected names, at the floor. Next: the merge, the table on B, what a run could see |
+| 2026-12-02 | The earnings month merged as PR #226, on A and B. On B, inside the user's go: the SEC contact set by pipe, the dates table built (1,125 requests, none refused; 578 tickers and 24,314 announcements, the look's counts to the number), then what a run could see, 23 seconds: **found four times in five at 4.42% a year (1.75 bp a session), 59% of the published 0.62% a month**; a pass alone needs 2.64% a year. Luck is 2.4 times as wide as for the dividend month. 268 of 2,316 held sessions are not counted (a basket under 20 names). A planted drift is found as often as the arithmetic says. Found: the report's figure "a month" reads low when months are not counted; to repair before the run. No result of the idea was read. Next: the card to the user, for one approval |
+| 2026-12-02 | The earnings month's card confirmed by the user with the reach in hand ("Confirm, go"): the floor of 20 names and the level of 10% kept, read by the dividend month's rule; it is the second look on the event test, and a pass is read with that. Built with it: the card's fingerprint held in the code as the one confirmed, so `--run` runs that card and refuses any other; and the repair of the figure "a month" (a size a month is of the 20.86 sessions a held month has: 0.366% where the report printed 0.324%). The two tests of the repair fail on the arithmetic as it was. Next, inside the same word: a rehearsal on a placebo on B, then the one run |

@@ -26,6 +26,7 @@ from autonomous_trading_platform.application.services.history_screen_service imp
     HistoryScreenError,
     HistoryScreenSource,
 )
+from autonomous_trading_platform.research.event_test import ideas
 from autonomous_trading_platform.research.event_test.gap import month_books
 from autonomous_trading_platform.research.event_test.ideas import (
     DIVIDEND_MONTH,
@@ -424,7 +425,7 @@ def test_what_a_run_of_the_earnings_month_could_see_is_worked_out_on_its_dates()
     assert report["months"]["held"] == HELD_MONTHS
     assert report["baskets"]["predicted"]["middle"] == float(A_CYCLE)
     assert report["baskets"]["others"]["middle"] == float(2 * A_CYCLE)
-    assert report["idea"]["name"] == "earnings_month" and report["idea"]["measured_only"] is True
+    assert report["idea"]["name"] == "earnings_month" and report["idea"]["confirmed"] is True
     source = report["source"]
     assert "dividend_dates" not in source
     assert source["earnings_dates"] == {
@@ -454,10 +455,36 @@ def test_a_company_that_announces_a_fifth_time_is_not_held_while_its_year_holds_
     assert held[first_session(25), 1]
 
 
-def test_the_earnings_month_is_rehearsed_on_a_placebo_and_its_run_is_refused():
+def test_the_earnings_month_is_run_on_its_confirmed_card_and_on_no_other(monkeypatch):
+    """The made-up market pays 5 bp a session in the month a company announces."""
     source = _earnings_source(price_frame(seed=3, drift=0.0005))
+    run = _run(source, idea=EARNINGS_MONTH)
+    assert run["of"] == THE_RUN and run["idea"]["confirmed"] is True
+    assert run["result"]["edge"]["bp_a_session"] == pytest.approx(5.0, abs=2.0)
+    assert run["reading"]["key"] == "finding_above_cost"
+    # Held against the earnings paper's own figures, the largest tenth the nearer.
+    beside = run["reading"]["beside_the_paper"]
+    assert beside["pct_a_month"] == PUBLISHED["earnings_month"]["pct_a_month"]
+    assert beside["nearer_ours"] == "largest_tenth"
+    text = render_month_run(run)
+    assert text.startswith(
+        f"The one run of earnings_month (card {EARNINGS_MONTH.content_hash()[:12]})"
+    )
+    assert "less the other regular announcers, net of the market" in text
+    assert "0.621% in the largest tenth of companies" in text
+    assert "payer" not in text and "dividend" not in text
+    # Another floor is another card: refused before anything is loaded.
+    nothing: Any = object()
+    with pytest.raises(EventTestError, match="is not the card that was confirmed"):
+        _run(nothing, idea=replace(EARNINGS_MONTH, min_basket=10))
+    # And declared to be measured again, the card itself is not run.
+    monkeypatch.setattr(ideas, "MEASURED_ONLY", frozenset({"earnings_month"}))
     with pytest.raises(EventTestError, match="declared to be measured, not yet to be run"):
-        _run(source, idea=EARNINGS_MONTH)
+        _run(nothing, idea=EARNINGS_MONTH)
+
+
+def test_the_earnings_month_is_rehearsed_on_a_placebo():
+    source = _earnings_source(price_frame(seed=3, drift=0.0005))
     report = _run(source, idea=EARNINGS_MONTH, placebo=True, flips=500)
     assert report["of"] != A_PLACEBO and report["of"].startswith(
         "a placebo: every regular announcer's predicted months handed to another regular"

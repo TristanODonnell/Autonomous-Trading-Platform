@@ -44,6 +44,8 @@ three, so each half's size is beside the reading, and is read.
 
 **The paper's size is beside every reading** (``PUBLISHED``): the edge as a share of it
 where the run passes, and what the run could see as a share of it where it does not.
+Both are sizes a month, and a month is the sessions a held month has, counted or not
+(``month_reach.held_and_counted``): like the paper's figure, the size of a whole month.
 
 **One run.** The idea is read once, on its confirmed card and at the card's settings
 (``month_run.py``). Other lags, other dates or other names are another card, declared
@@ -198,7 +200,8 @@ def read_month_result(
     """The reading of a gap by the rule above.
 
     ``edge``, ``passes_alone``, ``found_4_in_5`` and ``half_edges`` are gaps a session,
-    as fractions. ``traded_a_month`` is the part of a basket traded at a month's turn,
+    as fractions. ``sessions_a_month`` is the sessions a held month has, counted or
+    not. ``traded_a_month`` is the part of a basket traded at a month's turn,
     the two baskets added (None: no two held months next to each other)."""
     if not tested or edge is None:
         return _reading("not_tested", f"not tested: {reason}")

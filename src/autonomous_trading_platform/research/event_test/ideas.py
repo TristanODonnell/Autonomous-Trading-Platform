@@ -41,8 +41,20 @@ month. The rule is the paper's "previous year" method (Lamont and Frazzini 2007,
 full 2026-12-02; ``earnings_month.py``), with what differs here said on the card's page
 in the research plan: every stock at the same weight where the paper weights by size,
 the twelve months of a regular announcer ending two back, and the month before read as
-far as the decision sees it. Declared to be measured: what a run could see is worked
-out first, and the card is confirmed by the user before it is run.
+far as the decision sees it.
+
+What a run could see was worked out for this card first (2026-12-02, the hash below): an
+edge of 4.42% a year, 1.75 bp a session, is found four times in five, which is 59% of
+the size the paper gives for the largest tenth of companies. The card was confirmed by
+the user that day with that in hand, before any result of the idea was read ("Confirm,
+go"):
+
+- **At least 20 names a basket, kept.** Few companies announce in June, September and
+  December, so an eighth of the held sessions are not counted (268 of 2,316). A lower
+  floor is another card, with its own reach.
+- **The level, kept at 10%**, as the dividend month's. This is the second idea run on the
+  event test: two looks at 10% each make it 19% that one passes by luck alone.
+- **Read by the dividend month's rule** ("Pass + both halves"): ``reading.py``.
 
 **A card grows, and an old card keeps its hash.** The fields the earnings month needed
 (``events``, ``exactly``, ``not_month_before``) came after the dividend month's card was
@@ -164,15 +176,17 @@ IDEAS: dict[str, Idea] = {
     EARNINGS_MONTH.name: EARNINGS_MONTH,
 }
 
-# Ideas whose reach is worked out and whose run is refused (module docstring). The
-# dividend month's card and reading rule were confirmed on 2026-12-01; the earnings
-# month's card waits for what a run of it could see.
-MEASURED_ONLY: frozenset[str] = frozenset({EARNINGS_MONTH.name})
+# Ideas whose reach is worked out and whose run is refused (module docstring). None
+# now: the dividend month's card and reading rule were confirmed on 2026-12-01, the
+# earnings month's card on 2026-12-02. A new idea starts here.
+MEASURED_ONLY: frozenset[str] = frozenset()
 
-# The hash of each card as the user confirmed it (module docstring). The dividend
-# month's is the card its reach was worked out for on 2026-12-01.
+# The hash of each card as the user confirmed it (module docstring): the card its reach
+# was worked out for, the dividend month's on 2026-12-01 and the earnings month's on
+# 2026-12-02.
 CONFIRMED: dict[str, str] = {
     DIVIDEND_MONTH.name: "5570627e393906dfabbbc4ebd6eadcf818e70caab3722d621d34cfeb1be523ac",
+    EARNINGS_MONTH.name: "fe43123ced6ae5b394a320c8ac979b1d2d58446dffe97ca62bb947c266af16e5",
 }
 
 

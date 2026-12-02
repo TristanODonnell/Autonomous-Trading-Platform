@@ -9,6 +9,8 @@ on both sides.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 
@@ -67,6 +69,15 @@ def made_up_returns(*, seed: int = 0, drift: float = 0.0, noise: float = 0.01) -
         in_force=np.ones(shape, dtype=bool),
         has_bar=np.ones(shape, dtype=bool),
     )
+
+
+def with_a_month_not_counted(returns: Returns, place: int) -> Returns:
+    """``returns`` with no move, over the month at ``place``, for the names a dividend is
+    predicted for there. The month is held all the same, and none of its sessions is
+    counted: the earnings month's case, where a basket is too thin in some months."""
+    moves = returns.moves.copy()
+    moves[np.ix_(np.flatnonzero(place == MONTH), np.flatnonzero(place % 3 == CYCLE))] = np.nan
+    return replace(returns, moves=moves)
 
 
 # How much of the market's move each name takes in ``price_frame``: 0.5 to 1.5.
