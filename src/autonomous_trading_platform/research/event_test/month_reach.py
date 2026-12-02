@@ -34,10 +34,21 @@ from autonomous_trading_platform.research.signal_screen.reach import (
     FOUND_SHARE,
     READ_OUT_NOWHERE,
     SESSIONS_A_YEAR,
+    Reach,
 )
 from autonomous_trading_platform.research.signal_screen.statistics import FLIP_BLOCK_SESSIONS
 
-from .gap import Returns, daily_gap, gap_luck, gap_reach, month_books, planted_check
+from .gap import (
+    Books,
+    Gap,
+    GapMeasure,
+    Returns,
+    daily_gap,
+    gap_luck,
+    gap_reach,
+    month_books,
+    planted_check,
+)
 from .ideas import Idea
 from .predicted_month import PredictedMonths
 
@@ -58,7 +69,7 @@ def _spread(values: Sequence[int] | np.ndarray) -> dict[str, float] | None:
     }
 
 
-def _sizes(a_session: float | None, sessions_a_month: float) -> dict[str, float] | None:
+def sizes(a_session: float | None, sessions_a_month: float) -> dict[str, float] | None:
     """A gap a session, as basis points a session and per cent a month and a year."""
     if a_session is None:
         return None
@@ -66,6 +77,62 @@ def _sizes(a_session: float | None, sessions_a_month: float) -> dict[str, float]
         "bp_a_session": round(a_session * 1e4, 3),
         "pct_a_month": round(a_session * sessions_a_month * 100, 3),
         "pct_a_year": round(a_session * SESSIONS_A_YEAR * 100, 2),
+    }
+
+
+def held_and_counted(
+    found: PredictedMonths, books: Books, gap: Gap, sessions: Sequence[date]
+) -> tuple[dict[str, Any], float]:
+    """The months held, the sessions counted and the baskets' sizes, as a report says
+    them, and the sessions counted a month held. Which days are counted is read, and no
+    return: the reach and the run say these alike (``month_run.py``)."""
+    counted = np.flatnonzero(gap.counted)
+    held = (books.on | books.off).any(axis=1)
+    sessions_a_month = len(counted) / max(len(books.months), 1)
+    facts: dict[str, Any] = {
+        "months": {
+            "held": len(books.months),
+            "first": _month_label(int(found.months[books.months[0]])) if books.months else None,
+            "last": _month_label(int(found.months[books.months[-1]])) if books.months else None,
+            # Months whose prediction reads back past the start of the dates.
+            "not_known": int((~found.known).sum()),
+        },
+        "sessions": {
+            "counted": len(counted),
+            "first": sessions[int(counted[0])].isoformat() if len(counted) else None,
+            "last": sessions[int(counted[-1])].isoformat() if len(counted) else None,
+            # Held, and one basket too thin or the market's move not known.
+            "held_and_not_counted": int((held & ~gap.counted).sum()),
+            "a_month": round(sessions_a_month, 2),
+        },
+        "baskets": {
+            # Names entered on each side, month by month.
+            "predicted": _spread(books.on_names),
+            "others": _spread(books.off_names),
+            "names_ever_held": int((books.on | books.off).any(axis=0).sum()),
+        },
+    }
+    return facts, sessions_a_month
+
+
+def luck_facts(measure: GapMeasure) -> dict[str, Any]:
+    return {
+        "tested": measure.tested,
+        "reason": measure.reason,
+        "draws": measure.flips,
+        "blocks": measure.blocks,
+        "block_sessions": FLIP_BLOCK_SESSIONS,
+    }
+
+
+def reach_sizes(reach: Reach | None, sessions_a_month: float) -> dict[str, Any] | None:
+    if reach is None:
+        return None
+    return {
+        "found_share": FOUND_SHARE,
+        "passes_alone": sizes(reach.passes_alone, sessions_a_month),
+        "found_4_in_5": sizes(reach.found_4_in_5, sessions_a_month),
+        "luck_sd": sizes(reach.luck_sd, sessions_a_month),
     }
 
 
@@ -90,9 +157,7 @@ def run_month_reach(
     # Luck alone: the idea's edge is not worked out here, so nothing can read it out.
     measure = gap_luck(gap.gap, flips=draws, seed=stream)
     reach = gap_reach(measure, cells=idea.cells, q=idea.q)
-    counted = np.flatnonzero(gap.counted)
-    held = (books.on | books.off).any(axis=1)
-    sessions_a_month = len(counted) / max(len(books.months), 1)
+    facts, sessions_a_month = held_and_counted(found, books, gap, sessions)
 
     report: dict[str, Any] = {
         "idea": idea.describe(),
@@ -103,44 +168,11 @@ def run_month_reach(
             "q": idea.q,
             "rehearsal": (draws, stream) != (idea.flips, idea.seed),
         },
-        "months": {
-            "held": len(books.months),
-            "first": _month_label(int(found.months[books.months[0]])) if books.months else None,
-            "last": _month_label(int(found.months[books.months[-1]])) if books.months else None,
-            # Months whose prediction reads back past the start of the dates.
-            "not_known": int((~found.known).sum()),
-        },
-        "sessions": {
-            "counted": len(counted),
-            "first": sessions[int(counted[0])].isoformat() if len(counted) else None,
-            "last": sessions[int(counted[-1])].isoformat() if len(counted) else None,
-            # Held, and one basket too thin or the market's move not known.
-            "held_and_not_counted": int((held & ~gap.counted).sum()),
-            "a_month": round(sessions_a_month, 2),
-        },
-        "baskets": {
-            # Names entered on each side, month by month.
-            "predicted": _spread(books.on_names),
-            "others": _spread(books.off_names),
-            "names_ever_held": int((books.on | books.off).any(axis=0).sum()),
-        },
-        "luck": {
-            "tested": measure.tested,
-            "reason": measure.reason,
-            "draws": measure.flips,
-            "blocks": measure.blocks,
-            "block_sessions": FLIP_BLOCK_SESSIONS,
-        },
-        "reach": None,
+        **facts,
+        "luck": luck_facts(measure),
+        "reach": reach_sizes(reach, sessions_a_month),
         "placebos": None,
     }
-    if reach is not None:
-        report["reach"] = {
-            "found_share": FOUND_SHARE,
-            "passes_alone": _sizes(reach.passes_alone, sessions_a_month),
-            "found_4_in_5": _sizes(reach.found_4_in_5, sessions_a_month),
-            "luck_sd": _sizes(reach.luck_sd, sessions_a_month),
-        }
     if placebos and measure.tested:
         if progress is not None:
             progress(f"a drift planted on {placebos} placebos")
@@ -173,7 +205,7 @@ def run_month_reach(
     return report
 
 
-def _size_line(label: str, size: Mapping[str, float] | None) -> str:
+def size_line(label: str, size: Mapping[str, float] | None) -> str:
     if size is None:
         return f"  {label}: cannot pass at this many cells, however large"
     return (
@@ -182,23 +214,10 @@ def _size_line(label: str, size: Mapping[str, float] | None) -> str:
     )
 
 
-def render_month_reach(report: Mapping[str, Any]) -> str:
-    """The report as lines to read. Holds no result of the idea."""
-    idea, settings = report["idea"], report["settings"]
+def held_lines(report: Mapping[str, Any]) -> list[str]:
+    """The months held, the sessions counted and the names a month, as lines."""
     months, sessions, baskets = report["months"], report["sessions"], report["baskets"]
-    luck, reach, placebos = report["luck"], report["reach"], report["placebos"]
     lines = [
-        f"What a run of {idea['name']} could see (card {idea['hash'][:12]})",
-        f"  {idea['said']}",
-        "  No edge and no p-value of the idea is read out here.",
-    ]
-    if settings["rehearsal"]:
-        lines.append(
-            f"  A rehearsal: {settings['flips']} draws, seed {settings['seed']} "
-            "(not the card's own)."
-        )
-    lines += [
-        "",
         f"Months held: {months['held']} ({months['first']} to {months['last']}); "
         f"sessions counted: {sessions['counted']} ({sessions['first']} to {sessions['last']}), "
         f"{sessions['a_month']} a month",
@@ -210,18 +229,41 @@ def render_month_reach(report: Mapping[str, Any]) -> str:
             f"payers {baskets['others']['middle']:.0f} ({baskets['others']['fewest']} to "
             f"{baskets['others']['most']}); {baskets['names_ever_held']} names held in all"
         )
-    lines.append("")
-    if reach is None:
-        lines.append(f"Not tested: {luck['reason']}")
-        return "\n".join(lines)
-    lines += [
+    return lines
+
+
+def reach_lines(report: Mapping[str, Any]) -> list[str]:
+    """What the run could see, as lines; ``report["reach"]`` is not None."""
+    settings, luck, reach = report["settings"], report["luck"], report["reach"]
+    return [
         f"Luck: {luck['draws']} draws, the signs of {luck['blocks']} blocks of "
         f"{luck['block_sessions']} sessions flipped",
         f"As one of {settings['cells']} cell(s), {settings['q']:.0%} of passes allowed to be luck:",
-        _size_line("passes alone above", reach["passes_alone"]),
-        _size_line("found four times in five at", reach["found_4_in_5"]),
-        _size_line("luck is this wide (one standard deviation)", reach["luck_sd"]),
+        size_line("passes alone above", reach["passes_alone"]),
+        size_line("found four times in five at", reach["found_4_in_5"]),
+        size_line("luck is this wide (one standard deviation)", reach["luck_sd"]),
     ]
+
+
+def render_month_reach(report: Mapping[str, Any]) -> str:
+    """The report as lines to read. Holds no result of the idea."""
+    idea, settings = report["idea"], report["settings"]
+    luck, reach, placebos = report["luck"], report["reach"], report["placebos"]
+    lines = [
+        f"What a run of {idea['name']} could see (card {idea['hash'][:12]})",
+        f"  {idea['said']}",
+        "  No edge and no p-value of the idea is read out here.",
+    ]
+    if settings["rehearsal"]:
+        lines.append(
+            f"  A rehearsal: {settings['flips']} draws, seed {settings['seed']} "
+            "(not the card's own)."
+        )
+    lines += ["", *held_lines(report), ""]
+    if reach is None:
+        lines.append(f"Not tested: {luck['reason']}")
+        return "\n".join(lines)
+    lines += reach_lines(report)
     if placebos is not None:
         nothing = placebos["nothing_planted"]
         lines += [

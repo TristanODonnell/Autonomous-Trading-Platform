@@ -10,13 +10,16 @@ import pytest
 
 from autonomous_trading_platform.research.event_test.gap import (
     MIN_BASKET,
+    Books,
     daily_gap,
     gap_luck,
     gap_reach,
     measure_gap,
     month_books,
+    one_placebo,
     placebo_of,
     planted_check,
+    traded_at_turns,
     why_not_held,
     written_off,
 )
@@ -410,3 +413,51 @@ def test_what_kept_a_payer_out_is_counted_month_by_month():
     assert len(SYMBOLS) == members.shape[1]
     with pytest.raises(ValueError, match="members must be sessions x names"):
         why_not_held(FOUND, changed, members[:, :-1])
+
+
+# --------------------------------------------------------------------- what trading costs
+
+
+def test_the_part_of_a_basket_traded_at_a_turn_is_how_far_its_weights_move():
+    books = month_books(FOUND, _returns())
+    predicted, others = traded_at_turns(books, FOUND.session_month)
+    # 26 held months, 25 turns. The predicted cycle is replaced whole each month; of
+    # the two other cycles one stays.
+    assert len(predicted) == len(others) == MONTHS - FIRST_KNOWN - 1
+    assert predicted == pytest.approx(2.0) and others == pytest.approx(1.0)
+
+
+def test_a_turn_is_two_held_months_next_to_each_other_with_both_baskets_filled():
+    # Four names; the months 0, 1 and 3 are held, two sessions each, and month 2 is not.
+    session_month = np.array([0, 0, 1, 1, 2, 2, 3, 3])
+    on = np.zeros((8, 4), dtype=bool)
+    off = np.zeros((8, 4), dtype=bool)
+    on[0:2, [0, 1]] = True  # month 0: the first two predicted, the last two not
+    off[0:2, [2, 3]] = True
+    on[2:4, [1, 2, 3]] = True  # month 1: three predicted, and no other payer
+    on[6:8, [0]] = True  # month 3
+    off[6:8, [1]] = True
+    books = Books(
+        on=on,
+        off=off,
+        sensitivity=np.where(on | off, 1.0, np.nan),
+        months=(0, 1, 3),
+        on_names=(2, 3, 1),
+        off_names=(2, 0, 1),
+    )
+    predicted, others = traded_at_turns(books, session_month)
+    # One turn, month 0 to month 1 (1 to 3 has a month between). The first name is sold
+    # (1/2), the second goes from 1/2 to 1/3, the last two are bought (1/3 each).
+    assert predicted == pytest.approx([1 / 2 + 1 / 6 + 2 / 3])
+    # The other basket is empty in month 1: nothing is said of its turn.
+    assert len(others) == 1 and np.isnan(others).all()
+
+
+def test_the_one_placebo_of_a_rehearsal_is_the_seeds_own_and_not_a_planted_one():
+    first = one_placebo(FOUND, seed=5)
+    assert (one_placebo(FOUND, seed=5).predicted == first.predicted).all()
+    assert (one_placebo(FOUND, seed=6).predicted != first.predicted).any()
+    # The planted check draws its placebos from another stream of the same seed.
+    planted = placebo_of(FOUND, np.random.default_rng([5, 2]))
+    assert (planted.predicted != first.predicted).any()
+    assert (first.payer == FOUND.payer).all() and (first.predicted != FOUND.predicted).any()

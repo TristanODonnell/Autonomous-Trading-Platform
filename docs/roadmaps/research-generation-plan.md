@@ -304,7 +304,7 @@ finish line.
 |---|---|---|---|
 | 1 | The dividend dates of the daily history, as a versioned table (`atp datasets build-dividend-dates`): both sources, and the prices lead | The table on B for all 734 names, its counts as in the sample | 🟢 done 2026-12-01 UTC: merged as PR #221 (`68e66ec93`), on A and B; built on B on the user's go-ahead ("Plan, then build"), 19 seconds, `dividend_dates_20261201T070040Z_a9b6ea54`. **16,677 dates on member days, 578 tickers, about 1,600 a year, 98% confirmed by both sources.** Section 5, "The dividend dates table, built on B" |
 | 2 | The test itself: what follows a date, read against luck, with what a run could see and a planted edge first | It finds the planted edge and says what size of edge it could see | 🟢 done 2026-12-01 UTC: built and rehearsed on the laptop, merged as PR #222 (`1b0bc56ab`), on B. A's deploy of it was skipped by the market-hours freeze (merged 13:48 New York); A takes it with the next merge outside the freeze, and nothing on A reads this code. **Decided 2026-12-01, "The published rule":** a stock is "on" for the calendar month a dividend is predicted in from its own past payments (one 3, 6, 9 or 12 months earlier; Hartzmark and Solomon 2013, the rule to be read from the paper in full for the card), compared with the other dividend payers that month. Not chosen: the days before the predicted date; both together. On made-up prices at real size a planted edge is found as often as the arithmetic says (below, "Checked (row 2)"). **The finish line, the reach on B's real bars** (`atp research event-test --reach`), run on the user's go-ahead ("Run it now"): **a run would find the dividend month four times in five at 1.9% a year (0.16% a month), and a pass alone needs 1.1%**; a drift planted on 40 placebos is found as often as the arithmetic says. No result of the idea was read. Section 5, "What a run of the dividend month could see, on B's real bars" |
-| 3 | Idea 2 declared and run once | A verdict, in % a year | 🔴 a bet, after 2; the run on the user's go-ahead |
+| 3 | Idea 2 declared and run once | A verdict, in % a year | 🟡 2026-12-01 UTC: the paper read in full; **the card confirmed and the rule its result is read by adopted by the user** ("Keep 3, 6, 9, 12 for all", "Keep 10%", "Pass + both halves"), before any result was read; what trading the baskets costs counted on B (2.97 bp a month). **The code for the one run is built and tested on the laptop** (`atp research event-test --run`; 152 tests on a made-up market), on branch `research/event-test-dividend-month-run`. Still a bet. Next, each on the user's word: the merge, a rehearsal on B on a placebo (no result of the idea is read), then the one run |
 
 *Decided (row 1).* 2026-12-01, "Both, prices lead": a date is read from the step in the
 daily history's two closes, and the provider's record confirms it and names the amount.
@@ -448,7 +448,7 @@ month held, May 2026, reads payments up to March 2026, and a price-only date cou
 a payment.
 
 *Row 3, started 2026-12-01 ("Count hits, then the paper").* The count is done (above).
-**The paper is not read.** The journal's copy is behind a paywall, and the summary's
+**The paper could not be fetched from here.** The journal's copy is behind a paywall, and the summary's
 site and SSRN refuse automated readers; neither was worked around. Read instead: the
 paper's abstract, as two catalogues reproduce it, and the introduction of the authors'
 later paper (Hartzmark and Solomon, "Predictable Price Pressure", NBER 30688, 2022).
@@ -471,6 +471,117 @@ the fall. The rule and the size the result is compared with stay unconfirmed unt
 paper is in hand. A person can download it (the working paper on SSRN, or the journal
 through a library), and the user will ("I'll download it", 2026-12-01); read from a
 file here, it settles the open points.
+
+*Row 3, the paper read in full (2026-12-01).* The user downloaded the journal's
+version and it was read from the file, all 21 pages. Section 5, "The paper, read in
+full". In short:
+
+- **The rule is the declared one for our case.** The paper sets the lags by how often
+  a company pays, and for "a dividend of unknown frequency" uses 3, 6, 9 and 12 months
+  (p. 644). Our records carry no such code, so every dividend of ours is of unknown
+  frequency.
+- **The size, against the other payers: 0.37% a month with every stock the same
+  weight, 0.28% weighted by company size** (Table 3); in 1986 to 2011, 0.47% and 0.27%
+  (Table 10). Index members are large companies, so the lower figures are the ones to
+  hold a result against.
+- **What the reach stands for:** a run finds 0.156% a month four times in five, which
+  is 56 to 58% of the size-weighted figure. A run that finds nothing says "no edge
+  above 0.16% a month", under what the paper reports for large companies up to 2011.
+- **The edge is in the timing:** about +0.54% from the announcement to the ex-day and
+  -0.72% in the 40 days after it (Table 4).
+- **Costs are not worked out in the paper.**
+
+*Decided (row 3), the lags.* 2026-12-01, "Keep 3, 6, 9, 12 for all": every payer is
+predicted from a payment 3, 6, 9 or 12 months back, which is the paper's rule for a
+dividend of unknown frequency. Not chosen: how often a name pays read from its year of
+payments (a method of ours, a code change, and the reach measured again, for one point
+of hits).
+
+*Mine (row 3), by the plain default and said to the user.* Monthly payers stay in, and
+are predicted every month (0.3% of the holdings; the paper leaves them out, and telling
+them apart here needs a threshold of ours). REITs and members incorporated abroad stay
+in: the test is of the index as it is, and the card says the paper left them out.
+
+*Counted (row 3), what trading the two baskets costs.* 2026-12-01 23:34 UTC, read-only
+on B on the user's go-ahead ("Run it now"), 14 seconds, on the reach's own baskets; who
+is held was counted and no return of a holding was worked out. Section 5, "How much the
+two baskets change from month to month". In short: a fifth of a month's predicted
+basket was in it the month before, so most of it is sold and bought again each month.
+At the pipeline's 1 bp a trade one way that is **2.97 bp a month (0.36% a year) for the
+two baskets together, and 1.71 bp a month (0.21% a year) for the predicted basket
+alone**. Against the 15.6 bp a month a run can find, a fifth. Every further 1 bp of
+cost a trade takes the same again; at about 5 bp a trade the cost is the size of what
+a run can find (my arithmetic).
+
+*Decided (row 3), the level a result has to pass.* 2026-12-01, "Keep 10%": one cell,
+and a tenth of passes allowed to be luck, as on the card. Not chosen: 5%, which would
+move what a run finds four times in five from 0.156% to about 0.18% a month (my
+arithmetic from the spread of luck, not measured) and need the reach run again.
+
+*Mine (row 3), said to the user with the reason, no objection.* At least 20 names a
+basket: it never decides anything here, the smallest basket held had 83. A payer's
+twelve months end two back: the month before is not over when the baskets are decided.
+
+*Adopted (row 3), the rule the one result is read by.* 2026-12-01, "Pass + both
+halves", before any result of the idea was read. It is the rule of library v3 in what
+a finding is, with the cost counted above and the paper's size beside it.
+
+- **A finding**: the gap passes against luck at the card's level (one cell, 10%, in the
+  declared direction) and is above zero on the first half and on the second half of the
+  sessions counted, each on its own.
+- **Passes, and one half is not above zero**: reads "passes the control, not a
+  finding", and is shown as it is.
+- **Does not pass**: reads "no edge above" what the run could see (0.156% a month,
+  1.88% a year), "a smaller one could not be told". Not "nothing there".
+- **The paper's size is printed beside every reading**: 0.28% a month weighted by size,
+  0.37% with every stock the same weight.
+- **Costs.** A pass alone needs 9.3 bp a month and trading the two baskets costs 2.97
+  at 1 bp a trade, so a finding is above that cost by what it is. It is printed with
+  the cost of a trade at which it would be gone (the edge a month over 2.97).
+- **One direction.** A gap the other way does not pass, and is not read as a finding
+  turned round.
+- **A finding is a candidate, not a result.** The platform only buys: what a finding
+  names to build is the predicted basket held for its month, and nothing is benched
+  until that clears the research pipeline's own gates, the holdout included.
+- **One run.** Other lags, other dates or other names are another card, declared before
+  it is read and counted as another look.
+
+What the two halves add, worked out before the choice on made-up luck shaped as a bell
+curve, the halves apart from each other (my arithmetic, not a measurement on our bars):
+with nothing there 10.0% of runs pass and 9.0% are findings; with an edge the size a
+run can find, 79.9% and 76.7%; with that edge in the first half only, 79.9% pass and
+47.9% are findings. So the halves cost three points and catch an edge that has gone
+about one time in three: both halves' sizes are printed beside the reading, and read.
+Not chosen: a pass alone as a finding.
+
+The size a result is held against is the paper's own, both weightings named. Nothing
+of the card is left to settle.
+
+*Built (row 3), the code for the one run.* 2026-12-01, on the laptop. Section 5, "The
+code for the one run". In short:
+
+- **`atp research event-test --run`** runs the idea once and reads its result by the
+  adopted rule: the gap, its p-value against the same draws of luck the reach was read
+  from, the gap on each half, each basket's own return net of the market, what trading
+  the baskets costs (counted on the run's own baskets), and the reading, with the
+  paper's size beside it.
+- **It runs the confirmed card at the card's own settings and nothing else.** The
+  card's hash as the user confirmed it is in the code (`5570627e3939`, the card the
+  reach was worked out for). A card changed since is refused, and so are other draws
+  or another seed: the edge of a gap is the same at any, so a run "to rehearse" at
+  others would read the idea's result.
+- **A rehearsal is a placebo** (`--run --placebo`): every payer's predicted months
+  handed to another payer. The whole path runs on the same bars and what it reads is
+  luck, so it says nothing of the idea.
+- **Tested on a made-up market** (152 tests): 5 bp a session planted in the dividend
+  month reads "a finding"; nothing planted reads "no edge above" what the run could
+  see; an edge gone by the second half reads "passes the control, not a finding"; a
+  gap the other way does not pass.
+
+The run itself waits: the merge and the deploy are the user's; then a rehearsal on B
+on a placebo, and the one run, each on the user's go-ahead. Two numbers the run on B
+has to say again, or it is not on the baskets that were measured: found four times in
+five at 1.88% a year, and 2.97 bp a month to trade the two baskets.
 
 **Signal screen, library v3: what the screen can see, worked out first (opened 2026-11-29)**
 
@@ -8953,7 +9064,9 @@ and the totals agree.
 | Lags by the year's payments (3 or more: all four; 2: 6 and 12; 1: 12) | 189 | 219 | 79.8% | 1.3% | 97.5% | 78.5 |
 
 The basket sizes are the middle month's. The last row is my stand-in for a rule that
-reads how often a name pays; the paper's own rule is not read yet.
+reads how often a name pays; the paper's own rule was not read when this was counted
+(it is in the next section: for a dividend of unknown frequency, as ours are, it is the
+declared rule).
 
 | Declared rule: how many of the four lags say so | Predicted name-months | A dividend came |
 |---|---|---|
@@ -8991,4 +9104,203 @@ reads how often a name pays; the paper's own rule is not read yet.
    counted.
 
 **Not checked.** The reach of any other prediction. What a month next to a dividend
-carries. Costs.
+carries (read from the paper in the next section). Costs (what trading the baskets
+costs is counted two sections on).
+
+### The paper, read in full (2026-12-01)
+
+Hartzmark and Solomon, "The dividend month premium", Journal of Financial Economics 109
+(2013) 640-660. The user downloaded the journal's version, and it was read in full from
+the file (`Claude outputs/papers/`, not tracked). Page and table numbers are the
+journal's. Numbers are per month unless said.
+
+**The rule (p. 644).** "a company has a predicted dividend in month t if it paid a
+quarterly dividend in months t-3, t-6, t-9, or t-12, a semi-annual dividend in months
+t-6 or t-12, an annual dividend in months t-12, or a dividend of unknown frequency in
+months t-3, t-6, t-9, or t-12." The month is the month of the ex-date. How often a
+company pays is the data provider's code on each dividend (CRSP). Left out: special,
+year-end or final, interim and non-recurring dividends; companies that paid a monthly
+dividend in the last twelve months; shares under $5; and, by taking common shares of US
+companies only, funds, REITs, depositary receipts and companies incorporated abroad.
+
+| | The paper | Ours |
+|---|---|---|
+| Lags | by how often the company pays; unknown: 3, 6, 9, 12 | 3, 6, 9, 12 for every payer. Our records carry no code for how often, so every dividend of ours is "of unknown frequency": **the declared rule is the paper's rule for that case** |
+| The month | of the ex-date | the same |
+| Dividends left out | special, year-end, interim, non-recurring | special (the record's flag); the other kinds cannot be told |
+| Monthly payers | out | in, and predicted every month (0.3% of the holdings) |
+| The other basket | payers of the last 12 months, none predicted | payers of 12 months ending two back, none predicted: the month before is not over when we decide |
+| Which stocks | US common shares over $5, 1927 to 2011, no REITs, none incorporated abroad | S&P 500 members, 2017 to 2026, REITs and members incorporated abroad among them |
+| What is measured | a monthly long-short portfolio's alpha on four factors, with every stock the same weight and weighted by size | the daily gap of returns net of the market, every name the same weight |
+| A predicted month holds a dividend | 87.6% for a quarterly payer (p. 655); 83.5 to 88.1% by lag (Table 2) | 78.8% |
+
+**The size (Table 3, alpha on four factors).**
+
+| Long the predicted, short | Every stock the same weight | Weighted by size |
+|---|---|---|
+| all other companies | 0.528% | 0.313% |
+| **all other payers (our comparison)** | **0.366%** | **0.280%** |
+| payers one month after a dividend | 0.448% | 0.409% |
+| nothing (the predicted alone) | 0.406% | 0.234% |
+
+Against the other payers by period (Table 10; the table's last row is headed 1985 to
+2009, the text says 1986 to 2011):
+
+| | Same weight | By size |
+|---|---|---|
+| 1926 to 1945 | 0.790% | 0.520% |
+| 1946 to 1965 | 0.214% | 0.046%, not told from nothing |
+| 1966 to 1985 | 0.604% | 0.468% |
+| 1986 to 2011 | 0.472% | 0.268% |
+
+1. **What our reach stands for.** Our baskets weigh each index member the same, and
+   index members are large companies, so the paper's figure for them lies between the
+   size-weighted 0.27 to 0.28% and the same-weight 0.37 to 0.47%. A run finds 0.156%
+   four times in five: 56 to 58% of the size-weighted figure, a third to two fifths of
+   the same-weight one. A pass alone needs 0.093%. A run that finds nothing says "no
+   edge above 0.16% a month", which is under what the paper reports for large companies
+   up to 2011. It would not say why: gone since publication, or never in these names.
+2. **The paper's baskets are not pure either.** A predicted month held a dividend 87.6%
+   of the time for a quarterly payer, against our 78.8%. Ours is the weaker prediction
+   by nine points; why is not known (ex-dates may wander more now, or more in index
+   names).
+3. **Around the ex-day (Table 4, quarterly payers, returns net of similar companies).**
+   The announcement day +0.116%; the days between +0.166%; the ex-day +0.262%; from the
+   announcement to the ex-day +0.536%; the 40 days after the ex-day -0.719%. Ten days
+   pass from the announcement to the ex-day in the middle case. "This effect is large
+   enough to offset the gains during the dividend month" (p. 641): the edge is in when
+   a share is held, not in holding on.
+4. **The months next to a dividend (Table 6, quarterly payers against non-payers).**
+   The predicted months, 3, 6, 9 and 12 months after a payment: +0.48 to +0.64%. The
+   month after one: -0.06 to -0.16%. The month before one: +0.07 to +0.19%. So of our
+   misses, a predicted month whose dividend came the month before is a "month after",
+   slightly under; one whose dividend comes the month after is a "month before",
+   slightly over. They come about equally often (46.6% and 41.0% of the misses), so the
+   misses carry about what the other basket carries, and the arithmetic of the section
+   above (the gap measured is 0.777 of the effect) stands as an approximation.
+5. **Twice-a-year payers show the largest effect**: 1.146% six months after a payment
+   and 0.837% twelve months after, and none at three or nine (Table 6). Under our rule
+   they are predicted in two months too many. They are few: names with one or two
+   payment months are 3.9% of the holdings.
+6. **It is the dividend, not something that comes with it.** Present in months with
+   earnings (0.309%) and without (0.450%) (Table 7). Present after a dividend was
+   raised, held or cut, and absent when it was omitted (Table 8). Positive in every
+   calendar month (Table 10). A prediction a year old still works (0.329% same weight,
+   0.245% by size), fading over twenty years (Table 9).
+7. **Larger where shares are harder to trade**: for less liquid shares, in recessions
+   and when markets are volatile (Tables 4 and 5). Ours are the most liquid names, so
+   the smaller end is to be expected.
+8. **Costs are not worked out.** The paper says only that the short side costs more to
+   carry out and that most of the abnormal return is on the long side (p. 642).
+
+**Corrected against the summaries.** The sample ends in 2011, not 2009. The figures
+0.37% and 0.53% are the published ones, with every stock the same weight; the summaries
+gave no size-weighted figure, and that is the one nearer our names. The rule does read
+how often a company pays, which the summaries' short form left out.
+
+**Not in the paper.** Anything after 2011. Index members alone. Costs.
+
+### How much the two baskets change from month to month (2026-12-01 UTC, read-only on B)
+
+**Why.** The rule a result is read by needs a cost, and the paper works none out. The
+cost of holding a basket follows from how much of it is sold and bought at each month's
+turn.
+
+**What ran.** A read-only count on B (23:34 UTC, on the user's go-ahead "Run it now";
+B on `d7fdaa476`; exit 0, 14 seconds; the job lock free after). It lays the baskets out
+with the merged code, as the reach and the count of hits did, and counts who is held.
+The bars are loaded for that one reason: no return of a holding, no gap and no edge is
+worked out, and only counts are printed. Its first line is the reach's own: 111 months
+held, 44,984 holdings, 193 and 214 names in the middle month. Before it ran, a
+self-test on made-up payers: clean quarterly payers give the known answers (the
+predicted basket replaced whole, half of the other kept), and on mixed payers a second
+count in plain loops agrees over 57 turns. Script and log:
+`Claude outputs/signal_screen_stage2_rehearsal/b_month_turnover/` (not tracked); on B,
+`~/rehearsals/month_turnover_20261201T233408Z`.
+
+**How it is counted.** A basket holds its names at the same weight. At a month's turn
+the part traded is the sum over names of how far each weight moves: 2.0 is a basket
+sold whole and bought whole, 1.0 one that keeps half of its names. The cost of a turn
+is the part traded times the cost of a trade one way.
+
+Over the 110 turns between months next to each other:
+
+| | The predicted basket | The other payers |
+|---|---|---|
+| The part traded at a turn, mean (2.0 = replaced whole) | 1.705 | 1.262 |
+| The same, middle turn, and from least to most | 1.796; 1.340 to 1.896 | 1.218; 1.064 to 1.502 |
+| Of a month's names, the share held the month before | 18.6% (6.5 to 34.5%) | 44.7% (24.9 to 66.4%) |
+| The cost at 1 bp a trade one way, a month | 1.71 bp | 1.26 bp |
+| The same, a year | 0.205% | 0.151% |
+
+Both together, as the gap holds them (long the one, short the other): **2.97 bp a
+month, 0.356% a year**. Of the predicted, 80.9% are in the other basket a month later.
+By year the part traded moves between 1.67 and 1.77 for the predicted and between 1.21
+and 1.29 for the others: it is steady.
+
+1. **Counted now, where it was assumed before.** "The first basket changes almost
+   wholly every month" was said earlier without a count, and taken out. The count: four
+   fifths of it changes. A fifth stays, which a clean quarterly payer never would (my
+   reading, not counted: names whose ex-date moved across a month's end, and the few
+   monthly payers).
+2. **At the pipeline's cost the trading is small against what a run can see.** 2.97 bp
+   a month against 15.6: a fifth. Against the paper's size-weighted 28 bp: a tenth.
+3. **It grows with the cost of a trade, bp for bp.** Every 1 bp a trade one way takes
+   2.97 bp a month (0.36% a year) from the gap held both ways, and 1.71 bp a month
+   (0.21% a year) from the predicted basket held alone. At 5.3 bp a trade the cost is
+   the size of what a run can find; at 9.4 bp it is the paper's size-weighted figure
+   (my arithmetic: 15.6 and 28 over 2.97).
+4. **The platform only buys.** The gap is a measure, not a book: what could be built on
+   a finding is the predicted basket held for its month, which carries the market with
+   it. Its trading costs 0.21% a year at 1 bp a trade.
+
+**Not in it.** What borrowing shares to sell short costs. A spread wider than the cost
+of a trade, or the price moved by the trade itself. Weights that drift inside a month
+(the baskets are counted at the same weight at each turn). The 1 bp is the research
+pipeline's own number, not a measured one.
+
+### The code for the one run (2026-12-01, on the laptop)
+
+**What it is.** The last piece of the event test: the run of a confirmed idea, and its
+reading by the rule adopted before it. No result of the dividend month has been read:
+everything below is on a made-up market.
+
+| File | What it holds |
+|---|---|
+| `research/event_test/reading.py` | The adopted rule as plain functions: a finding, "passes the control, not a finding", "no edge above" what the run could see; the cost; the paper's size beside every reading |
+| `research/event_test/month_run.py` | The run: the gap and its p-value, the two halves, each basket's own return, the cost, the reading. Refuses a card that is not the one confirmed, and settings that are not the card's own |
+| `research/event_test/gap.py` | Added: the part of each basket traded at a month's turn (`traded_at_turns`), and the one placebo a run is rehearsed on |
+| `research/event_test/ideas.py` | The card marked as confirmed: its hash as the user confirmed it, and why a card may not be run. No field of the card is changed: the hash is the one the reach was worked out for |
+| `research/event_test/month_reach.py` | What was held and counted, moved into parts the reach and the run both say. The reach's report is the same to the letter (its tests did not change) |
+| `application/services/event_test_service.py`, `cli/commands/research.py` | `atp research event-test --run`, and `--run --placebo` |
+
+1. **One run means one card at one setting.** The edge of a gap does not hang on the
+   draws of luck or their seed. So a "rehearsal" of the real run with fewer draws would
+   read the idea's result. The code refuses it, at the command, in the service and in
+   the run itself.
+2. **A rehearsal is a placebo.** Every payer's predicted months go to another payer:
+   the same bars, the same sizes of basket, and what is read is luck. On the made-up
+   market, which pays 5 bp a session in the dividend month, the placebo reads under
+   half of that and the run reads it whole.
+3. **The cost is the run's own.** The part of each basket traded at a turn is counted
+   on the baskets the run holds, and not written in from the count on B. On B it has to
+   come to that count: 1.705 and 1.262, 2.97 bp a month.
+4. **The run reads the luck the reach was read from.** On the same months and returns,
+   what the run says it could see is what the reach said, to the last figure (a test
+   holds the two together). On B that is 1.88% a year.
+5. **Each basket's own return is beside the gap**: what the predicted basket and the
+   other payers each earned net of the market. Their difference is the gap. The first
+   is what a book that only buys would be made of.
+
+**On the made-up market** (90 quarterly payers, 26 months held, 565 sessions): with 5 bp
+planted the run reads "a finding", above zero on both halves; with nothing planted, "no
+edge above 4.82% a year; a smaller one could not be told"; with 16 bp in the first half
+and 6 the other way in the second, "passes the control, not a finding: not above zero
+on the second half"; with 5 bp the other way, it does not pass.
+
+**Checked.** 152 tests of the event test, and the command's tests, pass on the laptop.
+`ruff` is clean. `mypy` on the laptop names four lines, none of them changed here (two
+for stubs of `pandas` that this laptop lacks).
+
+**Not checked.** The run on real bars: that is the rehearsal on B on a placebo, after
+the merge and on the user's go-ahead.
