@@ -669,3 +669,177 @@ class TestBuildListedCompaniesCli:
         args = build_parser().parse_args([*self._BASE, "--enforce"])
         assert args.func(args) == 1
         assert "Listed companies not built: SEC_USER_AGENT is not set" in capsys.readouterr().out
+
+
+class TestBuildBarLookupsCli:
+    """``atp datasets build-bar-lookups``: options, the result file, the exit codes."""
+
+    _BASE = [
+        "datasets",
+        "build-bar-lookups",
+        "--listed-companies",
+        "listed_companies_x",
+        "--start",
+        "2016-01-04",
+        "--end",
+        "2026-05-15",
+    ]
+    result: Any
+
+    @pytest.fixture()
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """Replaces the service: records each call and returns ``self.result``."""
+        from autonomous_trading_platform.application.services import (
+            bar_lookups_service as lookups_service,
+        )
+
+        calls: list[dict[str, Any]] = []
+        test = self
+
+        class _Service:
+            def __init__(self, session: Any, *, base_path: Any = None, feed: Any = None) -> None:
+                calls.append({"base_path": base_path, "feed": feed})
+
+            def build(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs)
+                kwargs["progress"]("part 1 of 4800: 25 ticker(s) as of 2016-02-26")
+                return test.result
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(lookups_service, "BarLookupsService", _Service)
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        return calls
+
+    def _result(self, status: str, **fields: Any) -> Any:
+        from autonomous_trading_platform.contracts.runtime.bar_lookups import (
+            BarLookupsBuildResult,
+        )
+
+        return BarLookupsBuildResult(
+            status=status,  # type: ignore[arg-type]
+            listed_companies="listed_companies_x",
+            start=date(2016, 1, 4),
+            end=date(2026, 5, 15),
+            lookups=33000,
+            parts=4800,
+            **fields,
+        )
+
+    def test_registered_and_needs_the_list_the_window_and_one_mode(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([*self._BASE, "--plan"])
+        assert args.func is datasets_cmd.handle_build_bar_lookups
+        assert args.listed_companies == "listed_companies_x"
+        assert (args.start, args.end) == (date(2016, 1, 4), date(2026, 5, 15))
+        assert (args.plan, args.enforce, args.feed) == (True, False, None)
+        assert (args.output, args.data_root) == (None, None)
+        assert parser.parse_args([*self._BASE, "--enforce", "--feed", "sip"]).feed == "sip"
+        without_the_list = [word for word in self._BASE if "listed" not in word]
+        for incomplete in (
+            self._BASE,
+            [*self._BASE, "--plan", "--enforce"],
+            [*self._BASE[:-2], "--plan"],
+            [*self._BASE[:4], *self._BASE[6:], "--plan"],
+            [*without_the_list, "--plan"],
+            [*self._BASE, "--plan", "--feed", "otc"],
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args(incomplete)
+
+    def test_a_plan_asks_nothing_and_exits_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned")
+        args = build_parser().parse_args([*self._BASE, "--plan", "--data-root", "data"])
+        assert args.func(args) == 0
+        assert built[0]["base_path"] == Path("data") and built[0]["plan_only"] is True
+        # No feed named: the service is left to ask the feed the platform trades on.
+        assert built[0]["feed"] is None
+        assert built[0]["listed_companies"] == "listed_companies_x"
+        assert (built[0]["start"], built[0]["end"]) == (date(2016, 1, 4), date(2026, 5, 15))
+        assert built[0]["now_utc"].tzinfo is UTC and isinstance(built[0]["now_utc"], datetime)
+        captured = capsys.readouterr()
+        assert "Bar lookups 2016-01-04 to 2026-05-15" in captured.out
+        assert '"status": "planned"' in captured.out and '"lookups": 33000' in captured.out
+        # How far the asking is goes to the other stream: the result stays JSON alone.
+        assert "part 1 of 4800" in captured.err and "part 1 of 4800" not in captured.out
+
+    def test_a_build_asks_the_feed_named_and_writes_its_result_to_the_output_file(
+        self, built: list[dict[str, Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        self.result = self._result(
+            "created",
+            dataset_version_id="bar_lookups_x",
+            feed="sip",
+            requests=4800,
+            content_hash="ab" * 32,
+        )
+        output = tmp_path / "lookups" / "result.json"
+        args = build_parser().parse_args(
+            [*self._BASE, "--enforce", "--feed", "sip", "--output", str(output)]
+        )
+        assert args.func(args) == 0
+        assert built[0]["plan_only"] is False and built[0]["feed"] == "sip"
+        written = json.loads(output.read_text(encoding="utf-8"))
+        assert (written["status"], written["dataset_version_id"]) == ("created", "bar_lookups_x")
+        assert written["requests"] == 4800 and written["content_hash"] == "ab" * 32
+        captured = capsys.readouterr()
+        assert "Bar lookups 2016-01-04 to 2026-05-15, feed sip" in captured.out
+        assert '"dataset_version_id": "bar_lookups_x"' in captured.out
+
+    def test_a_refusal_exits_one_and_says_why(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("refused", errors=["SEC_USER_AGENT is not set"])
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        assert "Bar lookups not built: SEC_USER_AGENT is not set" in capsys.readouterr().out
+
+    def test_a_build_with_parts_missing_exits_one_so_a_job_is_not_taken_for_done(
+        self, built: list[dict[str, Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        self.result = self._result(
+            "incomplete",
+            dataset_version_id="bar_lookups_x",
+            parts_missing=3,
+            errors=["3 request(s) failed and their parts are missing"],
+        )
+        output = tmp_path / "result.json"
+        args = build_parser().parse_args([*self._BASE, "--enforce", "--output", str(output)])
+        assert args.func(args) == 1
+        assert "Bar lookups not built: 3 request(s) failed" in capsys.readouterr().out
+        # The result is written all the same: it names the version to go on from.
+        written = json.loads(output.read_text(encoding="utf-8"))
+        assert (written["status"], written["parts_missing"]) == ("incomplete", 3)
+        assert written["dataset_version_id"] == "bar_lookups_x"
+
+    def test_settings_the_service_will_not_take_exit_one(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from autonomous_trading_platform.application.services import (
+            bar_lookups_service as lookups_service,
+        )
+
+        class _Service:
+            def __init__(self, session: Any, **_: Any) -> None:
+                pass
+
+            def build(self, **_: Any) -> Any:
+                raise ValueError("start must be on or before end")
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(lookups_service, "BarLookupsService", _Service)
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        assert "Bar lookups not built: start must be on or before end" in capsys.readouterr().out

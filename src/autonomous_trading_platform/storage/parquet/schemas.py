@@ -575,3 +575,24 @@ LISTED_COMPANIES_SCHEMA = pa.schema(
         pa.field("size_class", pa.string(), nullable=True),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Bar lookups (research): the daily bars each lookup of a ticker returned
+# ---------------------------------------------------------------------------
+
+# One row per lookup per day the feed returned a bar for. A lookup is ``symbol`` and
+# ``asof``, the day the ticker was looked up on: the provider is asked what the ticker
+# meant that day. ``close`` and ``volume`` are as traded. The rows are the provider's
+# answer as it came: a bar with no volume may be one it filled in, and the bars of two
+# companies that used one ticker may come under one lookup. What is whose is decided
+# afterwards, by what reads this.
+BAR_LOOKUPS_SCHEMA = pa.schema(
+    [
+        pa.field("symbol", pa.string(), nullable=False),
+        pa.field("asof", pa.date32(), nullable=False),
+        pa.field("session", pa.date32(), nullable=False),
+        pa.field("close", pa.float64(), nullable=False),
+        pa.field("volume", pa.float64(), nullable=False),
+        pa.field("trade_count", pa.int64(), nullable=True),
+    ]
+)

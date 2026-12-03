@@ -3,6 +3,7 @@ from __future__ import annotations
 from autonomous_trading_platform.contracts.runtime.dataset_version import DatasetVersion
 from autonomous_trading_platform.storage.parquet.datasets import (
     ADJUSTED_BARS_DATASET,
+    BAR_LOOKUPS_DATASET,
     CORPORATE_ACTIONS_DATASET,
     DAILY_HISTORY_DATASET,
     DIVIDEND_DATES_DATASET,
@@ -38,6 +39,9 @@ SUPPORTED_SCHEMA_VERSIONS = {
     },
     LISTED_COMPANIES_DATASET.dataset_key: {
         LISTED_COMPANIES_DATASET.schema_version,
+    },
+    BAR_LOOKUPS_DATASET.dataset_key: {
+        BAR_LOOKUPS_DATASET.schema_version,
     },
 }
 

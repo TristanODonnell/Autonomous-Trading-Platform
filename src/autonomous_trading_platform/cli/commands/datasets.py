@@ -212,6 +212,51 @@ def register(subparsers) -> None:
     companies.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     companies.set_defaults(func=handle_build_listed_companies)
 
+    lookups = sub.add_parser(
+        "build-bar-lookups",
+        help=(
+            "Ask the daily bars, as traded, of every ticker of a company list (each as of "
+            "the first and of the last day a report was filed under it), of the SEC's "
+            "tickers of today and of the index's members, and keep each answer in a file "
+            "of its own. A build that stopped goes on where it stopped. Needs "
+            "SEC_USER_AGENT. Nothing from the holdout is asked for."
+        ),
+    )
+    lookups.add_argument(
+        "--listed-companies",
+        required=True,
+        help="The company list to ask from: a dataset version id (build-listed-companies).",
+    )
+    lookups.add_argument("--start", type=date.fromisoformat, required=True, help="First day.")
+    lookups.add_argument("--end", type=date.fromisoformat, required=True, help="Last day.")
+    lookups_mode = lookups.add_mutually_exclusive_group(required=True)
+    lookups_mode.add_argument(
+        "--plan",
+        action="store_true",
+        help=(
+            "Count the lookups and the requests, without the SEC's tickers of today; ask nothing."
+        ),
+    )
+    lookups_mode.add_argument(
+        "--enforce",
+        action="store_true",
+        help="Ask, write each answer, and register the version once every answer is there.",
+    )
+    lookups.add_argument(
+        "--feed",
+        choices=["iex", "sip"],
+        default=None,
+        help=(
+            "The provider feed to ask. Default: the feed the platform trades on. The "
+            "version is labelled with the feed asked."
+        ),
+    )
+    lookups.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    lookups.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    lookups.set_defaults(func=handle_build_bar_lookups)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -410,6 +455,45 @@ def handle_build_listed_companies(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Listed companies not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_bar_lookups(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.bar_lookups_service import (
+        BarLookupsService,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    feed = f", feed {args.feed}" if args.feed else ""
+    print_header(f"Bar lookups {args.start} to {args.end}{feed}")
+    try:
+        with session_scope() as session:
+            # No feed named: the service asks the feed the platform trades on.
+            result = BarLookupsService(session, base_path=args.data_root, feed=args.feed).build(
+                listed_companies=args.listed_companies,
+                start=args.start,
+                end=args.end,
+                now_utc=datetime.now(UTC),
+                plan_only=args.plan,
+                progress=say,
+            )
+    except ValueError as exc:
+        print_error(f"Bar lookups not built: {exc}")
+        return 1
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status in ("refused", "incomplete"):
+        print_error("Bar lookups not built: " + "; ".join(result.errors))
         return 1
     return 0
 

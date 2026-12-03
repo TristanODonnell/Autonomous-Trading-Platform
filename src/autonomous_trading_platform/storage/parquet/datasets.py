@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import pyarrow as pa
 
 from .schemas import (
+    BAR_LOOKUPS_SCHEMA,
     BAR_SCHEMA,
     CORPORATE_ACTION_SCHEMA,
     DAILY_HISTORY_SCHEMA,
@@ -327,5 +328,15 @@ LISTED_COMPANIES_DATASET = ParquetDataset(
     schema=LISTED_COMPANIES_SCHEMA,
     schema_version="1.0.0",
     root_parts=("listed_companies",),
+    partition_cols=(),
+)
+
+# Some tens of millions of rows, written one file a request so a build that stops goes
+# on where it stopped (``staged.py``), and read a file at a time.
+BAR_LOOKUPS_DATASET = ParquetDataset(
+    dataset_key="bar_lookups",
+    schema=BAR_LOOKUPS_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("bar_lookups",),
     partition_cols=(),
 )

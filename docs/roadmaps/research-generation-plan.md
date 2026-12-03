@@ -308,7 +308,7 @@ own (piece 2, three steps). The readers of a history stay as they are.
 |---|---|---|---|
 | 1 | The company list: every company that filed a report with the SEC in a quarter, with the ticker its data file is named by, its company number, its size class and its industry | The table on B, graded against the S&P 500's members by date | 🟢 done 2026-12-03: `listed_companies_20261203T015730Z_4bb4a6bf` on B (15,996 rows, 14,360 tickers, 12,277 companies). It names 98% of the S&P 500's members in every year, and 105 of the 111 dead tickers of our history |
 | 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when its bars are the company's. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | 🟡 designed 2026-12-03 from three read-only looks on B ("Piece 2, the design look", below); built in three steps |
-| 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | ⚪ next |
+| 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | 🟡 built and rehearsed on the laptop 2026-12-03 (`atp datasets build-bar-lookups`, on `research/wider-bench-daily-history`; "Step 2a, the pull: built", below). The pull on B follows the merge |
 | 2b | The securities: each lookup cut where trading stops, kept when it is the company's, and one security under two names made one | A table of securities on B; the 734 tickers of the present history found in it with the same bars | ⚪ |
 | 2c | Who is in on a date (each security's rank by a day's trading, month by month), and the adjusted history the tests read, for the securities ever ranked in | The history and the ranks on B; a test reads them with no change to the test | ⚪ |
 | 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | ⚪ |
@@ -446,6 +446,16 @@ piece 2: what asking for the listed tickers' bars returns, and the design". In s
 | 2a, the pull | Asks bars as traded for every candidate and writes each answer to its own file as it goes. Candidates: every row of the list as of the first and of the last day a report was filed under its ticker; the SEC's tickers of today whose company is in the list; the S&P 500 file's tickers as of their last member day | Two days because the earlier one follows a company through a later change of ticker (7 rows in 197) and the later one finds shares listed again after a bankruptcy. The SEC's tickers of today because the custom of naming a file by the ticker has faded, so a company listed since 2021 may have no row. Files as it goes so memory stays flat and a stop loses nothing |
 | 2b, the securities | Cuts each answer where 21 bars running have no volume. Keeps a stretch when 20 of its traded bars lie between 120 days before the company's first report and 400 days after its last. Makes one security of stretches that agree on 99% of the days both have; where two agree only on a block, the block goes to the company that was filing then, and the pair is listed. For a ticker of the index file, its member days stand in for the reports | Each rule answers one fault found in the looks: the filler, the letters that are not a ticker, the same shares under two names, the spin-off that took its parent's ticker |
 | 2c, the ranks and the history | Ranks every security on each month's first session by its middle day's trading in dollars over the three months before, and stores the ranks to 3,000. Asks the adjusted prices for the securities ever ranked in, and writes them as a daily history of the kind the tests already read | The rank reads only days already past. N and who is counted (a trust that holds gold files reports too) stay a card's choice: any N to 3,000 can be read off the stored ranks |
+
+*Step 2a, the pull: built (2026-12-03 UTC).* `atp datasets build-bar-lookups` asks the
+bars as traded of every **lookup** (a ticker and the day it is looked up on) and keeps
+each answer as it came, in a file of its own. It judges nothing: that is step 2b. Built
+and tested on the laptop (101 tests), and rehearsed there at the real size with a
+stand-in for the provider: 35,877 lookups in 3,042 requests, 41.7 million bars. The
+build's own work was about three minutes; the process stayed under 300 MiB; a request
+made to fail left one file missing and nothing registered, and the same command then
+asked for that one file and finished. What a run on B adds is the provider's own time,
+some 50 minutes by the look's rate. Section 5, "The wider bench, step 2a".
 
 *Decided, mine, each said to the user in a line.* The wider set is "the N most traded
 companies on each date", worked out from the bars: no index is copied, so no licence is
@@ -10288,3 +10298,88 @@ list, or how many distinct ones: the sample is 300 rows, and its rates carry tha
 margin. That every wrong match is caught: a company whose letters match a security that
 no company in the list owns, and that was trading while the company filed, is kept (the
 note above), and how many there are is to be counted in step 2b. Nothing about any idea.
+
+### The wider bench, step 2a: the pull, built and rehearsed on the laptop (2026-12-03 UTC)
+
+**Where this stands.** The goal is a first strategy that survives an honest test; two
+ideas read "no finding" because 500 names over nine years cannot see an edge of 1% to
+2% a year, so the bench is being widened (direction board, P5). Piece 1, the company
+list, is on B. Piece 2, the wider daily history, is three steps; this is the first:
+getting the bars. Nothing here is a result about any idea.
+
+**What was built.** One command:
+`atp datasets build-bar-lookups --listed-companies <the list's version id> --start <day> --end <day> [--feed sip] (--plan | --enforce)`.
+
+- **What is asked** (`universe/services/bar_lookups.py`, arithmetic on tables already
+  read). A **lookup** is a ticker and the day it is looked up on: the provider is asked
+  what the ticker meant that day. Each row of the company list gives two, on the first
+  and on the last day a report was filed under its ticker. Each of the SEC's tickers of
+  today whose company the list holds gives one, on the pull's last day (`BRK-B` is asked
+  as `BRK.B`; a preferred share, written with two letters after the dash, is not asked).
+  Each ticker of the S&P 500 file gives one, on its last member day, as the present
+  daily history asks it. Two lookups of one ticker on one day are one lookup, which
+  keeps where both came from and which company numbers named it.
+- **How it is asked** (`application/services/bar_lookups_service.py`). The tickers of
+  one day in one request, 25 at most, with a pause of 0.1 seconds before each. Prices as
+  traded. One feed, named, and the feed asked is the feed stored with the version.
+- **How it is kept** (`storage/parquet/staged.py`, new). A file a request, written
+  under another name and renamed, so a file under its own name is whole. The plan (every
+  lookup, where it came from, which file holds it) is written beside the files before
+  the first request. The version is registered only when every file is there. Until
+  then it is unfinished: nothing reads it, and the same command finds it and asks for
+  the missing files only. The SEC's list of today is inside the plan, so a build that
+  goes on does not ask the SEC again and its lookups cannot change between two runs.
+- **What stops it.** A window that reaches the holdout is refused before anything is
+  asked. An answer that holds a bar dated outside the window is not written, and the
+  build stops. A request that fails is asked again one ticker at a time; a ticker that
+  fails alone leaves its file missing (status `incomplete`, exit code 1, nothing
+  registered). Five files in a row that fail stop the asking, so a provider that is
+  down, or that refuses the key, is not asked for the other thousands.
+- **The content hash** is made of one digest a lookup (its bars in day order), taken
+  over the lookups in ticker then day order. Two builds that hold the same answers have
+  the same hash however the lookups were shared out between requests. A lookup that
+  returned nothing has a digest too: that nothing came back is part of what is held.
+- A built version survives a worker reset (`BUILT_RESEARCH_LIFECYCLES`), as the company
+  list does.
+
+**Tests.** 101 new: 46 of the service, 20 of the staged storage, 28 of the lookups
+arithmetic, 6 of the command, 1 of the schema-version rule. The tests around the files
+touched (storage, contracts, the commands, the universe, the related services: about
+1,280) pass; lint and the type check are clean.
+
+**The rehearsal** (laptop; a stand-in for the provider and a made-up company list of the
+real one's size, 15,996 rows; two lookups in three given bars, 800 to 2,705 each. No
+request left the laptop, and the bars are not the provider's):
+
+| | |
+|---|---|
+| Lookups; lookup days; requests | 35,877; 2,763; 3,042 |
+| Bars | 41.7 million |
+| Run 1, one day's request made to fail | 139 seconds; `incomplete`; 3,041 of 3,042 files on disk; nothing registered |
+| Run 2, the same command again | went on from the same version; 1 request; reading back 36 seconds, sealing and registering 4.5; `created` |
+| Peak memory of the process | 296 MiB (198 MiB before the build began) |
+| On disk | 3,044 files, 259 MiB (the plan 3.4 MiB) |
+
+**What it says.** The build's own work is small beside the asking: about three minutes
+of the laptop's processor for the whole pull. Memory is flat: the build added about
+100 MiB to what the process already held, against B's ceiling of about 3,055 MiB. A
+build that stops loses the request it was in and no more.
+
+**What it does not say.** Anything about the provider's answers: the stand-in's bars
+are made up, so its counts (lookups with bars, bars with no volume) are not findings.
+How long the pull takes on B: by the look's rate (about 12,400 bars a second) some 50
+minutes, and the pauses add five. How many requests the real list makes: the plan on B
+says (the real list's days are bunched in reporting seasons; the made-up one's are
+spread evenly).
+
+**Found on the way.** (1) Reading one file with `pq.read_table`, under a folder named
+`dataset_version=<id>`, adds a column of that name taken from the folder. A part is
+read as a file (`pq.ParquetFile`), and the repository says why. (2) The rehearsal at a
+fiftieth of the size showed reading back slower than writing. Matching rows to tickers
+as numbers and not as strings took a fifth off; the rest is the first read of a file
+just written, 10 ms on the laptop against 2 ms for a second read (my reading: the
+laptop's virus scanner; not checked, and not expected on B).
+
+**Next.** On the user's word: the commit and the PR. After the merge: on B, the plan,
+then the pull with `--feed sip`, 2016-01-04 to 2026-05-15, under the job lock and
+detached. Then step 2b reads the files.
