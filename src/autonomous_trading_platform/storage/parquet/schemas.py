@@ -596,3 +596,25 @@ BAR_LOOKUPS_SCHEMA = pa.schema(
         pa.field("trade_count", pa.int64(), nullable=True),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Securities (research): the bars of each security a wider daily history is made of
+# ---------------------------------------------------------------------------
+
+# One row per security per day it has a bar. ``security_id`` numbers the security within
+# its version (the manifest beside the files says which companies own it). ``symbol`` and
+# ``asof`` name the lookup the bar came from: the ticker and the day it was looked up on,
+# which is how the same bar is asked of the provider again, adjusted. ``close`` and
+# ``volume`` are as traded. A day is in one security once, whatever number of lookups
+# returned it.
+SECURITIES_SCHEMA = pa.schema(
+    [
+        pa.field("security_id", pa.int32(), nullable=False),
+        pa.field("symbol", pa.string(), nullable=False),
+        pa.field("asof", pa.date32(), nullable=False),
+        pa.field("session", pa.date32(), nullable=False),
+        pa.field("close", pa.float64(), nullable=False),
+        pa.field("volume", pa.float64(), nullable=False),
+        pa.field("trade_count", pa.int64(), nullable=True),
+    ]
+)
