@@ -7,6 +7,7 @@ from autonomous_trading_platform.storage.parquet.datasets import (
     DAILY_HISTORY_DATASET,
     DIVIDEND_DATES_DATASET,
     EARNINGS_DATES_DATASET,
+    LISTED_COMPANIES_DATASET,
     RAW_BARS_DATASET,
     UNIVERSE_TIMELINE_DATASET,
 )
@@ -34,6 +35,9 @@ SUPPORTED_SCHEMA_VERSIONS = {
     },
     EARNINGS_DATES_DATASET.dataset_key: {
         EARNINGS_DATES_DATASET.schema_version,
+    },
+    LISTED_COMPANIES_DATASET.dataset_key: {
+        LISTED_COMPANIES_DATASET.schema_version,
     },
 }
 

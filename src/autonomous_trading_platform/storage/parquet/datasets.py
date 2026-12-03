@@ -19,6 +19,7 @@ from .schemas import (
     INTELLIGENCE_CANDIDATE_RANKING_SCHEMA,
     INTELLIGENCE_CLUSTER_ASSIGNMENT_SCHEMA,
     INTELLIGENCE_REGIME_FINGERPRINT_SCHEMA,
+    LISTED_COMPANIES_SCHEMA,
     REGIME_ANALYSIS_METRICS_SCHEMA,
     REGIME_TRANSITION_SUMMARY_SCHEMA,
     SIMULATION_EQUITY_CURVE_SCHEMA,
@@ -316,5 +317,15 @@ EARNINGS_DATES_DATASET = ParquetDataset(
     schema=EARNINGS_DATES_SCHEMA,
     schema_version="1.0.0",
     root_parts=("earnings_dates",),
+    partition_cols=(),
+)
+
+# Some thousands of rows, read whole by the build of a wider daily history: one file per
+# version.
+LISTED_COMPANIES_DATASET = ParquetDataset(
+    dataset_key="listed_companies",
+    schema=LISTED_COMPANIES_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("listed_companies",),
     partition_cols=(),
 )

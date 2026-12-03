@@ -546,3 +546,32 @@ EARNINGS_DATES_SCHEMA = pa.schema(
         pa.field("filings", pa.int32(), nullable=False),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Listed companies (research): who filed a report with the SEC, by ticker
+# ---------------------------------------------------------------------------
+
+# One row per ticker and company: ``symbol`` is the letters the company's data files are
+# named by (a ticker by custom, to be confirmed by bars), ``cik`` the SEC's number of the
+# company. ``first_filed`` and ``last_filed`` are the first and the last day the company
+# filed an annual or quarterly report under that ticker, and ``filings`` how many.
+# ``company_first_filed`` and ``company_last_filed`` are the first and the last day the
+# company filed any such report, whatever its data file was named: a filing agent may
+# name a file by a job number, so the reports under a ticker can stop before the company
+# does. ``name``, ``sic`` (industry) and ``size_class`` are those of the last report
+# under the ticker: they describe the company and are not to choose names by on an
+# earlier day.
+LISTED_COMPANIES_SCHEMA = pa.schema(
+    [
+        pa.field("symbol", pa.string(), nullable=False),
+        pa.field("cik", pa.int64(), nullable=False),
+        pa.field("first_filed", pa.date32(), nullable=False),
+        pa.field("last_filed", pa.date32(), nullable=False),
+        pa.field("filings", pa.int32(), nullable=False),
+        pa.field("company_first_filed", pa.date32(), nullable=False),
+        pa.field("company_last_filed", pa.date32(), nullable=False),
+        pa.field("name", pa.string(), nullable=False),
+        pa.field("sic", pa.string(), nullable=True),
+        pa.field("size_class", pa.string(), nullable=True),
+    ]
+)

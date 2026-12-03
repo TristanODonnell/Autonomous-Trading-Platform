@@ -28,6 +28,9 @@ from sqlalchemy.orm import Session
 from autonomous_trading_platform.contracts.runtime.daily_history import DAILY_HISTORY_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.dividend_dates import DIVIDEND_DATES_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.earnings_dates import EARNINGS_DATES_LIFECYCLE
+from autonomous_trading_platform.contracts.runtime.listed_companies import (
+    LISTED_COMPANIES_LIFECYCLE,
+)
 from autonomous_trading_platform.contracts.runtime.research_window_dataset import (
     RESEARCH_WINDOW_LIFECYCLE,
 )
@@ -59,6 +62,9 @@ RESETTABLE_APP_ENVS = frozenset({"backtest", "dev", "test"})
 #
 # An earnings dates table is another, for the same reason: the SEC's list of tickers is
 # of the day it is asked for, and hundreds of requests are made of a public service.
+#
+# A list of companies is another: some gigabytes are read from that public service to
+# make one, and a wider daily history names the list it was built from by version id.
 BUILT_RESEARCH_LIFECYCLES = frozenset(
     {
         RESEARCH_WINDOW_LIFECYCLE,
@@ -66,6 +72,7 @@ BUILT_RESEARCH_LIFECYCLES = frozenset(
         DAILY_HISTORY_LIFECYCLE,
         DIVIDEND_DATES_LIFECYCLE,
         EARNINGS_DATES_LIFECYCLE,
+        LISTED_COMPANIES_LIFECYCLE,
     }
 )
 

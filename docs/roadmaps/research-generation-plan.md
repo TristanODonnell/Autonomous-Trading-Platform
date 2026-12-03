@@ -301,7 +301,7 @@ four pieces.
 
 | # | Piece | Finish line | State |
 |---|---|---|---|
-| 1 | The company list: every company that filed a report with the SEC in a quarter, with the ticker its data file is named by, its company number, its size class and its industry | The table on B, graded against the S&P 500's members by date | 🟡 in work |
+| 1 | The company list: every company that filed a report with the SEC in a quarter, with the ticker its data file is named by, its company number, its size class and its industry | The table on B, graded against the S&P 500's members by date | 🟡 built and tested 2026-12-03 (`atp datasets build-listed-companies`); the build on B follows the merge |
 | 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when bars come back. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | ⚪ |
 | 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | ⚪ |
 | 4 | What a run of the dividend month and of the earnings month could see on the names never read (S&P 500 members left out), then a card each, the user's, before any result | The two reaches | ⚪ |
@@ -322,6 +322,70 @@ names of dead companies come from". In short:
   names 471 of the 504 S&P 500 members of the day by ticker (93.5%), and 30 of the 32
   dead tickers the data plan's list leaves out. Free, and inside the rules our SEC
   client already keeps.
+
+*Piece 1, the company list: built (2026-12-03 UTC).*
+`atp datasets build-listed-companies --first-quarter 2015q1 --last-quarter 2026q2
+(--plan|--enforce)`. It asks the SEC for each quarter's data set (one request a quarter,
+an archive of 60 to 125 MB read to a temporary file; only its list of filings, about
+2 MB, is opened) and registers one table, `listed_companies`, schema 1.0.0. The quarters
+are an option of the command and not fixed in the code: 2015 is asked for so that a
+company trading on the history's first day (2016-01-04) has a year of reports behind it.
+
+- **A report** is a form 10-K, 10-Q, 20-F or 40-F, a transition report (10-KT, 10-QT) or
+  an amendment of one. A registration (S-1) is not: the company may not be listed yet.
+- **A ticker** is the letters the report's data file is named by: one to six, before a
+  dash or an underscore (`aet-20171231.xml`). A custom and not a rule: the bars decide,
+  in piece 2.
+- **A row** is a ticker and a company (the SEC's number): the first and the last day the
+  company filed a report under that ticker and how many; the first and the last day the
+  company filed any report, whatever the file was named; its name, industry and size
+  class as the last report under the ticker gave them. Those last three describe the
+  company: they are not to choose names by on an earlier day.
+- **Nothing from the holdout.** A last quarter that starts in it is refused before any
+  request. A report filed on 2026-05-18 or later is left out of the table and counted.
+- **The report** beside the table: counts by quarter (filings, reports, reports named by
+  a ticker, kept), tickers that two companies use, companies by size class, and the
+  grade against the S&P 500's members year by year: how many are named, how many of
+  those by a report of that year under the ticker, and which are not.
+- **As the other built tables:** a content hash over every value, a loader that checks
+  the file against its registration, kept by a worker reset, the SEC client's rules
+  (the contact from `SEC_USER_AGENT` and never in an error, under five requests a second,
+  a refusal stops the build and nothing is written).
+- **Tests:** 93 new (53 on the reading, 24 on the build and the loader, 11 on the
+  client, 4 on the command, 1 on the registry). No request leaves a test. Every line of
+  the new code is run by them.
+
+*Two checks on real files, on the laptop, before the merge.*
+
+| Quarter | How it was read | Filings | Reports | Named by a ticker | Rows (ticker and company) | S&P 500 members named |
+|---|---|---|---|---|---|---|
+| 2018, first | the file the look left on disk, no request | 5,984 | 5,800 | 5,546 (96%) | 5,193 | 472 of 504 |
+| 2026, second | one request through the new client: 60 MB in 2.3 seconds | 7,714 | 6,567 | 4,268 (65%) | 3,714 | 423 of 501, on six weeks of filings |
+
+In the 2026 quarter 461 named reports were filed in the holdout and left out; the last
+day kept is 2026-05-15.
+
+*What the checks found, and what was done about it.*
+
+- **The custom is weakening.** 96% of reports had a data file named by a ticker in
+  2018, 65% in 2026: filing agents name more of them by a job number. The reports under
+  a ticker can then stop while the company goes on filing, so a row also holds the
+  company's own first and last day (added before the first build, where it costs a
+  column and not a new schema version). Still missed: a company no report of which was
+  ever named by its ticker. The data plan's list of active names covers the living
+  (piece 2 joins it), so the open gap is a company that died and never used the custom.
+  The grade by year on B sizes it.
+- **A ticker of two companies is mostly a parent and a subsidiary** that files its own
+  reports under the parent's letters (Allstate and its life insurer, American Express
+  and its credit arm): 86 tickers in the 2018 quarter, 61 in the 2026 one. The list
+  keeps both rows and counts them. Which of the two is the listed company matters for
+  piece 3, where the earnings dates take the company's number, and is settled there.
+- **Not every first letters are a ticker.** Funds and trusts that are not traded name
+  their files too (`BCTCIV`, `CCITII`). Bars do not come back for them: piece 2.
+- **A row of the SEC's file with a field more than its header is refused,** and the
+  build with it. The first reading (a library's own) took the extra field for a row
+  label and shifted every column without a word; the file is now split on tabs by hand
+  and every row must fit the header.
 
 *Decided, mine, each said to the user in a line.* The wider set is "the N most traded
 companies on each date", worked out from the bars: no index is copied, so no licence is
