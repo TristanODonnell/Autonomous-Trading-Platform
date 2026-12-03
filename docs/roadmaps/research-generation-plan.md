@@ -280,6 +280,55 @@ Key: 🟢 done (shipped; anything left is a follow-up or waits on something else
 Keep this board in step with the boxes: when a box changes in section 3, change its row.
 "Done / open" counts checkboxes.
 
+**The wider bench: more names (opened 2026-12-02; `direction.md`, P5)**
+
+Where this comes from: three chapters hit one wall (the price score, the dividend month,
+the earnings month). An edge of 1 to 2% a year is plausible in large companies and
+cannot be told from luck on nine years of 500 names. After the earnings month's result
+the user asked what is done without longer histories, and gave the go on 2026-12-02
+("lets move forward with the plan for searching and implementing this wider names
+list"). **New work, opened by that word.**
+
+A plain picture: a poll of 500 people has a wide margin of error; asking 1,500 narrows
+it without waiting any longer. The 500 are the S&P 500's members. The wider bench asks
+more companies, in the same years.
+
+Reused, unchanged: the daily history build, the dates tables, the event test and the
+screens, each of which reads a list of who is in on which date. New: a list of companies
+by date that includes the dead ones; a wider daily history built on it. Untouched: Box
+A, every result so far, every confirmed card, the holdout. Size: medium to large, in
+four pieces.
+
+| # | Piece | Finish line | State |
+|---|---|---|---|
+| 1 | The company list: every company that filed a report with the SEC in a quarter, with the ticker its data file is named by, its company number, its size class and its industry | The table on B, graded against the S&P 500's members by date | 🟡 in work |
+| 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when bars come back. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | ⚪ |
+| 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | ⚪ |
+| 4 | What a run of the dividend month and of the earnings month could see on the names never read (S&P 500 members left out), then a card each, the user's, before any result | The two reaches | ⚪ |
+
+*The look (2026-12-02 and 03 UTC, read-only).* Section 5, "The wider bench: where the
+names of dead companies come from". In short:
+
+- **Bars are there for dead companies, when the ticker is known.** 16 companies outside
+  the S&P 500 that stopped trading, asked on B: every one came back whole, to its last
+  day. A ticker used again by another security needs the lookup as of a day, which the
+  build already does.
+- **The data plan's own list does not name the dead.** Of 111 tickers of our history
+  whose bars stop early, it names 31 as inactive, 15 are in use by another security,
+  and 65 are not named. It is fair for 2019 to 2021 and poor before and after.
+- **Funds' holdings by date: closed.** The fund company's site serves today's holdings
+  only, and its terms forbid copying. Not worked around.
+- **The SEC names them.** One quarterly file (2018, first quarter): 5,470 companies. It
+  names 471 of the 504 S&P 500 members of the day by ticker (93.5%), and 30 of the 32
+  dead tickers the data plan's list leaves out. Free, and inside the rules our SEC
+  client already keeps.
+
+*Decided, mine, each said to the user in a line.* The wider set is "the N most traded
+companies on each date", worked out from the bars: no index is copied, so no licence is
+needed. N is not fixed here: it is a setting of a card, chosen with what a run could
+see in hand. A replication is judged on the names never read. More years stay on the
+direction page's Later list.
+
 **The earnings month, the event test's second idea (opened 2026-12-02; `direction.md`, idea 6)**
 
 Where this comes from: the dividend month closed with no finding, and the next bet
@@ -302,7 +351,7 @@ dividend month's card and its fingerprint, the holdout. Size: medium, in three p
 |---|---|---|---|
 | 1 | The earnings dates of the daily history, as a versioned table (`atp datasets build-earnings-dates`): each announcement on the session it could first be traded | The table on B, its counts as in the look | 🟢 done 2026-12-02 UTC: merged as PR #226, on A and B. The table built on B (`earnings_dates_20261202T220635Z_84479d70`): 1,125 requests to the SEC, none refused; **578 tickers matched and 24,314 announcements, the look's counts to the number** |
 | 2 | The rule and the card: results are expected in the month a company announced twelve months before; a regular announcer has exactly four announcements in twelve months; not expected if it has already announced in the month before | The reach on B's real bars. For this piece the card was declared "measure only": what a run could see was worked out, a run refused | 🟢 done 2026-12-02 UTC, same merge. The reach on B, 23 seconds: **a run would find the earnings month four times in five at 4.42% a year (1.75 bp a session), 59% of the published size**; a pass alone needs 2.64% a year. A planted drift is found as often as the arithmetic says. No result of the idea was read |
-| 3 | The card confirmed, a rehearsal on a placebo, the one run | A verdict, in % a year | 🟡 2026-12-02 UTC: **the card confirmed by the user with the reach in hand ("Confirm, go")**: the floor of 20 names and the level of 10% kept, read by the dividend month's rule. The repair to the figure "a month" built with it (below). Next, inside the same word: a rehearsal on a placebo on B, then the one run |
+| 3 | The card confirmed, a rehearsal on a placebo, the one run | A verdict, in % a year | 🟢 done 2026-12-02 UTC: run once, no finding (the verdict closes this cell). **The card confirmed by the user with the reach in hand ("Confirm, go")**: the floor of 20 names and the level of 10% kept, read by the dividend month's rule. The repair to the figure "a month" built with it (below). Merged as PR #227 (`e200004ad`), on A and B. On B, inside the same word: a rehearsal on a placebo, which read luck as it should, then the one run. **The verdict: no edge above 4.42% a year (0.366% a month) in the declared direction; a smaller one could not be told.** Measured: 1.78% a year (0.147% a month), p = 0.19 against a level of 0.10. Nothing is built on the idea as declared, and it is not run again. Section 5, "The earnings month's one run: the result" |
 
 *The look (row 1), read-only, 2026-12-02 UTC.* The data plan serves no earnings dates.
 The SEC does, free: a company announces its results in a filing (form 8-K, item 2.02),
@@ -405,9 +454,27 @@ Three new tests and five changed: the confirmed card and what is refused (anothe
 floor, another level, other draws), the run end to end on the made-up market, and the
 repair, on a made-up month too thin to count. The two tests of the repair fail on the
 arithmetic as it was. 183 event-test tests pass; lint clean.
-- **Not built, known:** linking the old tickers of renamed companies (26 tickers, 2.4%
-  of member days) and a company's earlier number after a reorganization (XOM has no
-  dates under its number of today).
+
+*Run (row 3), the rehearsal and the one run.* 2026-12-02 UTC, on B, on the merge commit
+of PR #227 (`e200004ad`), inside the user's "Confirm, go". Section 5, "The earnings
+month's one run: the result". In short:
+
+- **The rehearsal on a placebo** held to the letter what a placebo can hold here, the
+  months and the names held (111 and 558), and read luck: 0.57% a year, p = 0.32. A
+  placebo has baskets of its own, and with them which thin months are counted, so its
+  sessions, its reach and its cost are its own.
+- **The one run was on the baskets that were measured.** Before any result was worked
+  out, in the rehearsal and again in the run, the launcher on B worked the reach out
+  again and held five of its lines to the letter: found four times in five at 4.42% a
+  year (0.366% a month). The run then said them again.
+- **The result: 1.78% a year (0.147% a month), p = 0.19. No pass, so no finding.** By
+  the adopted rule: "no edge above 4.42% a year (0.366% a month) in the declared
+  direction; a smaller one could not be told". Nothing is built on the idea as
+  declared. It is not run again.
+
+*Not built, known.* Linking the old tickers of renamed companies (26 tickers, 2.4% of
+member days) and a company's earlier number after a reorganization (XOM has no dates
+under its number of today).
 
 **The event test, dividend dates first (opened 2026-12-01; `direction.md`, P1)**
 
@@ -9609,5 +9676,157 @@ card's confirmation: a size a month is of the 20.86 sessions a held month has.
 **The card, confirmed by the user with this in hand** ("Confirm, go", 2026-12-02): the
 floor of 20 names and the level of 10% as they were, read by the dividend month's rule.
 
-**What it does not say.** Whether the idea holds. That is the one run, after a
-rehearsal on a placebo.
+**What it does not say.** Whether the idea holds. That was the one run, after a
+rehearsal on a placebo: the next part.
+
+### The earnings month's one run: the result (2026-12-02 UTC)
+
+The earnings month's row 3 (top board). **No finding.** By the adopted rule: "no edge
+above 4.42% a year (0.366% a month) in the declared direction; a smaller one could not
+be told".
+
+**How it was run.** On B through `worker_job.sh`, on the merge commit of PR #227
+(`e200004ad`). Checked on both boxes first (A: app healthy, `NO_LIVE_TRADING=true`; B:
+the job lock free). Two jobs, both inside the user's word given with the card
+("Confirm, go"). Each stood behind the same gates, before any result was worked out:
+the merged commit, the card's confirmed fingerprint, and the reach worked out again,
+which had to say five of its lines to the letter (111 months, 2,048 sessions counted,
+268 held and not counted, 122 and 240 names a month, found four times in five at 4.42%
+a year).
+
+1. **The rehearsal on a placebo**, 23:46 UTC, exit 0, 19 seconds. Every regular
+   announcer's expected months were handed to another. It held the months and the names
+   held to the letter (111 and 558) and read luck: 0.57% a year, p = 0.32, "no edge
+   above 2.67% a year". Its baskets are its own, and with them which thin months are
+   counted (1,898 sessions, where the idea's baskets count 2,048).
+2. **The one run**, 23:48 UTC, exit 0, 18 seconds, peak 559 MiB. It said the reach's
+   five lines again. Result:
+   `artifacts/event_test/earnings_month_run_20261202T234753Z.json` on B (sha256
+   `3f7ed19d…`), a copy with the logs on the laptop (`b_earnings_dates/`). The launcher
+   left a mark on B and refuses a second run.
+
+**The result** (net of the market, before costs; 39,196 holdings; a size a month is of
+the 20.86 sessions a held month has):
+
+| | % a year | % a month | bp a session |
+|---|---|---|---|
+| **The gap: the expected basket less the other regular announcers** | **1.78** | **0.147** | **0.71** |
+| The expected basket alone | 2.11 | 0.175 | 0.84 |
+| The other regular announcers alone | 0.33 | 0.027 | 0.13 |
+| The gap, first half (2017-03-01 to 2022-02-14) | -0.19 | -0.015 | -0.07 |
+| The gap, second half (2022-02-15 to 2026-05-15) | 3.75 | 0.310 | 1.49 |
+| A pass alone needs more than | 2.64 | 0.218 | 1.05 |
+| Found four times in five at | 4.42 | 0.366 | 1.75 |
+| Luck, one standard deviation | 2.07 | 0.171 | 0.82 |
+
+**What trading the baskets costs, as the run counted it** (1 bp a trade one way, 110
+turns of the month). The expected basket is replaced whole every month: a company
+expected this month is not expected the next. Both baskets: 3.26 bp a month (0.39% a
+year). The expected basket alone, as a book that only buys would hold it: 2.00 bp a
+month (0.24% a year). Not in it: what borrowing shares to sell short costs, and a spread
+wider than the cost of a trade.
+
+**The reading, by the rule.** p = 0.1907 against a level of 0.10: no pass, so no
+finding, and the halves do not enter. **Nothing is built on the idea as declared.** A
+smaller edge could not be told, which is not "nothing there". The paper's size beside
+it: 0.613% a month over companies of every size, 0.621% in the largest tenth. What the
+run could see is 59% of the second.
+
+**What the numbers look like, said beside the reading and not in its place.** My
+arithmetic, worked out after the result, with luck taken as a bell curve.
+
+- The gap points the declared way and is 0.86 of luck's spread: about one run in five
+  with nothing in it shows as much. It is 67% of what a pass needed.
+- **It is 24% of the paper's figure.** Were the paper's 0.62% a month still there in
+  these names, a gap this small would come up about 3 times in 1,000. So the published
+  size is very unlikely to be there in index members from 2017 to 2026. Half of it is
+  not ruled out (a gap this small about one time in six), nor a third (one in three).
+  The comparison is not exact: the paper weights by size, over all US shares, 1973 to
+  2004. What the result leaves room for is between nothing and about 0.43% a month.
+- All of the gap is in the second half, and the first half is a little under zero. Had
+  the run passed, the rule's second condition (above zero in each half) would not have
+  held. The halves differ by less than one spread of such a difference (0.95), so "it
+  appeared after 2022" is not shown either.
+- Less the cost of trading both baskets (3.26 bp a month) the measured gap is 11.5 bp a
+  month, and it is gone at 4.5 bp a trade one way. This is on a gap not told from luck:
+  it says what a real one of this size would be worth, and no more.
+- **The placebo's luck is narrower than the idea's**: 1.25% a year against 2.07%, with
+  baskets of the same size (123 and 236 names a month). One placebo, so a pointer and
+  not a measurement: it fits the reading given with the reach, that luck is wide here
+  because the expected basket holds each stock in the month it announces, when a stock
+  moves most.
+- **Two looks, and neither passed.** Two ideas run on the event test at 10% each make
+  it 19% that one passes by luck alone. That is a caution for reading a pass, and there
+  was none.
+- **A near miss is a miss**, and this one is less near than the dividend month's. Not
+  done, and not to be done on this result: another floor, the thin months left out, the
+  days around the announcement, weights by size, the second half alone, another level.
+  Each is another card, declared before it is read and counted as another look.
+
+**Beside the dividend month.** Two ideas from published research, each run once: 0.99%
+a year (p = 0.13) and 1.78% a year (p = 0.19). Both point the declared way, neither is
+told from luck, and each measured gap is a quarter to a third of its paper's size (29%
+and 24%). That fits what is known of published effects (smaller once public, and
+smaller in large companies), and it fits nothing being there as well: at this size,
+nine years of index members cannot tell the two apart.
+
+**What it closes, and what it leaves.** The earnings month as declared is read once and
+is not run again. Counted by hand (P3 is not built): two ideas run on the event test,
+no finding in either. Of the earnings pair (direction page, ideas 5 and 6) one is read.
+Earnings drift (idea 5) is not tested. It would read the same dates table, and needs
+what is not built: a rule for who is held on which days after an event (today's baskets
+are by calendar month), and a measure of the surprise (the day's jump in price can
+stand in). What comes next is the user's.
+
+### The wider bench: where the names of dead companies come from (2026-12-02 and 03 UTC, read-only)
+
+The wider bench's look (top board). The question: a list of companies by date has to
+include the ones that died, or every result on it is flattered. A company's dates can be
+read from its bars (the first and the last). Its name has to come from somewhere.
+
+**1. The data plan's own list** (`look_asset_list.py` on B, 8 seconds, in the worker's
+image under the job lock; two list requests and a few for bars).
+
+| | |
+|---|---|
+| Active records | 14,466; plain tickers on our exchanges 12,738 (by name: about 4,400 shares, 7,400 funds) |
+| Inactive records | 19,137, of which 16,244 over the counter; plain tickers on our exchanges 2,104 |
+| A record's fields | No date, no kind of security, no identifier beyond the ticker and a name |
+| The answer key: tickers of our history whose bars stop early | 111 of 734 |
+| ... named as inactive | 31 |
+| ... in use today by another security | 15 |
+| ... **not named** | **65** (by the year of the last bar: 25 in 2016 to 2018, 3 in 2019 to 2021, 37 from 2022) |
+| 80 inactive names drawn by lot, bars asked plainly | 79 have bars, 73 a year or more; their last bars fall in 2018 to 2022 (75 of 79) |
+
+**2. Bars for dead companies outside the S&P 500** (the same run). 16 well-known
+companies that stopped trading (Pier 1, Dean Foods, Windstream, Fitbit and others): all
+16 came back whole, from 2016-01-04 to the last day, the six the list does not name
+too. Two tickers are used again today (SHLD, ULTI): asked plainly they return another
+security's bars to 2026; asked as of a day the company traded, the company's own.
+
+**3. An index fund's holdings by date.** The fund company's site offers today's
+holdings; the address a public project used for past dates returns the fund's page to a
+plain request (that project went through a proxy service). The site's terms: for
+personal use, not to be copied or passed on. Closed, and not worked around.
+
+**4. The SEC's quarterly files** (one file, the first quarter of 2018; one request with
+the contact the user gave for the SEC; 93 MB, of which the list of filings is 1.8 MB).
+
+| | |
+|---|---|
+| Filings, companies | 5,984 and 5,470 (10-K 3,943, 10-Q 1,333, 20-F 193, 40-F 96) |
+| A data file named by 1 to 6 letters, then a dash | 5,720 of 5,984 filings |
+| Size class | large accelerated 2,086, accelerated 1,340, smaller 1,939, not accelerated 541 |
+| S&P 500 members on 2018-02-15 named by ticker | **471 of 504 (93.5%)**, from this one quarter |
+| Not named | 33: companies whose year ends off the calendar and file a month later (BBY, LOW, KR, TJX), and share classes named by another ticker (GOOGL, FOXA, NWSA, UAA) |
+| The 65 dead tickers the plan's list leaves out, members that day | 32, of which **30 are named**, each with its company number |
+
+**What it says.** The names can come from the SEC, free, and the bars from the data
+plan; a name is kept when bars come back for it as of a day it filed. The file also
+gives each company's number (the earnings dates build had none for 156 tickers), its
+size class and its industry.
+
+**What it does not say.** How many names are left once bars are asked for: a data
+file's first letters are the ticker by custom, not by rule, and a wrong one has to be
+caught (piece 2). What a run could see on the wider set: smaller companies are noisier
+one by one, so four times the names is less than four times the data (piece 4).
