@@ -1,16 +1,21 @@
-"""EdgarClient: the SEC's list of tickers and a company's filing list. No request leaves
-the test: the answers come from a transport handed to the client."""
+"""EdgarClient: the SEC's list of tickers, a company's filing list and a quarter's list
+of filings. No request leaves the test: the answers come from a transport handed to the
+client."""
 
 from __future__ import annotations
 
+import io
+import zipfile
 from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
 import pytest
 
+from autonomous_trading_platform.ingestion.filings.clients import edgar_client as module
 from autonomous_trading_platform.ingestion.filings.clients.edgar_client import (
     PAUSE_SECONDS,
+    QUARTERS_URL,
     SUBMISSIONS_URL,
     TICKERS_URL,
     EdgarClient,
@@ -67,15 +72,19 @@ class _Sec:
         self.answers = answers
         self.asked: list[str] = []
         self.agents: list[str] = []
+        self.accepts: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.asked.append(str(request.url))
         self.agents.append(request.headers["User-Agent"])
+        self.accepts.append(request.headers["Accept"])
         answer = self.answers.get(str(request.url), 404)
         if isinstance(answer, int):
             return httpx.Response(answer, text="no")
         if isinstance(answer, str):
             return httpx.Response(200, text=answer)
+        if isinstance(answer, bytes):
+            return httpx.Response(200, content=answer)
         return httpx.Response(200, json=answer)
 
 
@@ -200,4 +209,98 @@ def test_a_request_that_cannot_be_made_says_its_kind_and_not_its_headers():
     )
     with pytest.raises(EdgarError, match="ConnectError") as caught:
         client.companies()
+    assert "example.com" not in str(caught.value) and caught.value.__cause__ is None
+
+
+# --------------------------------------------------------------------- a quarter's list
+
+QUARTER_URL = f"{QUARTERS_URL}/2018q1.zip"
+# Tab separated, as the SEC writes it; a name with a letter outside ASCII.
+FILINGS = "adsh\tcik\tname\n0001-18-000001\t320\tCAF\u00c9 CO\n"
+
+
+def _archive(members: dict[str, bytes]) -> bytes:
+    """A quarter's data set as the SEC publishes it: one archive, a file a table."""
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return held.getvalue()
+
+
+def _data_set(filings: str = FILINGS) -> bytes:
+    return _archive({"num.txt": b"0" * 5000, "sub.txt": filings.encode("utf-8")})
+
+
+def test_a_quarters_list_of_filings_is_read_out_of_its_archive():
+    client, sec, slept = _client({QUARTER_URL: _data_set()})
+    with client:
+        assert client.quarter_filings("2018q1") == FILINGS
+    # One request, with the pause before it, naming the client and asking for an archive.
+    assert sec.asked == [QUARTER_URL] and sec.agents == [CONTACT]
+    assert sec.accepts == ["application/zip"]
+    assert slept == [PAUSE_SECONDS] and client.requests == 1
+
+
+@pytest.mark.parametrize("written", ["2018Q1", "2018q5", "18q1", "2018q1/../x", "", "1999q4"])
+def test_a_quarter_written_another_way_is_not_asked_for(written: str):
+    client, sec, slept = _client({})
+    with pytest.raises(EdgarError, match="a quarter is written like 2018q1"):
+        client.quarter_filings(written)
+    assert sec.asked == [] and slept == [] and client.requests == 0
+
+
+def test_a_refusal_of_a_quarter_stops_the_client_and_a_missing_one_is_an_error():
+    for code in (403, 429):
+        client, sec, _ = _client({QUARTER_URL: code})
+        with pytest.raises(EdgarRefused, match=f"http {code}.: stopped, and not asked again"):
+            client.quarter_filings("2018q1")
+        assert sec.asked == [QUARTER_URL]
+    # A quarter the SEC has not published.
+    client, _, _ = _client({})
+    with pytest.raises(EdgarError, match="2018q1.zip: http 404") as caught:
+        client.quarter_filings("2018q1")
+    assert not isinstance(caught.value, EdgarRefused)
+
+
+def test_an_archive_that_is_not_a_quarters_data_set_says_so_and_names_no_contact():
+    wrong: dict[str, Any] = {
+        "not an archive": b"<html>busy</html>",
+        "an archive without the list": _archive({"num.txt": b"0"}),
+    }
+    for what, answer in wrong.items():
+        client, _, _ = _client({QUARTER_URL: answer})
+        with pytest.raises(EdgarError, match="not a quarter's data set as it was") as caught:
+            client.quarter_filings("2018q1")
+        assert not isinstance(caught.value, EdgarRefused), what
+        assert "example.com" not in str(caught.value) and "2018q1.zip" in str(caught.value)
+        assert caught.value.__cause__ is None
+
+
+def test_an_answer_larger_than_a_data_set_is_not_kept(monkeypatch: pytest.MonkeyPatch):
+    answer = _data_set()
+    monkeypatch.setattr(module, "MAX_ARCHIVE_BYTES", len(answer) - 1)
+    client, _, _ = _client({QUARTER_URL: answer})
+    with pytest.raises(EdgarError, match="larger than a quarter's data set is"):
+        client.quarter_filings("2018q1")
+    # An archive of an ordinary size whose list would open to more than a list is.
+    monkeypatch.setattr(module, "MAX_ARCHIVE_BYTES", len(answer))
+    monkeypatch.setattr(module, "MAX_LIST_BYTES", len(FILINGS.encode("utf-8")) - 1)
+    client, _, _ = _client({QUARTER_URL: answer})
+    with pytest.raises(EdgarError, match="its list of filings is larger than one is"):
+        client.quarter_filings("2018q1")
+    monkeypatch.setattr(module, "MAX_LIST_BYTES", len(FILINGS.encode("utf-8")))
+    client, _, _ = _client({QUARTER_URL: answer})
+    assert client.quarter_filings("2018q1") == FILINGS
+
+
+def test_a_quarter_that_cannot_be_asked_for_says_its_kind_and_not_its_headers():
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("too slow", request=request)
+
+    client = EdgarClient(
+        user_agent=CONTACT, transport=httpx.MockTransport(down), sleep=lambda _: None
+    )
+    with pytest.raises(EdgarError, match="2018q1.zip: ReadTimeout") as caught:
+        client.quarter_filings("2018q1")
     assert "example.com" not in str(caught.value) and caught.value.__cause__ is None

@@ -182,6 +182,36 @@ def register(subparsers) -> None:
     earnings.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     earnings.set_defaults(func=handle_build_earnings_dates)
 
+    companies = sub.add_parser(
+        "build-listed-companies",
+        help=(
+            "Read the companies that filed an annual or quarterly report, and the ticker "
+            "each names its data files by, from the SEC's quarterly lists of filings into "
+            "one versioned dataset, with a report graded against the S&P 500's members. "
+            "Needs SEC_USER_AGENT. Nothing from the holdout is read."
+        ),
+    )
+    companies.add_argument(
+        "--first-quarter", required=True, help="The first quarter read, written like 2015q1."
+    )
+    companies.add_argument(
+        "--last-quarter", required=True, help="The last quarter read, written like 2026q2."
+    )
+    companies_mode = companies.add_mutually_exclusive_group(required=True)
+    companies_mode.add_argument(
+        "--plan", action="store_true", help="Count the quarters; ask the SEC nothing."
+    )
+    companies_mode.add_argument(
+        "--enforce",
+        action="store_true",
+        help="Ask for each quarter's list (some hundred megabytes each), read it, register.",
+    )
+    companies.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    companies.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    companies.set_defaults(func=handle_build_listed_companies)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -348,6 +378,38 @@ def handle_build_earnings_dates(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Earnings dates not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_listed_companies(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.listed_companies_service import (
+        ListedCompaniesService,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    print_header(f"Listed companies {args.first_quarter} to {args.last_quarter}")
+    with session_scope() as session:
+        result = ListedCompaniesService(session, base_path=args.data_root).build(
+            first_quarter=args.first_quarter,
+            last_quarter=args.last_quarter,
+            now_utc=datetime.now(UTC),
+            plan_only=args.plan,
+            progress=say,
+        )
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Listed companies not built: " + "; ".join(result.errors))
         return 1
     return 0
 
