@@ -293,16 +293,24 @@ A plain picture: a poll of 500 people has a wide margin of error; asking 1,500 n
 it without waiting any longer. The 500 are the S&P 500's members. The wider bench asks
 more companies, in the same years.
 
-Reused, unchanged: the daily history build, the dates tables, the event test and the
-screens, each of which reads a list of who is in on which date. New: a list of companies
-by date that includes the dead ones; a wider daily history built on it. Untouched: Box
-A, every result so far, every confirmed card, the holdout. Size: medium to large, in
-four pieces.
+Reused, unchanged: the dates tables, the event test and the screens, each of which
+reads a list of who is in on which date. New: a list of companies by date that includes
+the dead ones; a wider daily history built on it. Untouched: Box A, every result so far,
+every confirmed card, the holdout. Size: large, in four pieces.
+
+*Corrected 2026-12-03.* This paragraph first said the daily history build would be
+reused unchanged. It cannot be: that build holds every bar in memory (about ten times
+too many at this size for B) and takes the provider's answer as it comes, and the looks
+of 2026-12-03 found that answer has to be checked. The wider history gets a build of its
+own (piece 2, three steps). The readers of a history stay as they are.
 
 | # | Piece | Finish line | State |
 |---|---|---|---|
-| 1 | The company list: every company that filed a report with the SEC in a quarter, with the ticker its data file is named by, its company number, its size class and its industry | The table on B, graded against the S&P 500's members by date | 🟡 built and tested 2026-12-03 (`atp datasets build-listed-companies`); the build on B follows the merge |
-| 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when bars come back. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | ⚪ |
+| 1 | The company list: every company that filed a report with the SEC in a quarter, with the ticker its data file is named by, its company number, its size class and its industry | The table on B, graded against the S&P 500's members by date | 🟢 done 2026-12-03: `listed_companies_20261203T015730Z_4bb4a6bf` on B (15,996 rows, 14,360 tickers, 12,277 companies). It names 98% of the S&P 500's members in every year, and 105 of the 111 dead tickers of our history |
+| 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when its bars are the company's. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | 🟡 designed 2026-12-03 from three read-only looks on B ("Piece 2, the design look", below); built in three steps |
+| 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | ⚪ next |
+| 2b | The securities: each lookup cut where trading stops, kept when it is the company's, and one security under two names made one | A table of securities on B; the 734 tickers of the present history found in it with the same bars | ⚪ |
+| 2c | Who is in on a date (each security's rank by a day's trading, month by month), and the adjusted history the tests read, for the securities ever ranked in | The history and the ranks on B; a test reads them with no change to the test | ⚪ |
 | 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | ⚪ |
 | 4 | What a run of the dividend month and of the earnings month could see on the names never read (S&P 500 members left out), then a card each, the user's, before any result | The two reaches | ⚪ |
 
@@ -312,7 +320,9 @@ names of dead companies come from". In short:
 - **Bars are there for dead companies, when the ticker is known.** 16 companies outside
   the S&P 500 that stopped trading, asked on B: every one came back whole, to its last
   day. A ticker used again by another security needs the lookup as of a day, which the
-  build already does.
+  build already does. (Added 2026-12-03: the lookup as of a day is needed and is not
+  enough. Where the provider does not know a ticker's history it returns the later
+  security's bars too; see "Piece 2, the design look".)
 - **The data plan's own list does not name the dead.** Of 111 tickers of our history
   whose bars stop early, it names 31 as inactive, 15 are in use by another security,
   and 65 are not named. It is fair for 2019 to 2021 and poor before and after.
@@ -386,6 +396,56 @@ day kept is 2026-05-15.
   build with it. The first reading (a library's own) took the extra field for a row
   label and shifted every column without a word; the file is now split on tabs by hand
   and every row must fit the header.
+
+*Piece 1 on B: the table and its grade (2026-12-03 UTC).* Merged as PR #228
+(`de471e38c`), on A and B. On B the plan, then the build under the job lock: 46 quarters
+(2015q1 to 2026q2), 46 requests, none refused, 67 seconds, 481 MiB at the highest. The
+full tables are in section 5, "The wider bench, piece 1: the company list on B and its
+grade". In short:
+
+- **The S&P 500's members: 98% named, every year** (488 of 497 in 2015 to 491 of 501 in
+  2026). Of the few not named most are a second class of a company's shares (GOOGL,
+  FOXA, NWSA) or a company alive today, which the data plan's own list names.
+- **The dead: 105 of 111 named while they traded.** Of the 65 dead tickers the data
+  plan's list does not name at all, this list names 63. The two lists together miss 3
+  of the 111 (FRC, NLSN, SBNY).
+- **How far a report is from a bar.** A dead company's last report comes at most 105
+  days before its last bar (nine in ten within 77). A new ticker's first report comes
+  within 86 days of its first bar nine times in ten. Piece 2 takes its margins from
+  these.
+- **Noise, counted.** 991 tickers have two companies or more. Four "tickers" are a
+  filing agent's letters and not a ticker: TMB (246 companies), NONE (118), FIL (52),
+  FORM (40, and also a real one). Bars decide in piece 2; piece 3 gives no company
+  number to a ticker of many companies without a check.
+- **The pool.** About 9,000 tickers have a company filing in a year; about 4,000 of
+  them in the two larger size classes.
+
+*Piece 2, the design look (2026-12-03 UTC, read-only).* Three looks on B at one seeded
+sample of 300 of the list's rows. The full figures are in section 5, "The wider bench,
+piece 2: what asking for the listed tickers' bars returns, and the design". In short:
+
+- **Asking is cheap.** A request takes 0.13 seconds; none failed. The whole pull is
+  about 33,000 lookups and 37 million bars: half an hour to an hour, once.
+- **Two thirds of the rows have bars** (96% of the largest companies, 17% of the
+  smallest, whose shares trade off the exchanges). About 4,000 rows a year trade $1M a
+  day or more, 3,000 trade $5M, 1,500 to 2,500 trade $25M.
+- **The provider's answer cannot be taken as it comes.** Where it does not know a dead
+  ticker's history it returns every bar ever recorded under those letters, and fills the
+  days between two unrelated companies with bars of no volume. And a file's letters are
+  often not the company's ticker: bars come back, for someone else's shares.
+- **Three checks sort it out, tried on the sample.** A security ends where a month of
+  bars has no volume. A stretch of bars is a company's when the company was filing
+  reports then. Two stretches with the same close and volume on the days both have are
+  one security. On the sample: 195 of 200 rows with bars kept, the 5 dropped all wrong
+  matches.
+
+*The design of piece 2 (decided, mine; the settings are stored with what is built).*
+
+| Step | What it does | Why |
+|---|---|---|
+| 2a, the pull | Asks bars as traded for every candidate and writes each answer to its own file as it goes. Candidates: every row of the list as of the first and of the last day a report was filed under its ticker; the SEC's tickers of today whose company is in the list; the S&P 500 file's tickers as of their last member day | Two days because the earlier one follows a company through a later change of ticker (7 rows in 197) and the later one finds shares listed again after a bankruptcy. The SEC's tickers of today because the custom of naming a file by the ticker has faded, so a company listed since 2021 may have no row. Files as it goes so memory stays flat and a stop loses nothing |
+| 2b, the securities | Cuts each answer where 21 bars running have no volume. Keeps a stretch when 20 of its traded bars lie between 120 days before the company's first report and 400 days after its last. Makes one security of stretches that agree on 99% of the days both have; where two agree only on a block, the block goes to the company that was filing then, and the pair is listed. For a ticker of the index file, its member days stand in for the reports | Each rule answers one fault found in the looks: the filler, the letters that are not a ticker, the same shares under two names, the spin-off that took its parent's ticker |
+| 2c, the ranks and the history | Ranks every security on each month's first session by its middle day's trading in dollars over the three months before, and stores the ranks to 3,000. Asks the adjusted prices for the securities ever ranked in, and writes them as a daily history of the kind the tests already read | The rank reads only days already past. N and who is counted (a trust that holds gold files reports too) stay a card's choice: any N to 3,000 can be read off the stored ranks |
 
 *Decided, mine, each said to the user in a line.* The wider set is "the N most traded
 companies on each date", worked out from the bars: no index is copied, so no licence is
@@ -9894,3 +9954,337 @@ size class and its industry.
 file's first letters are the ticker by custom, not by rule, and a wrong one has to be
 caught (piece 2). What a run could see on the wider set: smaller companies are noisier
 one by one, so four times the names is less than four times the data (piece 4).
+
+### The wider bench, piece 1: the company list on B and its grade (2026-12-03 UTC)
+
+**How it was built.** PR #228 merged as `de471e38c` at 20:36 New York on 2026-12-02,
+outside the freeze, so both boxes took it (B 01:40:38Z, A 01:41:05Z; A's app healthy,
+`NO_LIVE_TRADING=true`). On B, inside the user's go for the wider bench:
+`atp datasets build-listed-companies --first-quarter 2015q1 --last-quarter 2026q2`, the
+plan first (46 quarters, nothing asked), then the build under the job lock, behind a
+check that a job's container holds a contact for the SEC (a count of its words; the
+value is not read out). 46 requests, none refused, 67 seconds, 481 MiB at the highest.
+
+| | |
+|---|---|
+| Table | `listed_companies_20261203T015730Z_4bb4a6bf` |
+| Content hash | `f32e900466a5ae29ffce938390175185c9fb17d17833d5dd35be809b33e0daef` |
+| Result file on B | `artifacts/listed_companies/build_20261203T015617Z.json` (sha256 `b4827a6147519e01`) |
+| Copies on the laptop | `Claude outputs/signal_screen_stage2_rehearsal/b_wider_universe/build_20261203T015617Z/` (the result, the launch log, the memory samples) |
+
+**The table.**
+
+| | |
+|---|---|
+| Filings in the 46 lists | 315,417 |
+| Of them, annual and quarterly reports | 298,187 |
+| Of those, with a data file named by a ticker | 245,904 (82%) |
+| Of those, filed before the holdout: what the table is made of | 245,443 (461 left out) |
+| Rows: a ticker and a company | 15,996 |
+| Tickers | 14,360 |
+| Companies | 12,277 |
+| Reports filed from, to | 2015-01-02, 2026-05-15 |
+| Tickers that two companies or more use | 991 |
+| Companies with two tickers or more | 2,852 |
+| Companies by the size class of their last report | large accelerated 3,306; accelerated 1,845; non-accelerated 5,557; smaller reporting 1,402; smaller reporting and accelerated 5; not given 162 |
+
+**The custom of naming a data file by the ticker, year by year.** It held at 96% to
+2018, fell when reports began to be filed with the data inside the page itself (2019 on,
+the largest companies first), and has stood near 70% since 2022. This is why a row holds
+its company's own first and last day beside those of the reports under the ticker.
+
+| Year | Reports | Named by a ticker | Share |
+|---|---|---|---|
+| 2015 | 28,928 | 27,717 | 96% |
+| 2016 | 26,170 | 25,136 | 96% |
+| 2017 | 25,719 | 24,643 | 96% |
+| 2018 | 25,393 | 24,254 | 96% |
+| 2019 | 24,587 | 21,308 | 87% |
+| 2020 | 23,867 | 20,198 | 85% |
+| 2021 | 27,233 | 22,164 | 81% |
+| 2022 | 28,406 | 19,368 | 68% |
+| 2023 | 26,600 | 18,592 | 70% |
+| 2024 | 24,898 | 17,479 | 70% |
+| 2025 | 24,007 | 16,691 | 70% |
+| 2026 | 12,379 | 8,354 | 67% |
+
+**The grade against the S&P 500's members.** The one place the list can be checked
+against an answer. A member is named when the list holds its ticker in a row whose
+company filed reports, under any file name, in a span that reaches into the year.
+
+| Year | Day the members are taken on | Members with a plain ticker | Named | Share | Of them, by a report of that year under the ticker | Not named |
+|---|---|---|---|---|---|---|
+| 2015 | 2015-06-30 | 497 | 488 | 98.2% | 476 | AABA DISCK DXC FOXA GOOGL NLSN NWSA UAA XL |
+| 2016 | 2016-06-30 | 503 | 495 | 98.4% | 483 | AABA DISCK FOXA GOOGL NLSN NWSA UAA XL |
+| 2017 | 2017-06-30 | 504 | 497 | 98.6% | 488 | DISCK FOXA GOOGL NLSN NWSA UAA XL |
+| 2018 | 2018-06-30 | 504 | 497 | 98.6% | 492 | DISCK FOXA GOOGL NLSN NWSA UAA XL |
+| 2019 | 2019-06-30 | 503 | 495 | 98.4% | 491 | DISCK FOXA FRC GOOGL LHX NLSN NWSA UAA |
+| 2020 | 2020-06-30 | 503 | 494 | 98.2% | 487 | DISCK FOXA FRC GOOGL J LHX NLSN NWSA UAA |
+| 2021 | 2021-06-30 | 503 | 494 | 98.2% | 484 | DISCK FOXA FRC GOOGL J LHX NLSN NWSA UAA |
+| 2022 | 2022-06-30 | 501 | 493 | 98.4% | 479 | FOXA FRC GOOGL J LHX NLSN NWSA SBNY |
+| 2023 | 2023-06-30 | 501 | 495 | 98.8% | 481 | FOXA GOOGL J LHX NWSA RVTY |
+| 2024 | 2024-06-30 | 501 | 494 | 98.6% | 484 | FOXA GOOGL J LHX NWSA RVTY VST |
+| 2025 | 2025-06-30 | 501 | 492 | 98.2% | 483 | DOC FOXA GOOGL J LHX NWSA RVTY SW VST |
+| 2026 | 2026-05-15 | 501 | 491 | 98.0% | 482 | COHR DOC FOXA GOOGL J LHX NWSA RVTY SW VST |
+
+Who is not named, and why (my reading of the names; not checked one by one):
+
+- **A second class of a company's shares:** GOOGL, FOXA, NWSA, DISCK, UAA. The company
+  names its files by one ticker, and that one is in the list.
+- **A ticker newer than the company's file names:** LHX, J, RVTY, VST, DOC, SW, COHR,
+  DXC. The files carry an older ticker or a filing agent's letters. All of these trade
+  today, so the data plan's list of active names holds them.
+- **AABA:** Yahoo's ticker from 2017, when what was left of it became an investment
+  fund; a fund files no annual or quarterly report of these forms. Its years as Yahoo
+  are in the list under YHOO.
+- **FRC and SBNY:** two banks with no holding company above them. My reading: such a
+  bank files its reports with its bank regulator and not with the SEC, so no list built
+  from the SEC's files can hold it.
+- **NLSN and XL:** files not named by the ticker in any quarter read.
+
+**The dead: does the list name them?** A read-only look on B (`look_company_list.py`,
+sha256 `54c5e3d935cccec2`, 3 seconds; it reads the list and, of the daily history, each
+ticker's first and last session, and no price). A ticker is dead when its bars stop more
+than 45 days before the history's end; it is named when a company of that ticker filed a
+report no later than its last bar and no more than 200 days before its first.
+
+| The history's tickers | How many | The list holds the ticker | Named while it traded | Not named |
+|---|---|---|---|---|
+| All | 734 | 718 | 717 | AABA BF.B BRK.B DISCK FOXA FRC GOOGL J LHX NLSN NWSA RVTY SBNY SW UAA VST XL |
+| The dead | 111 | 106 | 105 | AABA DISCK FRC NLSN SBNY XL |
+| The dead the data plan's list does not name | 65 | 63 | 63 | FRC NLSN |
+| The dead the data plan's list calls inactive | 31 | 29 | 28 | AABA DISCK XL |
+| The dead whose ticker another security uses now | 15 | 14 | 14 | SBNY |
+
+The two lists together miss 3 of the 111: FRC, NLSN and SBNY. (BF.B and BRK.B are
+share-class tickers: no data file is named by one.)
+
+**How far a report is from a bar.** What piece 2 needs to set its margins.
+
+| | Tickers | Middle | Nine in ten within | The longest |
+|---|---|---|---|---|
+| The dead: from the company's last report to the last bar | 105 | 22 days | 77 days | 105 days |
+| Tickers that start after the history does: from the first bar to the company's first report | 55 | 24 days | 86 days | 1,127 days (one ticker) |
+
+**Noise.** 13,369 tickers have one company, 861 have two, 95 have three and 35 have
+four or more. At the top are a filing agent's letters, not tickers: TMB (246 companies),
+NONE (118), FIL (52), FORM (40; FORM is also a real company's ticker), then ARCT (16) and
+WFX (11). 1,535 rows rest on a single report.
+
+**The pool: tickers with a company filing in the year.** The size class is that of the
+last report: it describes the pool and is not to choose names by.
+
+| Year | Tickers | Companies | Tickers in the two larger size classes | Companies in them |
+|---|---|---|---|---|
+| 2016 | 9,054 | 7,144 | 3,944 | 3,591 |
+| 2017 | 8,872 | 6,871 | 3,884 | 3,505 |
+| 2018 | 9,181 | 7,112 | 4,129 | 3,727 |
+| 2019 | 9,111 | 6,993 | 4,074 | 3,676 |
+| 2020 | 9,093 | 6,936 | 4,059 | 3,656 |
+| 2021 | 9,779 | 7,615 | 4,156 | 3,774 |
+| 2022 | 9,674 | 7,554 | 4,114 | 3,743 |
+| 2023 | 9,051 | 7,076 | 3,993 | 3,638 |
+| 2024 | 8,212 | 6,508 | 3,847 | 3,512 |
+| 2025 | 7,624 | 6,121 | 3,699 | 3,368 |
+| 2026 (to 15 May) | 6,826 | 5,536 | 3,445 | 3,139 |
+
+**What it says.** The list does what it was built for. Sources that know nothing of the
+S&P 500 name 98% of its members in every year and all but 3 of its 111 dead tickers, so
+there is reason to expect it names the dead outside the index about as well. It also
+gives the company's number for each, which the earnings dates need.
+
+**What it does not say.** That bars come back for these names, or how many of them
+trade enough to be held (piece 2). Outside the index nothing can be graded: a company
+that died and never named a file by its ticker is missed, and the miss cannot be
+counted from here. And nothing about any idea: no return was read.
+
+### The wider bench, piece 2: what asking for the listed tickers' bars returns, and the design (2026-12-03 UTC, read-only)
+
+**What was asked.** Three read-only looks on B, on the merged commit `de471e38c`, under
+the job lock, inside the user's go for the wider bench. Each reads the company list
+(`listed_companies_20261203T015730Z_4bb4a6bf`) and asks the data provider for daily bars
+as traded (feed sip, 2016-01-04 to 2026-05-15, nothing from the holdout) of **the same
+seeded sample of 300 of the list's 15,996 rows** (seed 20261203). Of a bar the looks
+count that it is there, whether its volume is zero, whether two lookups agree on it, and
+the day's trading in dollars (close times volume). No return was computed and no idea's
+result was read. The third look also asked the SEC, once, for its list of tickers of
+today, through the repository's own client.
+
+| Look | Script (sha256) | Ran (UTC) | What it printed, on the laptop (sha256) |
+|---|---|---|---|
+| 1 | `look_wider_bars.py` (`20c9dd119f891f96`) | 02:09:30 to 02:13:13, 223 s | `wider_bars_look_out.txt` (`834957c1d51faba9`) |
+| 2 | `look_wider_bars_2.py` (`4b60af7924f5fe29`) | 02:16:08 to 02:17:56, 108 s | `wider_bars_look_2_out.txt` (`f486dbdf9b9f17ad`) |
+| 3 | `look_wider_bars_3.py` (`a0035133db0e63ab`) | 02:22:55 to 02:25:57, 182 s | `wider_bars_look_3_out.txt` (`ba58b634f3e7b7a0`) |
+
+All in `Claude outputs/signal_screen_stage2_rehearsal/b_wider_universe/` (not tracked).
+Each script checks its own arithmetic on made-up bars first (`--self-test`).
+
+**1. Asking is cheap.** 705 lookups went in 434 requests: none failed, none was refused.
+A request took 0.13 seconds at the middle (nine in ten within 0.22). 831,848 bars came
+back in 67 seconds of asking (the run's other 152 seconds were a pause of 0.35 seconds a
+request, mine). A made-up ticker beside a real one does not spoil a request: the real
+one is answered.
+
+**2. Two thirds of the rows have bars.** The third without are the smallest companies,
+whose shares trade off the exchanges and have no bars on this feed.
+
+| Size class of the company's last report | Rows asked | With bars |
+|---|---|---|
+| Large accelerated | 71 | 68 (96%) |
+| Accelerated | 38 | 36 (95%) |
+| Non-accelerated | 122 | 80 (66%) |
+| Smaller reporting | 64 | 11 (17%) |
+| Not given | 5 | 4 |
+| All | 300 | 199 (66%) |
+
+A row with bars has 1,676 of them at the middle; a quarter have 1,021 or fewer and a
+quarter have all 2,607.
+
+**3. How much a day trades.** For each year, the sample's rows with at least 60 bars
+in it, by the middle day's close times volume, scaled to the list (times 15,996 over
+300). Rough: a count of 30 in the sample is good to about a fifth either way, and a
+security under two tickers is counted twice.
+
+| Year | Rows with bars that year | $1M a day or more | $5M or more | $25M or more | $100M or more |
+|---|---|---|---|---|---|
+| 2016 | 6,240 | 3,730 | 2,880 | 1,440 | 910 |
+| 2017 | 6,560 | 4,270 | 2,990 | 1,650 | 800 |
+| 2018 | 6,290 | 4,210 | 3,040 | 1,710 | 850 |
+| 2019 | 6,400 | 4,000 | 2,990 | 1,600 | 1,010 |
+| 2020 | 6,720 | 4,640 | 3,150 | 1,760 | 1,120 |
+| 2021 | 8,000 | 5,550 | 3,890 | 2,080 | 1,330 |
+| 2022 | 8,210 | 4,910 | 3,470 | 2,080 | 1,070 |
+| 2023 | 7,730 | 4,160 | 3,200 | 1,920 | 850 |
+| 2024 | 7,460 | 4,160 | 3,410 | 2,080 | 960 |
+| 2025 | 7,090 | 4,480 | 3,630 | 2,290 | 1,010 |
+| 2026 | 6,820 | 4,640 | 3,520 | 2,450 | 1,170 |
+
+So the 1,500 most traded reach down to about $25M a day, and the 3,000 most traded to
+about $5M a day.
+
+**4. The provider's answer cannot be taken as it comes.** Four things, each seen in the
+bars.
+
+- **It joins unrelated companies under one ticker and fills the days between.** PAY
+  looked up as of 2018-06-08, the last report of a company whose shares stop trading that August
+  (VeriFone), came back with a bar on all 2,607 sessions to 2026. From August 2018 to
+  May 2021, 696 of them have no volume and a close that does not move; from May 2021
+  they are another company's (Paymentus, listed that month). SDRL as of 2018 is the
+  same: 584 bars of no volume from 2020 to October 2022, then the shares listed again.
+  In the sample 3.0% of all bars have no volume, and between two bars there is almost
+  never a gap (one row in 199 has one over 60 days): the days are filled, so a gap does
+  not mark where a security ends, and a run of no volume does.
+- **A file's letters are often not the company's ticker.** A fund that does not trade
+  (RREEF Property Trust) names its files `rpt`, and gets the bars of the two companies
+  that have traded as RPT. A subsidiary names its files by its parent's ticker (Level 3
+  under `ctl`, BBVA USA under `bbva`). A small company's letters match a later listing
+  or, in one case, what I read as an exchange-traded note (AMJ; not checked). Of the 199
+  rows with bars, 25 have a bar on under half of the company's own days, and 14 have
+  bars to the window's end though the company's reports stopped over 300 days before.
+- **One row can hold two securities.** Hertz reports from 2016 to 2026 under HTZ.
+  Looked up as of its last report, HTZ is the 1,133 bars from November 2021, the shares
+  listed after its bankruptcy. Looked up as of its first, the 1,216 bars to October 2020
+  come too.
+- **A company in trouble stops filing before it stops trading.** GTT Communications:
+  last report 2020-05-08, last bar 2021-07-01, 419 days on. A tight margin after the
+  last report would cut off the worst endings, which is the bias this piece exists to
+  remove.
+
+**5. The first day beside the last.** Each row was asked as of the first and of the
+last day a report was filed under its ticker.
+
+| | Rows |
+|---|---|
+| Bars as of either day | 200 of 300 |
+| The two answers are one series | 197 |
+| Two series (RPT, above) | 1 |
+| Bars on different days | 1 |
+| Bars as of the first day only | 1 |
+
+Where the two are one series they agree exactly: on 327,872 days both have, the close
+and the volume are the same on all 327,872. In 7 of the 197 the first day adds traded
+bars the last day lacks, 5,681 in all. My reading of the seven: it follows a company through a later change of
+ticker (ETE, +1,902; CTL, +1,421; OCN, +485; CDXC, +292; NRCG, +257; REN, +108) or
+reaches the shares of before a bankruptcy (HTZ, +1,216).
+
+**6. Runs of bars with no volume.** Over every lookup with bars:
+
+| Bars running with no volume | Runs |
+|---|---|
+| 1 | 3,067 |
+| 2 to 4 | 1,316 |
+| 5 to 9 | 279 |
+| 10 to 20 | 83 |
+| 21 to 59 | 26 |
+| 60 or more | 22 |
+
+In all 131 runs of 10 or more the close does not move. Short runs are thin shares that
+did not trade for a few days; the filler between two companies runs to hundreds. The
+rule is set at 21, about a month: 10 would cut thin shares in two (9 rows of the sample
+came out as two stretches at 10, and 7 of them look like one thinly traded security).
+
+**7. The rule, tried on the sample** (cut at 10 running; a stretch kept with 20 traded
+bars between 120 days before the company's first report and a margin after its last).
+
+| Margin after the last report | Rows kept, of 200 with bars | Stretches kept | Stretches left out |
+|---|---|---|---|
+| 200 days | 194 | 203 | 60 |
+| 400 days | 195 | 204 | 59 |
+| 550 days | 195 | 204 | 59 |
+
+The five rows left out are all wrong matches: a small company whose reports stopped by
+2018 and bars that begin years later (VHUB, STTK, BEST, BLCK, LNGG). The stretches left
+out are the other company's side of a join (ARP: 132 bars to July 2016 kept, 815 later
+ones left out). The margin hardly matters, so it is set wide, at 400 days. The trial cut at 10 bars running; the build's 21 has not been tried on the sample.
+
+**8. One security under two rows.** Among the 204 stretches kept, 5 pairs share the
+first traded bar of three months or more. Four are one security whole: Level 3's row
+and Lumen's own (2,607 days, all the same), and three companies whose files carry the
+letters TMB (321 days, all the same). The fifth is the case the rule must not merge:
+two rows under HTZ agree on 125 days and differ on 1,091. My reading, not checked: the
+company that was HTZ until mid-2016 split in two, and the new one took the ticker, so
+the provider's bars under HTZ are the old company's to June 2016 and the new one's
+after. So agreeing on some days does not make one security; agreeing on 99% of the days
+both have does. Where two stretches agree only on a block, the block goes to the company
+that was filing reports then, and the pair is listed in the build's report.
+
+**9. The living with no row.** The SEC's list of today has 10,348 tickers.
+
+| | Tickers |
+|---|---|
+| Whose company is in the company list (it files reports) | 6,666 |
+| Of them: a row of the list under that ticker and company | 4,666 |
+| A row under the ticker, for another company only | 60 |
+| No row under the ticker | 1,940 (1,552 of letters only) |
+| Whose company files no report of these forms | 3,682 |
+
+Many of the 1,940 are not ordinary shares (preferred shares, warrants, units, shares
+that trade off the exchanges); some are companies listed since the custom faded. They
+are added as candidates and the bars decide.
+
+**The design.** On the top board, "The design of piece 2": the pull (2a), the securities
+(2b), the ranks and the history (2c). The settings are stored with what is built: two
+lookup days a row; a security ends at 21 bars running with no volume; a stretch is a
+company's with 20 traded bars from 120 days before its first report to 400 days after
+its last; one security at 99% agreement; ranks on a month's first session by the middle
+day's trading over three months, kept to 3,000.
+
+**What it costs, estimated from the sample.** About 33,000 lookups (two a row, less the
+1,535 rows of one report, plus about 2,000 tickers of today and 750 of the index), two
+thirds with bars at about 1,700 each: **about 37 million bars as traded**, in about
+4,800 requests and their further pages. At the sample's 12,400 bars a second that is 50
+minutes; the SIP pull of 2026-11-30 ran about twice as fast. Then the adjusted prices for the
+securities ever ranked in, a fraction of that. On disk, my estimate: under 1 GiB of the 13 free.
+Memory stays flat because each answer is written to its own file; the present build
+holds every bar at once and would not fit in B's 3,055 MiB.
+
+**What it says.** A wider history can be built from the list at no cost in money and
+about an hour of asking, and there are enough companies that trade: about 3,000 at $5M a
+day or more. The provider's answer needs three checks, and on the sample they keep what
+is right and drop what is wrong.
+
+**What it does not say.** How many securities are left after the checks on the whole
+list, or how many distinct ones: the sample is 300 rows, and its rates carry that
+margin. That every wrong match is caught: a company whose letters match a security that
+no company in the list owns, and that was trading while the company filed, is kept (the
+note above), and how many there are is to be counted in step 2b. Nothing about any idea.
