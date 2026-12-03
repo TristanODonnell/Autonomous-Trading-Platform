@@ -16,6 +16,7 @@ from autonomous_trading_platform.contracts.validators.dataset_version import (
 )
 from autonomous_trading_platform.storage.parquet.datasets import (
     ADJUSTED_BARS_DATASET,
+    BAR_LOOKUPS_DATASET,
     CORPORATE_ACTIONS_DATASET,
     DIVIDEND_DATES_DATASET,
     EARNINGS_DATES_DATASET,
@@ -88,6 +89,15 @@ def test_the_list_of_companies_is_a_known_dataset_at_its_own_schema_version() ->
     key = LISTED_COMPANIES_DATASET.dataset_key
     assert SUPPORTED_SCHEMA_VERSIONS[key] == {LISTED_COMPANIES_DATASET.schema_version}
     known = _version(dataset_name=key, schema_version=LISTED_COMPANIES_DATASET.schema_version)
+    assert _codes(known) == []
+    other = _version(dataset_name=key, schema_version="9.9.9")
+    assert _codes(other) == ["SCHEMA_VERSION_SUPPORTED_FOR_DATASET"]
+
+
+def test_bar_lookups_are_a_known_dataset_at_their_own_schema_version() -> None:
+    key = BAR_LOOKUPS_DATASET.dataset_key
+    assert SUPPORTED_SCHEMA_VERSIONS[key] == {BAR_LOOKUPS_DATASET.schema_version}
+    known = _version(dataset_name=key, schema_version=BAR_LOOKUPS_DATASET.schema_version)
     assert _codes(known) == []
     other = _version(dataset_name=key, schema_version="9.9.9")
     assert _codes(other) == ["SCHEMA_VERSION_SUPPORTED_FOR_DATASET"]

@@ -25,6 +25,7 @@ from typing import Any
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.contracts.runtime.bar_lookups import BAR_LOOKUPS_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.daily_history import DAILY_HISTORY_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.dividend_dates import DIVIDEND_DATES_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.earnings_dates import EARNINGS_DATES_LIFECYCLE
@@ -65,6 +66,9 @@ RESETTABLE_APP_ENVS = frozenset({"backtest", "dev", "test"})
 #
 # A list of companies is another: some gigabytes are read from that public service to
 # make one, and a wider daily history names the list it was built from by version id.
+#
+# The bar lookups of a wider daily history are another: some tens of millions of bars
+# asked of the provider, an hour of requests.
 BUILT_RESEARCH_LIFECYCLES = frozenset(
     {
         RESEARCH_WINDOW_LIFECYCLE,
@@ -73,6 +77,7 @@ BUILT_RESEARCH_LIFECYCLES = frozenset(
         DIVIDEND_DATES_LIFECYCLE,
         EARNINGS_DATES_LIFECYCLE,
         LISTED_COMPANIES_LIFECYCLE,
+        BAR_LOOKUPS_LIFECYCLE,
     }
 )
 
