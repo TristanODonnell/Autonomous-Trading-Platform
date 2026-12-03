@@ -308,7 +308,7 @@ own (piece 2, three steps). The readers of a history stay as they are.
 |---|---|---|---|
 | 1 | The company list: every company that filed a report with the SEC in a quarter, with the ticker its data file is named by, its company number, its size class and its industry | The table on B, graded against the S&P 500's members by date | 🟢 done 2026-12-03: `listed_companies_20261203T015730Z_4bb4a6bf` on B (15,996 rows, 14,360 tickers, 12,277 companies). It names 98% of the S&P 500's members in every year, and 105 of the 111 dead tickers of our history |
 | 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when its bars are the company's. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | 🟡 designed 2026-12-03 from three read-only looks on B ("Piece 2, the design look", below); built in three steps |
-| 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | 🟡 built and rehearsed on the laptop 2026-12-03 (`atp datasets build-bar-lookups`, on `research/wider-bench-daily-history`; "Step 2a, the pull: built", below). The pull on B follows the merge |
+| 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | 🟢 done 2026-12-03 (PR #229): `bar_lookups_20261203T215643Z_5a0c5208` on B. 36,465 lookups in 3,441 requests, none failed; 25,374 lookups returned bars (10,138 tickers); 43.3 million bars; 38 minutes |
 | 2b | The securities: each lookup cut where trading stops, kept when it is the company's, and one security under two names made one | A table of securities on B; the 734 tickers of the present history found in it with the same bars | ⚪ |
 | 2c | Who is in on a date (each security's rank by a day's trading, month by month), and the adjusted history the tests read, for the securities ever ranked in | The history and the ranks on B; a test reads them with no change to the test | ⚪ |
 | 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | ⚪ |
@@ -456,6 +456,13 @@ build's own work was about three minutes; the process stayed under 300 MiB; a re
 made to fail left one file missing and nothing registered, and the same command then
 asked for that one file and finished. What a run on B adds is the provider's own time,
 some 50 minutes by the look's rate. Section 5, "The wider bench, step 2a".
+
+*Step 2a, the pull: done on B (2026-12-03 UTC).* Merged as PR #229 (`f588b4a2a`), on A
+and B. On B the plan, then the pull, under the job lock: 36,465 lookups in 3,441
+requests over 38 minutes; no request failed and none was asked twice. 25,374 lookups
+returned bars (10,138 of 15,943 tickers): 43.3 million bars, 1.1 million of them with
+no volume. The version is `bar_lookups_20261203T215643Z_5a0c5208`, 658 MiB; the job's
+memory peaked at 382 MiB. Section 5, "The wider bench, step 2a: the pull on B".
 
 *Decided, mine, each said to the user in a line.* The wider set is "the N most traded
 companies on each date", worked out from the bars: no index is copied, so no licence is
@@ -10380,6 +10387,43 @@ as numbers and not as strings took a fifth off; the rest is the first read of a 
 just written, 10 ms on the laptop against 2 ms for a second read (my reading: the
 laptop's virus scanner; not checked, and not expected on B).
 
-**Next.** On the user's word: the commit and the PR. After the merge: on B, the plan,
-then the pull with `--feed sip`, 2016-01-04 to 2026-05-15, under the job lock and
-detached. Then step 2b reads the files.
+**Next (as written then; done since).** The commit and the PR on the user's word: PR
+#229. After the merge, on B, the plan and then the pull with `--feed sip`, 2016-01-04
+to 2026-05-15, under the job lock and detached: the next entry. Then step 2b reads the
+files.
+
+### The wider bench, step 2a: the pull on B (2026-12-03 UTC)
+
+**Where this stands.** The goal is a first strategy that survives an honest test. Two
+ideas read "no finding" because 500 names over nine years cannot see an edge of 1% to
+2% a year, so the bench is being widened (direction board, P5). This entry is the bars
+for every candidate name, fetched once. Nothing here is a result about any idea.
+
+**What was run.** On the user's word ("okay we are merged and deployed"): PR #229,
+merged as `f588b4a2a`, on A and B (both checkouts read). On B, under the job lock and
+detached, `atp datasets build-bar-lookups --listed-companies
+listed_companies_20261203T015730Z_4bb4a6bf --start 2016-01-04 --end 2026-05-15 --feed
+sip`, first with `--plan`, then with `--enforce`.
+
+| | |
+|---|---|
+| Lookups; lookup days; requests | 36,465; 2,631; 3,441 |
+| Where the lookups came from (a lookup can have two) | the company list 30,052; the SEC's tickers of today 6,304; the index file 736 |
+| Lookups that returned bars | 25,374 (10,138 of the 15,943 tickers) |
+| Bars; of them with no volume | 43,254,993; 1,118,267 (2.6%) |
+| Requests that failed; tickers asked again one at a time | 0; 0 |
+| Time | 2,309 seconds (38 and a half minutes) |
+| Peak memory of the job | 382 MiB (ceiling 3,055 MiB) |
+| On disk | 3,443 files, 658 MiB (the plan 3.4 MiB) |
+| Version | `bar_lookups_20261203T215643Z_5a0c5208`, content hash `7d427817...80c62c` |
+
+**What it says.** The asking is done and need not be done again: every later step
+reads these files. The rehearsal's sizes were right within a few percent (35,877
+lookups and 41.7 million bars rehearsed; 36,465 and 43.3 million real), and the pull
+was faster than the look's rate said (38 minutes, not 50). Three lookups in ten
+returned nothing: file letters that are no one's ticker, and tickers the provider holds
+no bars for.
+
+**What it does not say.** Whose the bars are. An answer is what the provider holds
+under some letters as of a day, and the design look showed that is not always one
+company. Sorting that out is step 2b.
