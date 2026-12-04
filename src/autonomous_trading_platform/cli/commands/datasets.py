@@ -330,6 +330,47 @@ def register(subparsers) -> None:
     ranks.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     ranks.set_defaults(func=handle_build_security_ranks)
 
+    records = sub.add_parser(
+        "build-corporate-action-records",
+        help=(
+            "Pull every corporate-action record the provider files over the window of a "
+            "securities version (dividends, splits, mergers, changes of name), asked a "
+            "month at a time with no ticker named, and store them as they came. Whose a "
+            "record is, is read from them afterwards."
+        ),
+    )
+    records.add_argument(
+        "--securities",
+        required=True,
+        help="The securities whose window is asked for: a dataset version id (build-securities).",
+    )
+    records.add_argument(
+        "--days-after",
+        type=int,
+        default=0,
+        help=(
+            "Also ask for records the provider processed up to this many days after the "
+            "window's last day. It processes a dividend days to weeks after its ex-date, "
+            "so without this the window's last weeks are short of records. A record of a "
+            "day after the window's last is dropped before anything is stored, and only "
+            "counted. Default 0: nothing past the last day is asked for."
+        ),
+    )
+    records_mode = records.add_mutually_exclusive_group(required=True)
+    records_mode.add_argument(
+        "--plan",
+        action="store_true",
+        help="Count the months to ask for; ask nothing and write nothing.",
+    )
+    records_mode.add_argument(
+        "--enforce", action="store_true", help="Pull the records and register the version."
+    )
+    records.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    records.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    records.set_defaults(func=handle_build_corporate_action_records)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -667,6 +708,45 @@ def handle_build_security_ranks(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Security ranks not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_corporate_action_records(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.corporate_action_records_service import (
+        CorporateActionRecordsService,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    print_header(f"Corporate action records of {args.securities}")
+    try:
+        with session_scope() as session:
+            result = CorporateActionRecordsService(
+                session, base_path=args.data_root, days_after=args.days_after
+            ).build(
+                securities=args.securities,
+                now_utc=datetime.now(UTC),
+                plan_only=args.plan,
+                progress=say,
+            )
+    except ValueError as exc:
+        # A count of days below zero, or what was written does not read back: the pull
+        # has removed its own folder.
+        print_error(f"Corporate action records not pulled: {exc}")
+        return 1
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status in ("refused", "failed"):
+        print_error("Corporate action records not pulled: " + "; ".join(result.errors))
         return 1
     return 0
 

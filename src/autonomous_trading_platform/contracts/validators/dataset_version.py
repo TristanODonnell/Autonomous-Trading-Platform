@@ -4,6 +4,7 @@ from autonomous_trading_platform.contracts.runtime.dataset_version import Datase
 from autonomous_trading_platform.storage.parquet.datasets import (
     ADJUSTED_BARS_DATASET,
     BAR_LOOKUPS_DATASET,
+    CORPORATE_ACTION_RECORDS_DATASET,
     CORPORATE_ACTIONS_DATASET,
     DAILY_HISTORY_DATASET,
     DIVIDEND_DATES_DATASET,
@@ -50,6 +51,9 @@ SUPPORTED_SCHEMA_VERSIONS = {
     },
     SECURITY_RANKS_DATASET.dataset_key: {
         SECURITY_RANKS_DATASET.schema_version,
+    },
+    CORPORATE_ACTION_RECORDS_DATASET.dataset_key: {
+        CORPORATE_ACTION_RECORDS_DATASET.schema_version,
     },
 }
 

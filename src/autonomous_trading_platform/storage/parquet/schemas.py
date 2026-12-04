@@ -641,3 +641,40 @@ SECURITY_RANKS_SCHEMA = pa.schema(
         pa.field("window_traded_bars", pa.int32(), nullable=False),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Corporate-action records (research): every record the provider files, as it came
+# ---------------------------------------------------------------------------
+
+# One row per record. ``kind`` is the provider's list the record came in
+# (``cash_dividends``, ``reverse_splits``, ``name_changes``, ...): an item carries no
+# kind of its own. ``kind`` and ``record_id`` (the provider's id) name one record.
+# ``day`` is the day the record is of, and ``day_field`` the field it was read from:
+# ``ex_date``; else ``effective_date`` (a merger); else ``process_date`` (a change of
+# name has no other). ``process_date`` is the day the provider processed the record,
+# and the day it matches a request's window by: days to weeks after a dividend's
+# ex-date since about 2020, the ex-date itself before.
+# ``symbol`` is the ticker the event happens to (a merger's company bought, a
+# spin-off's parent, a change of name's old ticker) and ``new_symbol`` the other
+# ticker where there are two. A ticker is letters, not a company: one company after
+# another uses them, and nothing here says whose a record is.
+# ``cash`` is dollars a share and set for a cash dividend and a cash merger only;
+# ``old_rate`` and ``new_rate`` are the item's own (a split's shares before and
+# after; a spin-off holds only the second). ``raw`` is the whole item as JSON, its
+# keys in order: every field of every kind, read or not.
+CORPORATE_ACTION_RECORDS_SCHEMA = pa.schema(
+    [
+        pa.field("kind", pa.string(), nullable=False),
+        pa.field("record_id", pa.string(), nullable=False),
+        pa.field("symbol", pa.string(), nullable=True),
+        pa.field("day", pa.date32(), nullable=False),
+        pa.field("day_field", pa.string(), nullable=False),
+        pa.field("process_date", pa.date32(), nullable=True),
+        pa.field("cash", pa.float64(), nullable=True),
+        pa.field("old_rate", pa.float64(), nullable=True),
+        pa.field("new_rate", pa.float64(), nullable=True),
+        pa.field("special", pa.bool_(), nullable=True),
+        pa.field("new_symbol", pa.string(), nullable=True),
+        pa.field("raw", pa.string(), nullable=False),
+    ]
+)

@@ -1120,3 +1120,157 @@ class TestBuildSecurityRanksCli:
         assert args.func(args) == 1
         out = capsys.readouterr().out
         assert "Security ranks not built: the parts hold 9 bars, the manifest 10" in out
+
+
+class TestBuildCorporateActionRecordsCli:
+    """``atp datasets build-corporate-action-records``: options, the result file, the
+    exit codes."""
+
+    _BASE = ["datasets", "build-corporate-action-records", "--securities", "securities_x"]
+    result: Any
+
+    @pytest.fixture()
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """Replaces the service: records each call and returns ``self.result``."""
+        from autonomous_trading_platform.application.services import (
+            corporate_action_records_service,
+        )
+
+        calls: list[dict[str, Any]] = []
+        test = self
+
+        class _Service:
+            def __init__(self, session: Any, *, base_path: Any = None, days_after: int = 0) -> None:
+                if days_after < 0:
+                    raise ValueError(f"days_after is {days_after}: it cannot be negative")
+                calls.append({"base_path": base_path, "days_after": days_after})
+
+            def build(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs)
+                kwargs["progress"]("2019-03: 3054 record(s) kept")
+                if isinstance(test.result, Exception):
+                    raise test.result
+                return test.result
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(
+            corporate_action_records_service, "CorporateActionRecordsService", _Service
+        )
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        return calls
+
+    def _result(self, status: str, **fields: Any) -> Any:
+        from autonomous_trading_platform.contracts.runtime.corporate_action_records import (
+            CorporateActionRecordsBuildResult,
+            CorporateActionRecordsReport,
+        )
+
+        return CorporateActionRecordsBuildResult(
+            status=status,  # type: ignore[arg-type]
+            securities="securities_x",
+            months=125,
+            report=CorporateActionRecordsReport(months_asked=125, rows=380000),
+            **fields,
+        )
+
+    def test_registered_and_needs_the_securities_and_one_mode(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([*self._BASE, "--plan"])
+        assert args.func is datasets_cmd.handle_build_corporate_action_records
+        assert args.securities == "securities_x"
+        # Nothing past the window's last day is asked for unless it is said.
+        assert args.days_after == 0
+        assert (args.plan, args.enforce, args.output, args.data_root) == (True, False, None, None)
+        assert parser.parse_args([*self._BASE, "--plan", "--days-after", "90"]).days_after == 90
+        for incomplete in (
+            self._BASE,
+            [*self._BASE, "--plan", "--enforce"],
+            ["datasets", "build-corporate-action-records", "--plan"],
+            [*self._BASE, "--plan", "--days-after", "many"],
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args(incomplete)
+
+    def test_a_plan_asks_nothing_and_exits_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned")
+        args = build_parser().parse_args([*self._BASE, "--plan", "--data-root", "data"])
+        assert args.func(args) == 0
+        assert built[0]["base_path"] == Path("data") and built[0]["plan_only"] is True
+        assert (built[0]["securities"], built[0]["days_after"]) == ("securities_x", 0)
+        assert built[0]["now_utc"].tzinfo is UTC and isinstance(built[0]["now_utc"], datetime)
+        captured = capsys.readouterr()
+        assert "Corporate action records of securities_x" in captured.out
+        assert '"status": "planned"' in captured.out and '"months": 125' in captured.out
+        # How far the pull is goes to the other stream: the result stays JSON alone.
+        assert "2019-03: 3054" in captured.err and "2019-03: 3054" not in captured.out
+
+    def test_a_pull_passes_the_days_after_and_writes_its_result_to_the_output_file(
+        self, built: list[dict[str, Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        self.result = self._result(
+            "created", dataset_version_id="corporate_action_records_x", content_hash="ab" * 32
+        )
+        output = tmp_path / "records" / "result.json"
+        args = build_parser().parse_args(
+            [*self._BASE, "--enforce", "--days-after", "90", "--output", str(output)]
+        )
+        assert args.func(args) == 0
+        assert built[0]["plan_only"] is False and built[0]["base_path"] is None
+        assert built[0]["days_after"] == 90
+        written = json.loads(output.read_text(encoding="utf-8"))
+        assert written["status"] == "created"
+        assert written["dataset_version_id"] == "corporate_action_records_x"
+        assert written["content_hash"] == "ab" * 32 and written["report"]["rows"] == 380000
+        assert '"dataset_version_id": "corporate_action_records_x"' in capsys.readouterr().out
+
+    def test_records_already_pulled_exit_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("up_to_date", dataset_version_id="corporate_action_records_x")
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 0
+        assert '"status": "up_to_date"' in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("status", "error"),
+        [
+            ("refused", "securities securities_x is not whole"),
+            ("failed", "2016-03-01 to 2016-03-31: not answered after 4 tries (status 429)"),
+        ],
+    )
+    def test_a_refusal_or_a_request_never_answered_exits_one_and_says_why(
+        self,
+        built: list[dict[str, Any]],
+        capsys: pytest.CaptureFixture[str],
+        status: str,
+        error: str,
+    ) -> None:
+        self.result = self._result(status, errors=[error])
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        assert f"Corporate action records not pulled: {error}" in capsys.readouterr().out
+
+    def test_a_pull_that_stops_on_what_it_wrote_exits_one(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = ValueError("what was written does not read back as it was pulled")
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        out = capsys.readouterr().out
+        assert "Corporate action records not pulled: what was written does not read back" in out
+
+    def test_a_count_of_days_below_zero_exits_one(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned")
+        args = build_parser().parse_args([*self._BASE, "--plan", "--days-after", "-5"])
+        assert args.func(args) == 1
+        assert built == []
+        assert "Corporate action records not pulled: days_after is -5" in capsys.readouterr().out
