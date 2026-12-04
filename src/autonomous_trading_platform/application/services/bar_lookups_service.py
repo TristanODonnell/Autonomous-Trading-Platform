@@ -12,7 +12,12 @@ company's ticker at all.
 - **What is asked** is in ``universe/services/bar_lookups.py``: each row of the company
   list on two days, the SEC's tickers of today for the companies the list holds, the
   index's members.
-- **Prices as traded.** The adjusted ones are asked later, for the securities kept.
+- **Prices as traded**, of every candidate (``build``). **Adjusted prices** are asked
+  later and of fewer lookups (``build_adjusted``, step 2c): the ones that give a
+  securities version its bars, over the securities' own window and from the feed their
+  bars as traded came from. It is the same asking with another list of lookups and
+  another restating, so it is written, gone on from and registered the same way. The
+  plan says which of the two a version is, and neither goes on from the other's parts.
 - **One feed, named**: the feed the platform trades on unless the caller names another,
   as a daily history is built (``daily_history_service.py``, "One feed"). The feed asked
   is the feed stored with the version.
@@ -47,7 +52,12 @@ import pyarrow as pa
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.application.services.bar_lookups_loader import (
+    BarLookupsLoadError,
+    load_bar_lookups,
+)
 from autonomous_trading_platform.application.services.daily_history_service import (
+    ADJUSTED,
     AS_TRADED,
     FEEDS,
     DailyBarSource,
@@ -57,6 +67,10 @@ from autonomous_trading_platform.application.services.listed_companies_loader im
     ListedCompanies,
     ListedCompaniesLoadError,
     load_listed_companies,
+)
+from autonomous_trading_platform.application.services.securities_loader import (
+    SecuritiesLoadError,
+    load_securities,
 )
 from autonomous_trading_platform.contracts.common.enums import BarInterval, PriceBasis
 from autonomous_trading_platform.contracts.runtime.bar_lookups import (
@@ -87,6 +101,7 @@ from autonomous_trading_platform.universe.services.bar_lookups import (
     by_source,
     candidate_lookups,
     plan_parts,
+    securities_lookups,
 )
 from autonomous_trading_platform.universe.services.index_constituents_service import (
     IndexConstituents,
@@ -169,8 +184,9 @@ class BarLookupsService:
         plan_only: bool = False,
         progress: Callable[[str], None] | None = None,
     ) -> BarLookupsBuildResult:
-        """The bars of every lookup made from the company list ``listed_companies`` (a
-        dataset version id), between ``start`` and ``end``, both included."""
+        """The bars as traded of every lookup made from the company list
+        ``listed_companies`` (a dataset version id), between ``start`` and ``end``, both
+        included."""
         if start > end:
             raise ValueError("start must be on or before end")
         constituents = self._constituents or load_sp500_constituents()
@@ -180,16 +196,10 @@ class BarLookupsService:
             "end": end,
             "feed": self._feed_name(),
             "index_name": constituents.index_name,
+            "adjustment": AS_TRADED,
         }
         if end >= HOLDOUT_START:
-            return BarLookupsBuildResult(
-                status="refused",
-                errors=[
-                    f"the window ends on {end}; nothing from {HOLDOUT_START} on (the "
-                    "holdout) is pulled"
-                ],
-                **found,
-            )
+            return BarLookupsBuildResult(status="refused", errors=[_in_the_holdout(end)], **found)
         try:
             listed = load_listed_companies(
                 self._session, listed_companies, base_path=self._base_path
@@ -197,7 +207,19 @@ class BarLookupsService:
         except ListedCompaniesLoadError as exc:
             return BarLookupsBuildResult(status="refused", errors=[str(exc)], **found)
 
-        version_id, plan = self._unfinished(listed, found)
+        def mine(plan: BarLookupsPlan) -> bool:
+            return (
+                plan.securities is None
+                and plan.adjustment == AS_TRADED
+                and plan.listed_companies == listed.dataset_version_id
+                and plan.listed_companies_content_hash == listed.content_hash
+                and (plan.start, plan.end) == (start, end)
+                and plan.feed == found["feed"]
+                and plan.index_name == found["index_name"]
+                and plan.batch_size == self._batch_size
+            )
+
+        version_id, plan = self._unfinished(mine)
         resumed = plan is not None
         if plan is None:
             # A plan that is only shown asks nothing: it counts without the SEC's list.
@@ -209,6 +231,122 @@ class BarLookupsService:
                     # The SEC's client's own errors: no contact set, or the SEC refused.
                     return BarLookupsBuildResult(status="refused", errors=[str(exc)], **found)
             plan = self._new_plan(listed, constituents, found, tickers_today)
+        return self._carry_out(
+            version_id,
+            plan,
+            found,
+            resumed=resumed,
+            now_utc=now_utc,
+            plan_only=plan_only,
+            progress=progress,
+            nothing="the company list and the index name no ticker",
+        )
+
+    def build_adjusted(
+        self,
+        *,
+        securities: str,
+        now_utc: datetime,
+        plan_only: bool = False,
+        progress: Callable[[str], None] | None = None,
+    ) -> BarLookupsBuildResult:
+        """The adjusted bars of every lookup that gives the securities ``securities`` (a
+        dataset version id) their bars: over the securities' own window, and from the
+        feed their bars as traded came from. It asks nothing of the SEC."""
+        found: dict[str, Any] = {
+            "securities": securities,
+            "feed": self._feed_name(),
+            "adjustment": ADJUSTED,
+        }
+        try:
+            held = load_securities(self._session, securities, base_path=self._base_path)
+            traded = load_bar_lookups(
+                self._session, held.manifest.bar_lookups, base_path=self._base_path
+            )
+        except (SecuritiesLoadError, BarLookupsLoadError) as exc:
+            return BarLookupsBuildResult(status="refused", errors=[str(exc)], **found)
+        manifest = held.manifest
+        found.update(
+            listed_companies=manifest.listed_companies,
+            start=manifest.start,
+            end=manifest.end,
+            index_name=manifest.index_name,
+        )
+        if manifest.end >= HOLDOUT_START:
+            return BarLookupsBuildResult(
+                status="refused", errors=[_in_the_holdout(manifest.end)], **found
+            )
+        if traded.plan.feed != found["feed"]:
+            # A close differs between feeds: an adjusted close of one feed laid beside a
+            # close as traded of another would show steps no split or dividend made.
+            return BarLookupsBuildResult(
+                status="refused",
+                errors=[
+                    f"the securities {securities} are made of bars of feed "
+                    f"{traded.plan.feed}, and this build asks feed {found['feed']}; the "
+                    "adjusted bars are asked from the feed the bars as traded came from"
+                ],
+                **found,
+            )
+
+        def mine(plan: BarLookupsPlan) -> bool:
+            return (
+                plan.securities == held.dataset_version_id
+                and plan.securities_content_hash == held.content_hash
+                and plan.adjustment == ADJUSTED
+                and plan.feed == found["feed"]
+                and plan.batch_size == self._batch_size
+            )
+
+        version_id, plan = self._unfinished(mine)
+        resumed = plan is not None
+        if plan is None:
+            lookups = securities_lookups(
+                (piece.symbol, piece.asof)
+                for security in manifest.securities
+                for piece in security.pieces
+            )
+            plan = BarLookupsPlan(
+                listed_companies=manifest.listed_companies,
+                listed_companies_content_hash=traded.plan.listed_companies_content_hash,
+                start=manifest.start,
+                end=manifest.end,
+                feed=found["feed"],
+                index_name=manifest.index_name,
+                batch_size=self._batch_size,
+                adjustment=ADJUSTED,
+                securities=held.dataset_version_id,
+                securities_content_hash=held.content_hash,
+                lookups=lookups,
+                parts=plan_parts(lookups, self._batch_size),
+            )
+        return self._carry_out(
+            version_id,
+            plan,
+            found,
+            resumed=resumed,
+            now_utc=now_utc,
+            plan_only=plan_only,
+            progress=progress,
+            nothing="the securities name no lookup",
+        )
+
+    def _carry_out(
+        self,
+        version_id: str | None,
+        plan: BarLookupsPlan,
+        found: dict[str, Any],
+        *,
+        resumed: bool,
+        now_utc: datetime,
+        plan_only: bool,
+        progress: Callable[[str], None] | None,
+        nothing: str,
+    ) -> BarLookupsBuildResult:
+        """From a plan to a registered version: what is not on disk is asked for and
+        written, the whole is read back, sealed and registered. ``version_id``: the
+        unfinished version the plan was found in, if it was. ``nothing``: what to say of
+        a plan that holds no lookup."""
         names = [part.name for part in plan.parts]
         on_disk = set(self._repository.part_names(version_id)) if version_id else set()
         found.update(
@@ -219,9 +357,7 @@ class BarLookupsService:
             parts_on_disk=sum(1 for name in names if name in on_disk),
         )
         if not plan.lookups:
-            return BarLookupsBuildResult(
-                status="refused", errors=["the company list and the index name no ticker"], **found
-            )
+            return BarLookupsBuildResult(status="refused", errors=[nothing], **found)
         if plan_only:
             return BarLookupsBuildResult(status="planned", dataset_version_id=version_id, **found)
 
@@ -289,10 +425,11 @@ class BarLookupsService:
         return str(getattr(feed, "value", feed))
 
     def _unfinished(
-        self, listed: ListedCompanies, found: dict[str, Any]
+        self, mine: Callable[[BarLookupsPlan], bool]
     ) -> tuple[str | None, BarLookupsPlan | None]:
-        """The newest unfinished version on disk planned with these settings, and its
-        plan. One planned with other settings is another build's: left as it is."""
+        """The newest unfinished version on disk whose plan ``mine`` says is this
+        build's (the same settings, the same kind of prices), and its plan. Another
+        build's is left as it is."""
         for version_id in reversed(
             staged.unfinished_versions(BAR_LOOKUPS_DATASET, self._base_path)
         ):
@@ -300,14 +437,7 @@ class BarLookupsService:
                 plan = BarLookupsPlan.model_validate_json(self._repository.read_plan(version_id))
             except (FileNotFoundError, ValidationError):
                 continue
-            if (
-                plan.listed_companies == listed.dataset_version_id
-                and plan.listed_companies_content_hash == listed.content_hash
-                and (plan.start, plan.end) == (found["start"], found["end"])
-                and plan.feed == found["feed"]
-                and plan.index_name == found["index_name"]
-                and plan.batch_size == self._batch_size
-            ):
+            if mine(plan):
                 return version_id, plan
         return None, None
 
@@ -390,7 +520,7 @@ class BarLookupsService:
                     f"part {at + 1} of {len(plan.parts)}: {len(part.symbols)} ticker(s) as of "
                     f"{part.asof}"
                 )
-            fetched = self._ask(source, part, first, last, found)
+            fetched = self._ask(source, part, first, last, found, plan.adjustment)
             if fetched is None:
                 failed_in_a_row += 1
                 if failed_in_a_row >= STOP_AFTER_FAILED_PARTS:
@@ -412,6 +542,7 @@ class BarLookupsService:
         first: datetime,
         last: datetime,
         found: dict[str, Any],
+        adjustment: str,
     ) -> dict[str, list[BarRow]] | None:
         """One part's answer, or None when it could not be had: the request failed, and
         asked again one ticker at a time a ticker failed alone."""
@@ -421,7 +552,11 @@ class BarLookupsService:
             found["requests"] += 1
             try:
                 return source.fetch_bars(
-                    symbols, start=first, end=last, adjustment=AS_TRADED, asof=part.asof.isoformat()
+                    symbols,
+                    start=first,
+                    end=last,
+                    adjustment=adjustment,
+                    asof=part.asof.isoformat(),
                 )
             except Exception as exc:
                 # The provider's client raises kinds of its own; any of them is a
@@ -517,8 +652,10 @@ class BarLookupsService:
                     dataset_name=BAR_LOOKUPS_DATASET.dataset_key,
                     created_at=now_utc,
                     source=BAR_LOOKUPS_SOURCE,
-                    # Both true of these rows: prices as traded, one bar a day.
-                    price_basis=PriceBasis.RAW,
+                    # One bar a day: prices as traded, or adjusted when the plan says so.
+                    price_basis=(
+                        PriceBasis.RAW if plan.adjustment == AS_TRADED else PriceBasis.ADJUSTED
+                    ),
                     interval=BarInterval.ONE_DAY,
                     schema_version=BAR_LOOKUPS_DATASET.schema_version,
                     symbol_coverage=report.tickers,
@@ -531,19 +668,22 @@ class BarLookupsService:
                         "provider": "alpaca",
                         "feed": plan.feed,
                         "timeframe": "1Day",
-                        "adjustment": AS_TRADED,
+                        "adjustment": plan.adjustment,
                         "listed_companies": plan.listed_companies,
+                        **_of_securities(plan, with_hash=False),
                     },
                     metadata_json={
                         "dataset_lifecycle": BAR_LOOKUPS_LIFECYCLE,
                         "content_hash": content_hash,
                         "feed": plan.feed,
+                        "adjustment": plan.adjustment,
                         "index": plan.index_name,
                         "listed_companies": plan.listed_companies,
                         "listed_companies_content_hash": plan.listed_companies_content_hash,
                         "holdout_start": HOLDOUT_START.isoformat(),
                         "batch_size": plan.batch_size,
                         "tickers_of_today": plan.tickers_of_today,
+                        **_of_securities(plan, with_hash=True),
                         "plan_sha256": hashlib.sha256(plan_text.encode("utf-8")).hexdigest(),
                         "rows": report.bars,
                         "report": report.model_dump(mode="json"),
@@ -567,6 +707,21 @@ class BarLookupsService:
             # the version is unfinished again, and the next build registers it.
             staged.unseal(BAR_LOOKUPS_DATASET, self._base_path, version_id)
             raise
+
+
+def _in_the_holdout(end: date) -> str:
+    return f"the window ends on {end}; nothing from {HOLDOUT_START} on (the holdout) is pulled"
+
+
+def _of_securities(plan: BarLookupsPlan, *, with_hash: bool) -> dict[str, str]:
+    """What a registration says of the securities a pull of adjusted bars is of; nothing
+    for a pull of bars as traded."""
+    if plan.securities is None:
+        return {}
+    said = {"securities": plan.securities}
+    if with_hash and plan.securities_content_hash is not None:
+        said["securities_content_hash"] = plan.securities_content_hash
+    return said
 
 
 # ---------------------------------------------------------------- a part's rows

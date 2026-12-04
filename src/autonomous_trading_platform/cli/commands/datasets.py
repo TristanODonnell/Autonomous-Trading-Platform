@@ -219,16 +219,31 @@ def register(subparsers) -> None:
             "the first and of the last day a report was filed under it), of the SEC's "
             "tickers of today and of the index's members, and keep each answer in a file "
             "of its own. A build that stopped goes on where it stopped. Needs "
-            "SEC_USER_AGENT. Nothing from the holdout is asked for."
+            "SEC_USER_AGENT. Nothing from the holdout is asked for. With --adjusted-for: "
+            "the adjusted bars of the lookups a securities version is made of."
         ),
     )
     lookups.add_argument(
         "--listed-companies",
-        required=True,
-        help="The company list to ask from: a dataset version id (build-listed-companies).",
+        default=None,
+        help=(
+            "The company list to ask from: a dataset version id (build-listed-companies). "
+            "Given with --start and --end, and not with --adjusted-for."
+        ),
     )
-    lookups.add_argument("--start", type=date.fromisoformat, required=True, help="First day.")
-    lookups.add_argument("--end", type=date.fromisoformat, required=True, help="Last day.")
+    lookups.add_argument("--start", type=date.fromisoformat, default=None, help="First day.")
+    lookups.add_argument("--end", type=date.fromisoformat, default=None, help="Last day.")
+    lookups.add_argument(
+        "--adjusted-for",
+        default=None,
+        metavar="SECURITIES",
+        help=(
+            "Ask adjusted prices instead (splits, dividends and spin-offs taken out), and "
+            "only of the lookups that give this securities version its bars (a dataset "
+            "version id, build-securities), over its own window. Asks nothing of the SEC. "
+            "Name the feed its bars as traded came from."
+        ),
+    )
     lookups_mode = lookups.add_mutually_exclusive_group(required=True)
     lookups_mode.add_argument(
         "--plan",
@@ -498,19 +513,45 @@ def handle_build_bar_lookups(args: argparse.Namespace) -> int:
     def say(message: str) -> None:
         print(message, file=sys.stderr, flush=True)
 
+    adjusted = args.adjusted_for is not None
+    window = (args.listed_companies, args.start, args.end)
+    if adjusted and any(value is not None for value in window):
+        print_error(
+            "Bar lookups not built: with --adjusted-for the lookups and the window are the "
+            "securities' own; --listed-companies, --start and --end are not given"
+        )
+        return 1
+    if not adjusted and any(value is None for value in window):
+        print_error(
+            "Bar lookups not built: give --listed-companies, --start and --end, or --adjusted-for"
+        )
+        return 1
     feed = f", feed {args.feed}" if args.feed else ""
-    print_header(f"Bar lookups {args.start} to {args.end}{feed}")
+    print_header(
+        f"Adjusted bar lookups of {args.adjusted_for}{feed}"
+        if adjusted
+        else f"Bar lookups {args.start} to {args.end}{feed}"
+    )
     try:
         with session_scope() as session:
             # No feed named: the service asks the feed the platform trades on.
-            result = BarLookupsService(session, base_path=args.data_root, feed=args.feed).build(
-                listed_companies=args.listed_companies,
-                start=args.start,
-                end=args.end,
-                now_utc=datetime.now(UTC),
-                plan_only=args.plan,
-                progress=say,
-            )
+            service = BarLookupsService(session, base_path=args.data_root, feed=args.feed)
+            if adjusted:
+                result = service.build_adjusted(
+                    securities=args.adjusted_for,
+                    now_utc=datetime.now(UTC),
+                    plan_only=args.plan,
+                    progress=say,
+                )
+            else:
+                result = service.build(
+                    listed_companies=args.listed_companies,
+                    start=args.start,
+                    end=args.end,
+                    now_utc=datetime.now(UTC),
+                    plan_only=args.plan,
+                    progress=say,
+                )
     except ValueError as exc:
         print_error(f"Bar lookups not built: {exc}")
         return 1

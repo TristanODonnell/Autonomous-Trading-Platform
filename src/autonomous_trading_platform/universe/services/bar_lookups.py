@@ -20,18 +20,22 @@ another now. The lookups come from three places:
 
 Nothing here says a lookup's bars are the company's: the bars are kept as they come and
 judged afterwards (step 2b).
+
+The pull of adjusted bars (step 2c) asks a fourth list, which is not made from these
+tables: the lookups that give a securities version its bars (``securities_lookups``).
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 
 import pandas as pd
 
 from autonomous_trading_platform.contracts.runtime.bar_lookups import (
+    FROM_SECURITIES,
     FROM_THE_INDEX,
     FROM_THE_LIST,
     FROM_TODAY,
@@ -103,6 +107,16 @@ def candidate_lookups(
     return [
         BarLookup(symbol=symbol, asof=day, sources=sorted(sources[day, symbol]), ciks=sorted(found))
         for (day, symbol), found in sorted(ciks.items())
+    ]
+
+
+def securities_lookups(given: Iterable[tuple[str, date]]) -> list[BarLookup]:
+    """The lookups that give a securities version its bars, each a ticker and the day it
+    was looked up on: each once, in day then ticker order. They name no company (the
+    securities' manifest does)."""
+    return [
+        BarLookup(symbol=symbol, asof=day, sources=[FROM_SECURITIES], ciks=[])
+        for day, symbol in sorted({(day, symbol) for symbol, day in given})
     ]
 
 

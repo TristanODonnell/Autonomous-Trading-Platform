@@ -55,6 +55,7 @@ from autonomous_trading_platform.application.services.bar_lookups_service import
     bar_lookups_content_hash,
     part_digests,
 )
+from autonomous_trading_platform.application.services.daily_history_service import AS_TRADED
 from autonomous_trading_platform.application.services.listed_companies_loader import (
     ListedCompaniesLoadError,
     load_listed_companies,
@@ -315,6 +316,14 @@ class SecuritiesService:
             raise SecuritiesRefused(str(exc), found) from exc
         plan = lookups.plan
         found.update(listed_companies=plan.listed_companies, index_name=plan.index_name)
+        if plan.adjustment != AS_TRADED:
+            # Two lookups of one security hold the same close and volume only as traded:
+            # restated, they differ with every action the provider knows of.
+            raise SecuritiesRefused(
+                f"bar lookups {bar_lookups} hold restated prices ({plan.adjustment!r}); "
+                "securities are made of bars as traded",
+                found,
+            )
         try:
             listed = load_listed_companies(
                 self._session, plan.listed_companies, base_path=self._base_path

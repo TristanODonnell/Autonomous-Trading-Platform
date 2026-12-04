@@ -701,8 +701,13 @@ class TestBuildBarLookupsCli:
                 calls.append({"base_path": base_path, "feed": feed})
 
             def build(self, **kwargs: Any) -> Any:
-                calls[-1].update(kwargs)
+                calls[-1].update(kwargs, asked="as traded")
                 kwargs["progress"]("part 1 of 4800: 25 ticker(s) as of 2016-02-26")
+                return test.result
+
+            def build_adjusted(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs, asked="adjusted")
+                kwargs["progress"]("part 1 of 1500: 25 ticker(s) as of 2016-02-26")
                 return test.result
 
         @contextmanager
@@ -728,7 +733,7 @@ class TestBuildBarLookupsCli:
             **fields,
         )
 
-    def test_registered_and_needs_the_list_the_window_and_one_mode(self) -> None:
+    def test_registered_and_needs_one_mode(self) -> None:
         parser = build_parser()
         args = parser.parse_args([*self._BASE, "--plan"])
         assert args.func is datasets_cmd.handle_build_bar_lookups
@@ -737,17 +742,55 @@ class TestBuildBarLookupsCli:
         assert (args.plan, args.enforce, args.feed) == (True, False, None)
         assert (args.output, args.data_root) == (None, None)
         assert parser.parse_args([*self._BASE, "--enforce", "--feed", "sip"]).feed == "sip"
-        without_the_list = [word for word in self._BASE if "listed" not in word]
+        assert args.adjusted_for is None
         for incomplete in (
             self._BASE,
             [*self._BASE, "--plan", "--enforce"],
-            [*self._BASE[:-2], "--plan"],
-            [*self._BASE[:4], *self._BASE[6:], "--plan"],
-            [*without_the_list, "--plan"],
             [*self._BASE, "--plan", "--feed", "otc"],
         ):
             with pytest.raises(SystemExit):
                 parser.parse_args(incomplete)
+
+    def test_without_the_list_or_a_day_of_the_window_nothing_is_built(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        without_the_list = [word for word in self._BASE if "listed" not in word]
+        for incomplete in (
+            [*self._BASE[:-2], "--plan"],
+            [*self._BASE[:4], *self._BASE[6:], "--plan"],
+            [*without_the_list, "--plan"],
+        ):
+            args = build_parser().parse_args(incomplete)
+            assert args.func(args) == 1
+            assert "give --listed-companies, --start and --end" in capsys.readouterr().out
+        assert built == []
+
+    def test_adjusted_bars_are_asked_for_a_securities_version_and_nothing_else_is_given(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned", securities="securities_x", adjustment="all")
+        asked = ["datasets", "build-bar-lookups", "--adjusted-for", "securities_x"]
+        args = build_parser().parse_args([*asked, "--plan", "--feed", "sip"])
+        assert args.func(args) == 0
+        assert built[0]["asked"] == "adjusted" and built[0]["securities"] == "securities_x"
+        assert built[0]["plan_only"] is True and built[0]["feed"] == "sip"
+        assert "listed_companies" not in built[0] and "start" not in built[0]
+        assert built[0]["now_utc"].tzinfo is UTC
+        captured = capsys.readouterr()
+        assert "Adjusted bar lookups of securities_x, feed sip" in captured.out
+        assert '"adjustment": "all"' in captured.out
+        assert "part 1 of 1500" in captured.err
+
+        # The lookups and the window are the securities' own: naming either is refused.
+        for extra in (
+            ["--listed-companies", "listed_companies_x"],
+            ["--start", "2016-01-04"],
+            ["--end", "2026-05-15"],
+        ):
+            args = build_parser().parse_args([*asked, *extra, "--enforce"])
+            assert args.func(args) == 1
+            assert "with --adjusted-for" in capsys.readouterr().out
+        assert len(built) == 1
 
     def test_a_plan_asks_nothing_and_exits_zero(
         self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
@@ -756,6 +799,7 @@ class TestBuildBarLookupsCli:
         args = build_parser().parse_args([*self._BASE, "--plan", "--data-root", "data"])
         assert args.func(args) == 0
         assert built[0]["base_path"] == Path("data") and built[0]["plan_only"] is True
+        assert built[0]["asked"] == "as traded"
         # No feed named: the service is left to ask the feed the platform trades on.
         assert built[0]["feed"] is None
         assert built[0]["listed_companies"] == "listed_companies_x"

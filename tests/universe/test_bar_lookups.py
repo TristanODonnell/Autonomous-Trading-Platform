@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from autonomous_trading_platform.contracts.runtime.bar_lookups import (
+    FROM_SECURITIES,
     FROM_THE_INDEX,
     FROM_THE_LIST,
     FROM_TODAY,
@@ -19,6 +20,7 @@ from autonomous_trading_platform.universe.services.bar_lookups import (
     candidate_lookups,
     plan_parts,
     provider_ticker,
+    securities_lookups,
 )
 
 END = date(2026, 5, 15)
@@ -172,6 +174,27 @@ def test_no_list_no_tickers_and_no_index_is_no_lookup():
 
 def _lookup(symbol: str, day: date) -> BarLookup:
     return BarLookup(symbol=symbol, asof=day, sources=[FROM_THE_LIST], ciks=[1])
+
+
+def test_the_lookups_of_securities_are_each_once_by_day_then_ticker_and_name_no_company():
+    given = [
+        ("SSS", date(2019, 12, 31)),
+        ("KKK", date(2019, 7, 10)),
+        ("AAA", date(2019, 12, 31)),
+        ("KKK", date(2019, 7, 10)),
+    ]
+
+    lookups = securities_lookups(iter(given))
+
+    assert [(lookup.symbol, lookup.asof) for lookup in lookups] == [
+        ("KKK", date(2019, 7, 10)),
+        ("AAA", date(2019, 12, 31)),
+        ("SSS", date(2019, 12, 31)),
+    ]
+    assert all(lookup.sources == [FROM_SECURITIES] and lookup.ciks == [] for lookup in lookups)
+    assert securities_lookups([]) == []
+    # Counted under their own name beside the three the first pull reads.
+    assert by_source(lookups)[FROM_SECURITIES] == 3
 
 
 def test_the_tickers_of_one_day_go_together_and_two_days_never_share_a_request():
