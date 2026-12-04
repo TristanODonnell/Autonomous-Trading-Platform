@@ -25,6 +25,7 @@ from .schemas import (
     REGIME_ANALYSIS_METRICS_SCHEMA,
     REGIME_TRANSITION_SUMMARY_SCHEMA,
     SECURITIES_SCHEMA,
+    SECURITY_DIVIDENDS_SCHEMA,
     SECURITY_RANKS_SCHEMA,
     SIMULATION_EQUITY_CURVE_SCHEMA,
     SIMULATION_PER_BAR_METRICS_SCHEMA,
@@ -374,5 +375,16 @@ CORPORATE_ACTION_RECORDS_DATASET = ParquetDataset(
     schema=CORPORATE_ACTION_RECORDS_SCHEMA,
     schema_version="1.0.0",
     root_parts=("corporate_action_records",),
+    partition_cols=(),
+)
+
+# Some tens of thousands of rows (a row per security and dividend day), read whole by
+# what repairs the adjusted prices and by what reads dividend dates: one file per
+# version.
+SECURITY_DIVIDENDS_DATASET = ParquetDataset(
+    dataset_key="security_dividends",
+    schema=SECURITY_DIVIDENDS_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("security_dividends",),
     partition_cols=(),
 )

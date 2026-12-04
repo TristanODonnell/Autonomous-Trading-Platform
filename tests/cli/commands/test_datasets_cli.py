@@ -1274,3 +1274,142 @@ class TestBuildCorporateActionRecordsCli:
         assert args.func(args) == 1
         assert built == []
         assert "Corporate action records not pulled: days_after is -5" in capsys.readouterr().out
+
+
+class TestBuildSecurityDividendsCli:
+    """``atp datasets build-security-dividends``: options, the result file, the exit
+    codes."""
+
+    _BASE = [
+        "datasets",
+        "build-security-dividends",
+        "--records",
+        "corporate_action_records_x",
+        "--adjusted",
+        "bar_lookups_x",
+    ]
+    result: Any
+
+    @pytest.fixture()
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """Replaces the service: records each call and returns ``self.result``."""
+        from autonomous_trading_platform.application.services import security_dividends_service
+
+        calls: list[dict[str, Any]] = []
+        test = self
+
+        class _Service:
+            def __init__(self, session: Any, *, base_path: Any = None) -> None:
+                calls.append({"base_path": base_path})
+
+            def build(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs)
+                kwargs["progress"]("read 500 of 9000 parts of adjusted bars")
+                if isinstance(test.result, Exception):
+                    raise test.result
+                return test.result
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(security_dividends_service, "SecurityDividendsService", _Service)
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        return calls
+
+    def _result(self, status: str, **fields: Any) -> Any:
+        from autonomous_trading_platform.contracts.runtime.security_dividends import (
+            SecurityDividendsBuildResult,
+            SecurityDividendsReport,
+        )
+
+        return SecurityDividendsBuildResult(
+            status=status,  # type: ignore[arg-type]
+            records="corporate_action_records_x",
+            adjusted="bar_lookups_x",
+            securities="securities_x",
+            change=2.0,
+            report=SecurityDividendsReport(securities=9198, rows=90000, another_security=413),
+            **fields,
+        )
+
+    def test_registered_and_needs_both_versions_and_one_mode(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([*self._BASE, "--plan"])
+        assert args.func is datasets_cmd.handle_build_security_dividends
+        assert (args.records, args.adjusted) == ("corporate_action_records_x", "bar_lookups_x")
+        assert (args.plan, args.enforce, args.output, args.data_root) == (True, False, None, None)
+        for incomplete in (
+            self._BASE,
+            [*self._BASE, "--plan", "--enforce"],
+            [*self._BASE[:4], "--plan"],
+            ["datasets", "build-security-dividends", "--adjusted", "bar_lookups_x", "--plan"],
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args(incomplete)
+
+    def test_a_plan_writes_nothing_and_exits_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned")
+        args = build_parser().parse_args([*self._BASE, "--plan", "--data-root", "data"])
+        assert args.func(args) == 0
+        assert built[0]["base_path"] == Path("data") and built[0]["plan_only"] is True
+        assert (built[0]["records"], built[0]["adjusted"]) == (
+            "corporate_action_records_x",
+            "bar_lookups_x",
+        )
+        assert built[0]["now_utc"].tzinfo is UTC and isinstance(built[0]["now_utc"], datetime)
+        captured = capsys.readouterr()
+        assert "Security dividends of corporate_action_records_x" in captured.out
+        assert '"status": "planned"' in captured.out and '"another_security": 413' in captured.out
+        # How far the build is goes to the other stream: the result stays JSON alone.
+        assert "read 500 of 9000" in captured.err and "read 500 of 9000" not in captured.out
+
+    def test_a_build_writes_its_result_to_the_output_file(
+        self, built: list[dict[str, Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        self.result = self._result(
+            "created", dataset_version_id="security_dividends_x", content_hash="ab" * 32
+        )
+        output = tmp_path / "dividends" / "result.json"
+        args = build_parser().parse_args([*self._BASE, "--enforce", "--output", str(output)])
+        assert args.func(args) == 0
+        assert built[0]["plan_only"] is False and built[0]["base_path"] is None
+        written = json.loads(output.read_text(encoding="utf-8"))
+        assert (written["status"], written["dataset_version_id"]) == (
+            "created",
+            "security_dividends_x",
+        )
+        assert written["content_hash"] == "ab" * 32 and written["report"]["rows"] == 90000
+        assert '"dataset_version_id": "security_dividends_x"' in capsys.readouterr().out
+
+    def test_rows_already_built_exit_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("up_to_date", dataset_version_id="security_dividends_x")
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 0
+        assert '"status": "up_to_date"' in capsys.readouterr().out
+
+    def test_a_refusal_exits_one_and_says_why(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result(
+            "refused", errors=["bar lookups bar_lookups_x hold bars as traded"]
+        )
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        out = capsys.readouterr().out
+        assert '"status": "refused"' in out
+        assert "Security dividends not built: bar lookups bar_lookups_x hold bars as traded" in out
+
+    def test_files_that_do_not_match_their_registration_exit_one(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = ValueError("corporate action records x: the file does not match")
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        assert "Security dividends not built: corporate action records x" in capsys.readouterr().out
