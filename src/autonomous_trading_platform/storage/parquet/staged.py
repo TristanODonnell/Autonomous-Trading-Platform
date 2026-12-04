@@ -20,10 +20,12 @@ here, so neither the plan nor a half-written part is ever read as data.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -183,6 +185,15 @@ def unseal(dataset: ParquetDataset, base_path: str | Path, dataset_version: str)
     """Takes the seal off a version that could not be registered: its parts stay, and
     the next build seals it again without asking for anything."""
     (_root(dataset, base_path, dataset_version) / SEAL_FILE).unlink(missing_ok=True)
+
+
+def aggregate_checksum(files: Sequence[tuple[Path, str]]) -> str:
+    """One checksum of a version's files: sha256 over each file's name and its own
+    checksum, in the order given. It is what the version is registered with."""
+    aggregate = hashlib.sha256()
+    for path, value in files:
+        aggregate.update(f"{path.name}|{value}\n".encode())
+    return aggregate.hexdigest()
 
 
 def _write_whole(path: Path, content: bytes) -> None:

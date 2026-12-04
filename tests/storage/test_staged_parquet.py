@@ -3,6 +3,7 @@ whole or absent, a plan and no seal is an unfinished version, a sealed one is im
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import date
 from pathlib import Path
@@ -199,3 +200,17 @@ def test_a_seal_taken_off_makes_the_version_unfinished_again_and_keeps_its_parts
     # Taking off a seal that is not there is nothing.
     staged.unseal(DATASET, tmp_path, VERSION)
     staged.unseal(DATASET, tmp_path, "no_such_version")
+
+
+def test_one_checksum_of_a_versions_files_is_of_their_names_and_checksums_in_order(
+    tmp_path: Path,
+):
+    one, two = tmp_path / "a" / "part-1.parquet", tmp_path / "b" / "part-2.parquet"
+    whole = staged.aggregate_checksum([(one, "11"), (two, "22")])
+
+    assert whole == hashlib.sha256(b"part-1.parquet|11\npart-2.parquet|22\n").hexdigest()
+    # The folder a file is in is not part of it: a version moved to another data root
+    # keeps its checksum. The order is.
+    assert staged.aggregate_checksum([(tmp_path / "part-1.parquet", "11"), (two, "22")]) == whole
+    assert staged.aggregate_checksum([(two, "22"), (one, "11")]) != whole
+    assert staged.aggregate_checksum([(one, "11"), (two, "23")]) != whole

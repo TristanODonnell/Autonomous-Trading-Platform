@@ -23,6 +23,7 @@ from .schemas import (
     LISTED_COMPANIES_SCHEMA,
     REGIME_ANALYSIS_METRICS_SCHEMA,
     REGIME_TRANSITION_SUMMARY_SCHEMA,
+    SECURITIES_SCHEMA,
     SIMULATION_EQUITY_CURVE_SCHEMA,
     SIMULATION_PER_BAR_METRICS_SCHEMA,
     SIMULATION_POSITIONS_SCHEMA,
@@ -338,5 +339,16 @@ BAR_LOOKUPS_DATASET = ParquetDataset(
     schema=BAR_LOOKUPS_SCHEMA,
     schema_version="1.0.0",
     root_parts=("bar_lookups",),
+    partition_cols=(),
+)
+
+# Some tens of millions of rows, written in parts of some hundreds of thousands
+# (``staged.py``) with a manifest of the securities beside them, and read a part at a
+# time.
+SECURITIES_DATASET = ParquetDataset(
+    dataset_key="securities",
+    schema=SECURITIES_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("securities",),
     partition_cols=(),
 )

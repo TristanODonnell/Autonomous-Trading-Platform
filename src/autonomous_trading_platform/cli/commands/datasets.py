@@ -257,6 +257,35 @@ def register(subparsers) -> None:
     lookups.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     lookups.set_defaults(func=handle_build_bar_lookups)
 
+    securities = sub.add_parser(
+        "build-securities",
+        help=(
+            "Make securities of a bar lookups version: cut each answer where trading "
+            "stops, keep a piece only when a company was filing reports while it traded, "
+            "and make one of the pieces that hold the same bars. Asks nothing of anyone: "
+            "it reads what build-bar-lookups kept."
+        ),
+    )
+    securities.add_argument(
+        "--bar-lookups",
+        required=True,
+        help="The bar lookups to read: a dataset version id (build-bar-lookups).",
+    )
+    securities_mode = securities.add_mutually_exclusive_group(required=True)
+    securities_mode.add_argument(
+        "--plan",
+        action="store_true",
+        help="Work everything out and count it; write nothing.",
+    )
+    securities_mode.add_argument(
+        "--enforce", action="store_true", help="Write the securities and register the version."
+    )
+    securities.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    securities.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    securities.set_defaults(func=handle_build_securities)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -494,6 +523,43 @@ def handle_build_bar_lookups(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status in ("refused", "incomplete"):
         print_error("Bar lookups not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_securities(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.securities_service import (
+        SecuritiesService,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    print_header(f"Securities of {args.bar_lookups}")
+    try:
+        with session_scope() as session:
+            result = SecuritiesService(session, base_path=args.data_root).build(
+                bar_lookups=args.bar_lookups,
+                now_utc=datetime.now(UTC),
+                plan_only=args.plan,
+                progress=say,
+            )
+    except ValueError as exc:
+        # What was written does not hold what was made, or an answer changed while it
+        # was read: the build has removed its own folder.
+        print_error(f"Securities not built: {exc}")
+        return 1
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Securities not built: " + "; ".join(result.errors))
         return 1
     return 0
 

@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import time as clock
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any, Protocol
@@ -525,7 +525,7 @@ class BarLookupsService:
                     date_coverage_start=plan.start,
                     date_coverage_end=plan.end,
                     validation_status="validated",
-                    checksum=_aggregate_checksum(files),
+                    checksum=staged.aggregate_checksum(files),
                     source_manifest={
                         "pipeline": BAR_LOOKUPS_SOURCE,
                         "provider": "alpaca",
@@ -707,10 +707,3 @@ def bar_lookups_content_hash(digests: Digests) -> str:
     for symbol, asof in sorted(digests):
         whole.update(f"{symbol}|{asof.isoformat()}|{digests[symbol, asof]}\n".encode())
     return whole.hexdigest()
-
-
-def _aggregate_checksum(files: Sequence[tuple[Path, str]]) -> str:
-    aggregate = hashlib.sha256()
-    for path, value in files:
-        aggregate.update(f"{path.name}|{value}\n".encode())
-    return aggregate.hexdigest()

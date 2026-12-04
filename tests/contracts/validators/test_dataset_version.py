@@ -22,6 +22,7 @@ from autonomous_trading_platform.storage.parquet.datasets import (
     EARNINGS_DATES_DATASET,
     LISTED_COMPANIES_DATASET,
     RAW_BARS_DATASET,
+    SECURITIES_DATASET,
     UNIVERSE_TIMELINE_DATASET,
 )
 
@@ -113,3 +114,12 @@ def test_a_universe_timeline_at_another_schema_version_is_rejected() -> None:
     version = _version(dataset_name=UNIVERSE_TIMELINE_DATASET.dataset_key, schema_version="9.9.9")
 
     assert _codes(version) == ["SCHEMA_VERSION_SUPPORTED_FOR_DATASET"]
+
+
+def test_securities_are_a_known_dataset_at_their_own_schema_version() -> None:
+    key = SECURITIES_DATASET.dataset_key
+    assert SUPPORTED_SCHEMA_VERSIONS[key] == {SECURITIES_DATASET.schema_version}
+    known = _version(dataset_name=key, schema_version=SECURITIES_DATASET.schema_version)
+    assert _codes(known) == []
+    other = _version(dataset_name=key, schema_version="9.9.9")
+    assert _codes(other) == ["SCHEMA_VERSION_SUPPORTED_FOR_DATASET"]

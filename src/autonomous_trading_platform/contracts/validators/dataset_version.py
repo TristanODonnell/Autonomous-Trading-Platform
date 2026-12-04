@@ -10,6 +10,7 @@ from autonomous_trading_platform.storage.parquet.datasets import (
     EARNINGS_DATES_DATASET,
     LISTED_COMPANIES_DATASET,
     RAW_BARS_DATASET,
+    SECURITIES_DATASET,
     UNIVERSE_TIMELINE_DATASET,
 )
 
@@ -42,6 +43,9 @@ SUPPORTED_SCHEMA_VERSIONS = {
     },
     BAR_LOOKUPS_DATASET.dataset_key: {
         BAR_LOOKUPS_DATASET.schema_version,
+    },
+    SECURITIES_DATASET.dataset_key: {
+        SECURITIES_DATASET.schema_version,
     },
 }
 
