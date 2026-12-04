@@ -26,6 +26,9 @@ from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.contracts.runtime.bar_lookups import BAR_LOOKUPS_LIFECYCLE
+from autonomous_trading_platform.contracts.runtime.corporate_action_records import (
+    CORPORATE_ACTION_RECORDS_LIFECYCLE,
+)
 from autonomous_trading_platform.contracts.runtime.daily_history import DAILY_HISTORY_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.dividend_dates import DIVIDEND_DATES_LIFECYCLE
 from autonomous_trading_platform.contracts.runtime.earnings_dates import EARNINGS_DATES_LIFECYCLE
@@ -75,6 +78,10 @@ RESETTABLE_APP_ENVS = frozenset({"backtest", "dev", "test"})
 # asked of the provider, an hour of requests. The securities made of them are kept
 # with them: a wider daily history names its securities by version id. So are the
 # ranks made of the securities: a bench names the ranks it was cut from.
+#
+# The corporate-action records are another: hundreds of requests of the provider,
+# and it can amend a record, so a second pull is not promised to give the records
+# an adjusted history or a table of dividend dates was made from.
 BUILT_RESEARCH_LIFECYCLES = frozenset(
     {
         RESEARCH_WINDOW_LIFECYCLE,
@@ -86,6 +93,7 @@ BUILT_RESEARCH_LIFECYCLES = frozenset(
         BAR_LOOKUPS_LIFECYCLE,
         SECURITIES_LIFECYCLE,
         SECURITY_RANKS_LIFECYCLE,
+        CORPORATE_ACTION_RECORDS_LIFECYCLE,
     }
 )
 

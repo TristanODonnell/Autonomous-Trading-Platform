@@ -7,6 +7,7 @@ import pyarrow as pa
 from .schemas import (
     BAR_LOOKUPS_SCHEMA,
     BAR_SCHEMA,
+    CORPORATE_ACTION_RECORDS_SCHEMA,
     CORPORATE_ACTION_SCHEMA,
     DAILY_HISTORY_SCHEMA,
     DIVIDEND_DATES_SCHEMA,
@@ -361,5 +362,17 @@ SECURITY_RANKS_DATASET = ParquetDataset(
     schema=SECURITY_RANKS_SCHEMA,
     schema_version="1.0.0",
     root_parts=("security_ranks",),
+    partition_cols=(),
+)
+
+# Some hundreds of thousands of rows (every record the provider files over ten
+# years), read whole by what sorts the records to securities: one file per version.
+# Not CORPORATE_ACTIONS_DATASET above: that one holds the actions the platform
+# applies to the symbols it trades, parsed; this one holds every record, as it came.
+CORPORATE_ACTION_RECORDS_DATASET = ParquetDataset(
+    dataset_key="corporate_action_records",
+    schema=CORPORATE_ACTION_RECORDS_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("corporate_action_records",),
     partition_cols=(),
 )
