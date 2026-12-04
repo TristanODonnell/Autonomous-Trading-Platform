@@ -30,6 +30,8 @@ BAR_LOOKUPS_SOURCE = "bar_lookups_build"
 FROM_THE_LIST = "listed_companies"
 FROM_TODAY = "tickers_of_today"
 FROM_THE_INDEX = "index_members"
+# A lookup of the pull of adjusted bars: one that gives a securities version its bars.
+FROM_SECURITIES = "securities"
 
 # created: every part is on disk and the version is registered. planned: what would be
 # asked for, nothing asked. refused: the settings or what came back cannot be used (see
@@ -70,6 +72,14 @@ class BarLookupsPlan(BaseModel):
     batch_size: int
     # Tickers the SEC's list of today held when the plan was made.
     tickers_of_today: int = 0
+    # How the provider restates the prices asked: "raw" is as traded, "all" is adjusted
+    # for splits, dividends and spin-offs.
+    adjustment: str = "raw"
+    # Set on the pull of adjusted bars: the securities version whose lookups are asked
+    # (those that give it its bars) and its content hash. The company list and the
+    # index above are then the ones the securities were made with.
+    securities: str | None = None
+    securities_content_hash: str | None = None
     lookups: list[BarLookup] = Field(default_factory=list)
     parts: list[BarLookupsPart] = Field(default_factory=list)
 
@@ -99,6 +109,10 @@ class BarLookupsBuildResult(BaseModel):
     end: date | None = None
     feed: str | None = None
     index_name: str | None = None
+    # As in the plan: how the prices are restated, and the securities version the
+    # lookups are of (the pull of adjusted bars).
+    adjustment: str | None = None
+    securities: str | None = None
     # A build that goes on from parts already on disk names the version it goes on.
     resumed: bool = False
     lookups: int = 0

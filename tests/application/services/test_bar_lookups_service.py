@@ -1014,6 +1014,20 @@ def test_the_content_hash_is_over_the_lookups_in_ticker_then_day_order():
     assert bar_lookups_content_hash({**one, ("CCC", date(2018, 1, 2)): "cc"}) != expected
 
 
+def test_a_pull_of_bars_as_traded_says_so(db_session: Session, base_path: Path, listed: str):
+    result = _build(db_session, base_path, listed)
+
+    assert result.dataset_version_id is not None
+    assert (result.adjustment, result.securities) == ("raw", None)
+    row = _row_of(db_session, result.dataset_version_id)
+    assert row.price_basis == "raw"
+    assert row.source_manifest["adjustment"] == "raw" and "securities" not in row.source_manifest
+    assert row.metadata_json["adjustment"] == "raw" and "securities" not in row.metadata_json
+    repository = ParquetBarLookupsRepository(base_path=base_path)
+    plan = BarLookupsPlan.model_validate_json(repository.read_plan(result.dataset_version_id))
+    assert (plan.adjustment, plan.securities, plan.securities_content_hash) == ("raw", None, None)
+
+
 def test_the_result_is_json_a_file_can_hold(db_session: Session, base_path: Path, listed: str):
     result = _build(db_session, base_path, listed)
     payload = json.loads(json.dumps(result.model_dump(mode="json")))
