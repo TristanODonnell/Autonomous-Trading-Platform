@@ -374,7 +374,9 @@ class SecurityRanksService:
 
 
 def _ranks_table(made: tuple[list[np.ndarray], ...]) -> pa.Table:
-    """The ranks as the dataset stores them, the rank days one after another."""
+    """The ranks as one table of the dataset's columns, the rank days one after another.
+    The file may hold the rows in another order (the writer does not keep it); the
+    reader puts them back in this one."""
     day, security, rank, middle, sessions, bars, traded = (np.concatenate(held) for held in made)
     return pa.Table.from_arrays(
         [

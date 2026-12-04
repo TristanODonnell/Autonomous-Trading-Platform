@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -46,6 +47,8 @@ from autonomous_trading_platform.storage.parquet.schemas import (
     SECURITIES_SCHEMA,
     SECURITY_RANKS_SCHEMA,
 )
+from autonomous_trading_platform.storage.parquet.versioning import generate_dataset_version
+from autonomous_trading_platform.storage.parquet.writer import write_table
 from autonomous_trading_platform.storage.sor.models.dataset_versions import DatasetVersions
 from tests.application.services import test_securities_service as world
 
@@ -480,3 +483,56 @@ def test_the_content_hash_is_of_the_ranks_whatever_order_the_rows_are_in() -> No
         rows[:2],
     ):
         assert security_ranks_content_hash(_ranks(changed)) != value
+
+
+# ------------------------------------------------------------------ the order read
+
+
+def test_a_file_whose_rows_lie_out_of_order_reads_back_in_rank_order(base_path: Path) -> None:
+    later = date(2021, 4, 1)
+    rows = [
+        (later, 2, 1, 700.0),
+        (SPRING, 2, 2, 500.0),
+        (later, 4, 2, 600.0),
+        (SPRING, 4, 1, 900.0),
+    ]
+    version = generate_dataset_version(SECURITY_RANKS_DATASET.dataset_key)
+    write_table(_ranks(rows), SECURITY_RANKS_DATASET, base_path, version)
+
+    read = ParquetSecurityRanksRepository(base_path=base_path).read_table(version)
+
+    assert [(row["rank_day"], row["rank"], row["security_id"]) for row in read.to_pylist()] == [
+        (SPRING, 1, 4),
+        (SPRING, 2, 2),
+        (later, 1, 2),
+        (later, 2, 4),
+    ]
+
+
+def test_ranks_of_a_real_size_read_back_in_the_order_worked_out(base_path: Path) -> None:
+    # The writer lays a table of this size down in several batches, and on several
+    # threads not always in their order: found on the worker, 2026-12-04.
+    days, a_day = 40, 5_000
+    first = (date(2016, 4, 1) - date(1970, 1, 1)).days
+    table = pa.Table.from_arrays(
+        [
+            pa.array(np.repeat(first + 30 * np.arange(days), a_day), type=pa.int32()).cast(
+                pa.date32()
+            ),
+            pa.array(np.tile(np.arange(a_day, 0, -1), days), type=pa.int32()),
+            pa.array(np.tile(np.arange(1, a_day + 1), days), type=pa.int32()),
+            pa.array(np.tile(np.linspace(9e9, 1e3, a_day), days), type=pa.float64()),
+            pa.array(np.full(days * a_day, 62), type=pa.int32()),
+            pa.array(np.full(days * a_day, 62), type=pa.int32()),
+            pa.array(np.full(days * a_day, 61), type=pa.int32()),
+        ],
+        schema=SECURITY_RANKS_SCHEMA,
+    )
+    version = generate_dataset_version(SECURITY_RANKS_DATASET.dataset_key)
+    write_table(table, SECURITY_RANKS_DATASET, base_path, version)
+
+    read = ParquetSecurityRanksRepository(base_path=base_path).read_table(version)
+
+    assert read.num_rows == days * a_day
+    assert read.equals(table)
+    assert security_ranks_content_hash(read) == security_ranks_content_hash(table)
