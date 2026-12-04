@@ -11,6 +11,7 @@ from autonomous_trading_platform.storage.parquet.datasets import (
     LISTED_COMPANIES_DATASET,
     RAW_BARS_DATASET,
     SECURITIES_DATASET,
+    SECURITY_RANKS_DATASET,
     UNIVERSE_TIMELINE_DATASET,
 )
 
@@ -46,6 +47,9 @@ SUPPORTED_SCHEMA_VERSIONS = {
     },
     SECURITIES_DATASET.dataset_key: {
         SECURITIES_DATASET.schema_version,
+    },
+    SECURITY_RANKS_DATASET.dataset_key: {
+        SECURITY_RANKS_DATASET.schema_version,
     },
 }
 

@@ -618,3 +618,26 @@ SECURITIES_SCHEMA = pa.schema(
         pa.field("trade_count", pa.int64(), nullable=True),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Security ranks (research): each security's rank by a day's trading, month by month
+# ---------------------------------------------------------------------------
+
+# One row per rank day and security that has a rank on it. ``rank_day`` is a calendar
+# month's first session. ``rank`` is 1 for the security with the largest
+# ``middle_dollars``: its middle day's trading in dollars (close times volume, as traded)
+# over the sessions of the three calendar months before, the rank day not among them and
+# a session it has no bar on counted as nothing traded. ``window_sessions`` counts those
+# sessions, ``window_bars`` the ones the security has a bar on, ``window_traded_bars``
+# the ones it has a bar with volume on. ``security_id`` is the securities version's.
+SECURITY_RANKS_SCHEMA = pa.schema(
+    [
+        pa.field("rank_day", pa.date32(), nullable=False),
+        pa.field("security_id", pa.int32(), nullable=False),
+        pa.field("rank", pa.int32(), nullable=False),
+        pa.field("middle_dollars", pa.float64(), nullable=False),
+        pa.field("window_sessions", pa.int32(), nullable=False),
+        pa.field("window_bars", pa.int32(), nullable=False),
+        pa.field("window_traded_bars", pa.int32(), nullable=False),
+    ]
+)
