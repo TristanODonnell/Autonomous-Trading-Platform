@@ -24,6 +24,7 @@ from .schemas import (
     REGIME_ANALYSIS_METRICS_SCHEMA,
     REGIME_TRANSITION_SUMMARY_SCHEMA,
     SECURITIES_SCHEMA,
+    SECURITY_RANKS_SCHEMA,
     SIMULATION_EQUITY_CURVE_SCHEMA,
     SIMULATION_PER_BAR_METRICS_SCHEMA,
     SIMULATION_POSITIONS_SCHEMA,
@@ -350,5 +351,15 @@ SECURITIES_DATASET = ParquetDataset(
     schema=SECURITIES_SCHEMA,
     schema_version="1.0.0",
     root_parts=("securities",),
+    partition_cols=(),
+)
+
+# Some hundreds of thousands of rows (a rank a month for each security that has one),
+# read whole by the cut of a bench: one file per version.
+SECURITY_RANKS_DATASET = ParquetDataset(
+    dataset_key="security_ranks",
+    schema=SECURITY_RANKS_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("security_ranks",),
     partition_cols=(),
 )

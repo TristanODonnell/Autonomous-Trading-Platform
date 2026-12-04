@@ -23,6 +23,7 @@ from autonomous_trading_platform.storage.parquet.datasets import (
     LISTED_COMPANIES_DATASET,
     RAW_BARS_DATASET,
     SECURITIES_DATASET,
+    SECURITY_RANKS_DATASET,
     UNIVERSE_TIMELINE_DATASET,
 )
 
@@ -123,3 +124,8 @@ def test_securities_are_a_known_dataset_at_their_own_schema_version() -> None:
     assert _codes(known) == []
     other = _version(dataset_name=key, schema_version="9.9.9")
     assert _codes(other) == ["SCHEMA_VERSION_SUPPORTED_FOR_DATASET"]
+
+
+def test_security_ranks_are_a_known_dataset_at_their_own_schema_version() -> None:
+    key = SECURITY_RANKS_DATASET.dataset_key
+    assert SUPPORTED_SCHEMA_VERSIONS[key] == {SECURITY_RANKS_DATASET.schema_version}

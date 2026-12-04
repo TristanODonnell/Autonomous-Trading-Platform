@@ -36,6 +36,9 @@ from autonomous_trading_platform.contracts.runtime.research_window_dataset impor
     RESEARCH_WINDOW_LIFECYCLE,
 )
 from autonomous_trading_platform.contracts.runtime.securities import SECURITIES_LIFECYCLE
+from autonomous_trading_platform.contracts.runtime.security_ranks import (
+    SECURITY_RANKS_LIFECYCLE,
+)
 from autonomous_trading_platform.contracts.runtime.universe_timeline import (
     UNIVERSE_TIMELINE_LIFECYCLE,
 )
@@ -70,7 +73,8 @@ RESETTABLE_APP_ENVS = frozenset({"backtest", "dev", "test"})
 #
 # The bar lookups of a wider daily history are another: some tens of millions of bars
 # asked of the provider, an hour of requests. The securities made of them are kept
-# with them: a wider daily history names its securities by version id.
+# with them: a wider daily history names its securities by version id. So are the
+# ranks made of the securities: a bench names the ranks it was cut from.
 BUILT_RESEARCH_LIFECYCLES = frozenset(
     {
         RESEARCH_WINDOW_LIFECYCLE,
@@ -81,6 +85,7 @@ BUILT_RESEARCH_LIFECYCLES = frozenset(
         LISTED_COMPANIES_LIFECYCLE,
         BAR_LOOKUPS_LIFECYCLE,
         SECURITIES_LIFECYCLE,
+        SECURITY_RANKS_LIFECYCLE,
     }
 )
 

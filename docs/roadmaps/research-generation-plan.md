@@ -310,7 +310,7 @@ own (piece 2, four steps). The readers of a history stay as they are.
 | 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when its bars are the company's. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | 🟡 designed 2026-12-03 from three read-only looks on B ("Piece 2, the design look", below); built in four steps (three at first; the last was split in two on 2026-12-04) |
 | 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | 🟢 done 2026-12-03 (PR #229): `bar_lookups_20261203T215643Z_5a0c5208` on B. 36,465 lookups in 3,441 requests, none failed; 25,374 lookups returned bars (10,138 tickers); 43.3 million bars; 38 minutes |
 | 2b | The securities: each lookup cut where trading stops, kept when it is the company's, and one security under two names made one | A table of securities on B; the 734 tickers of the present history found in it with the same bars | 🟢 done 2026-12-04 UTC (PR #230): `securities_20261204T022552Z_5cc69d52` on B. 9,198 securities of 14.1 million bars; the plan 47 seconds, the build 81. The stored files read again and held against their manifest, no fault; 725 of the 734 tickers found in them with every traded bar ("Step 2b, the securities: done on B", below) |
-| 2c | The ranks and the adjusted bars, for every security: its rank by a day's trading on each month's first session, and its bars with prices adjusted for splits and dividends | The ranks and the adjusted bars on B; the present history's tickers found with the same adjusted closes | 🟡 design look done 2026-12-04 UTC, read-only: the ranks agree with the S&P 500 (490 or more of its members in the top 1,000 on every day shown) and the adjusted closes with the present history (100 of 100 sampled securities) ("Step 2c, the design look", below). Built in two parts. **The first, the pull of adjusted bars, built 2026-12-04** (`atp datasets build-bar-lookups --adjusted-for`, on `research/wider-bench-ranks`); its run on B follows its merge. The second (the ranks, and the adjusted pair laid beside the bars as traded) is to build |
+| 2c | The ranks and the adjusted bars, for every security: its rank by a day's trading on each month's first session, and its bars with prices adjusted for splits and dividends | The ranks and the adjusted bars on B; the present history's tickers found with the same adjusted closes | 🟡 design look done 2026-12-04 UTC, read-only: the ranks agree with the S&P 500 (490 or more of its members in the top 1,000 on every day shown) and the adjusted closes with the present history (100 of 100 sampled securities) ("Step 2c, the design look", below). Built in three parts (two at first: the making was split on 2026-12-04, the ranks first). **The first, the pull of adjusted bars, done on B 2026-12-04** (PR #231): `bar_lookups_20261204T035219Z_7961e7ed`, 9,029 lookups in 1,533 requests, none failed, 14.5 million bars, 13 minutes; the stored files read again with no fault. **The second, the ranks, built 2026-12-04** (`atp datasets build-security-ranks`, on `research/wider-bench-security-ranks`) and worked out on B's securities by a read-only try: 122 rank days, 653,096 ranks; its run on B follows its merge. **The third, the adjusted pair beside the bars as traded, is to build, and is more than a laying beside:** asked under a ticker, the provider's adjusted prices carry the dividends of every company that used those letters (the fault the dividend dates met on 2026-12-01; seen here in 28 pairs of securities), so the making has to tell a security's own steps from another's. The finish line's "same adjusted closes" holds for 716 of 732 tickers; the other 16 are explained one by one ("Step 2c, what the adjusted prices hold", below) |
 | 2d | A bench the tests read: for a rule (the top N, who counts), a daily history of the kind they read and its members by date. Split off 2c on 2026-12-04 | A test lays out its panel on a bench with no change to the test | ⚪ who counts is chosen here, with the user |
 | 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | ⚪ |
 | 4 | What a run of the dividend month and of the earnings month could see on the names never read (S&P 500 members left out), then a card each, the user's, before any result | The two reaches | ⚪ |
@@ -446,7 +446,7 @@ piece 2: what asking for the listed tickers' bars returns, and the design". In s
 |---|---|---|
 | 2a, the pull | Asks bars as traded for every candidate and writes each answer to its own file as it goes. Candidates: every row of the list as of the first and of the last day a report was filed under its ticker; the SEC's tickers of today whose company is in the list; the S&P 500 file's tickers as of their last member day | Two days because the earlier one follows a company through a later change of ticker (7 rows in 197) and the later one finds shares listed again after a bankruptcy. The SEC's tickers of today because the custom of naming a file by the ticker has faded, so a company listed since 2021 may have no row. Files as it goes so memory stays flat and a stop loses nothing |
 | 2b, the securities | Cuts each answer where 21 bars running have no volume, and where 30 days running hold no bar. Keeps a stretch when 20 of its traded bars lie between 120 days before the first report the company filed under that ticker and 400 days after the last. Makes one security of stretches that agree on 99% of the days both have. Where two agree only on a block, the block stays with one and the pair is listed: the one that a lookup made on a day the ticker traded gives it to; else the one whose company was filing then; else the longer one. For a ticker of the index file, its member days stand in for the reports | Each rule answers one fault found in the looks: the filler and the hole, the letters that are not a ticker, the company that left a ticker another took, the same shares under two names, the spin-off that took its parent's ticker, the answer for a day the ticker was no one's. *Changed 2026-12-03, when the rules were tried on the whole pull: the hole, "under that ticker" and the order for a block are new* |
-| 2c, the ranks and the adjusted bars | Ranks every security on each month's first session by its middle day's trading in dollars over the three calendar months before, a day with no bar counted as nothing traded. Stores every rank, with whether a company was filing reports around that day. Asks the adjusted prices for every security and restates them to the security's own last day | The rank reads only days already past. Every rank, so that N, a margin to go out and who is counted can be read off the stored ranks. Every security, so that no rank decides whom to ask (9,029 lookups, about a quarter of an hour). Restated, so that nothing dated after the window is in the table and asking another day gives the same table. *Changed 2026-12-04 by the design look: every rank and not only to 3,000, every security and not only those ranked in, the restating, and the split into 2c and 2d* |
+| 2c, the ranks and the adjusted bars | Ranks every security on each month's first session by its middle day's trading in dollars over the three calendar months before, a day with no bar counted as nothing traded. Stores every rank, with the middle itself and the bars its window held. Asks the adjusted prices for every security and restates them to the security's own last day | The rank reads only days already past. Every rank, so that N, a margin to go out and who is counted can be read off the stored ranks. Every security, so that no rank decides whom to ask (9,029 lookups, about a quarter of an hour). Restated, so that nothing dated after the window is in the table and asking another day gives the same table. *Changed 2026-12-04 by the design look: every rank and not only to 3,000, every security and not only those ranked in, the restating, and the split into 2c and 2d. Changed again 2026-12-04 at the build: no mark of an owner is stored beside a rank (it can be worked out from the securities' manifest when a bench is cut; what it should mean is part of who counts, step 2d; and as designed it read 120 days ahead of a first report), and the restating is not the whole of the making (the adjusted prices hold other companies' dividends under shared letters)* |
 | 2d, a bench | For a rule (the top N, a margin, who counts), writes a daily history of the kind the tests already read and its members by date, each security under a name of its own | All 14 million bars in one table would not fit a test's memory on B; the 2,293 securities ever in the top 1,000 do. A bare ticker names two securities 125 times among those ever in the top 3,000. Who counts stays a card's choice: it is made here and not in what 2c stores |
 
 *Step 2a, the pull: built (2026-12-03 UTC).* `atp datasets build-bar-lookups` asks the
@@ -508,7 +508,8 @@ look". In short:
   companies (mostly a large company and a forerunner or subsidiary) and 254 a year of
   bars outside their owner's reports (mostly foreign companies whose reports begin
   late, and a few funds).
-- **Decided, mine.** Every rank is stored, with whether a company was filing then.
+- **Decided, mine.** Every rank is stored, with whether a company was filing then
+  (*the mark was dropped at the build: "the ranks: built", below*).
   Adjusted bars are asked for every security and restated to its own last day. Step
   2c is split: the ranks and the adjusted bars (2c), then a bench the tests read (2d),
   where who counts is chosen with the user.
@@ -522,8 +523,49 @@ answer as it came. Three guards: neither pull goes on from the other's unfinishe
 parts, the feed must be the one the bars as traded came from, and securities cannot be
 made of adjusted bars. 17 new tests. Built and tested on the laptop, and its plan
 counted on B on the real securities by a read-only try (9,029 lookups on 1,325 lookup
-days, 1,533 requests; nothing asked, nothing written); its run on B follows its merge.
-Section 5, "The wider bench, step 2c: the pull of adjusted bars, built".
+days, 1,533 requests; nothing asked, nothing written). It ran on B after its merge:
+the next paragraph. Section 5, "The wider bench, step 2c: the pull of adjusted bars,
+built".
+
+*Step 2c, the pull of adjusted bars: done on B (2026-12-04 UTC).* Merged as PR #231
+(`eb010e1d1`), on A and B. On B, under the job lock: the plan (9 seconds), then the
+pull (782 seconds). 9,029 lookups in 1,533 requests; none failed and none was asked
+one ticker at a time; every lookup returned bars: 14,487,907. The version is
+`bar_lookups_20261204T035219Z_7961e7ed`; the job's memory peaked at 407 MiB. Then a
+look read only what was written: the plan on disk is the registered one, the content
+hash worked out again from the files is the registered one, no row is dated in the
+holdout, and every one of the securities' 14,098,892 bars has its adjusted bar.
+Section 5, "The wider bench, step 2c: the adjusted bars on B, and what they hold".
+
+*Step 2c, what the adjusted prices hold (2026-12-04 UTC, read-only).* Laid beside the
+present history, the adjusted close is the same for 716 of 732 tickers (41 of them
+but for one factor) and not the same for 16, all of them tickers of companies that
+changed ticker. Four more looks found why. **Asked under a ticker, the provider
+restates the prices for the dividends and splits filed under those letters, whichever
+company held them on the day.** It is the fault the dividend dates met on 2026-12-01
+(DOC, COR, DD, FI, FB, BBT). Here both companies of a pair are in hand, and it shows
+exactly: the security asked as `VAL` has 19 steps in its factor, 14 its own and 5
+those of another company that traded as `VAL` until 2017; asked as `ESV`, its old
+ticker, the same shares have the 14. On the whole pull 28 pairs of securities show
+it, on 349 days. On the bench of 500 the member days and the leave-out list kept
+these steps out of the tests; a bench cut by rank reads every day a security trades.
+So the adjusted pair is more than a laying beside: the making has to tell a
+security's own steps from another's, and its design is a look of its own. Also found:
+92,489 traded bars have an adjusted volume of zero, and the screens read that column.
+The same section 5 entry.
+
+*Step 2c, the ranks: built (2026-12-04 UTC).* The making is built in two parts, the
+ranks first: they read bars as traded only, so nothing in the paragraph above touches
+them. `atp datasets build-security-ranks` writes every security's rank on every
+month's first session, with the middle itself and the bars its window held. Nothing
+is asked of anyone. 31 new tests. Built and tested on the laptop, on
+`research/wider-bench-security-ranks`, and worked out on B's securities by a
+read-only try: 122 rank days, 653,096 ranks, 4,859 to 6,209 on a day; three days
+worked out again by another road gave the same securities in the same order. One
+change from the design, mine: no mark of an owner is stored beside a rank. It can be
+worked out when a bench is cut, and what it should mean is part of who counts (step
+2d, the user's). Its run on B follows its merge. Section 5, "The wider bench, step
+2c: the ranks, built and worked out on the real securities".
 
 *Decided, mine, each said to the user in a line.* The wider set is "the N most traded
 companies on each date", worked out from the bars: no index is copied, so no licence is
@@ -10834,14 +10876,16 @@ factor: it was asked three days earlier.
 
 1. *The rank*, as tried: each month's first session, the three calendar months before,
    the middle over every session. A new listing gets a rank once it has traded on more
-   than half of a window. Stored for every security that has a rank, not only to 3,000,
+   than half of a window (*at the build: on half, when the window holds an even number
+   of sessions*). Stored for every security that has a rank, not only to 3,000,
    with the middle itself and the bars the window held. Any N, a margin to go out and
    who is counted can then be read off the stored ranks.
 2. *An owner then.* Beside each rank: whether a company was filing reports around that
    day (the keeping's own window: 120 days before its first report under the ticker to
    400 after its last). It reads that day's neighbourhood only, so it can be asked who
    is in where the list of today cannot. A fund kept for letters a company used in 2015
-   has no owner from 2017 on.
+   has no owner from 2017 on. *Not built (2026-12-04, at the build): the entry "the
+   ranks, built" says why.*
 3. *Adjusted bars for every security*, not only for those ever ranked in: 9,029 lookups
    on 1,325 lookup days, about a quarter of an hour by the sample's rate (my estimate).
    No rank then decides whom to ask.
@@ -10877,7 +10921,8 @@ the ranks, and the adjusted pair laid beside the bars as traded.
 bench. The design look (the entry above) settled step 2c. It is built in two parts, as
 steps 2a and 2b were: first the asking, then the making. This is the asking: the
 adjusted bars of the lookups the securities are made of. Built and tested on the
-laptop; not run on B, which follows the merge. Nothing here is a result about any idea.
+laptop. It ran on B after the merge (PR #231): the entry after this one. Nothing here
+is a result about any idea.
 
 **What was built.** A second mode of the pull's command, not a new command:
 `atp datasets build-bar-lookups --adjusted-for <securities version id> --feed sip (--plan | --enforce)`.
@@ -10948,3 +10993,250 @@ what is new is the list asked and one word of the request, and both are tested.
 then the pull. Then the second build of step 2c, tried on the real answers before it
 is committed: the ranks, and the bars as traded with the adjusted pair beside them,
 restated to each security's last day.
+
+*Since (2026-12-04 UTC).* Committed, merged as PR #231 (`eb010e1d1`) and run on B with no
+request failed: the next entry.
+
+### The wider bench, step 2c: the adjusted bars on B, and what they hold (2026-12-04 UTC)
+
+**Where this stands.** Same goal (a first strategy that survives an honest test), same
+bench: more names in the same years, so that a test can see an edge of one or two
+percent a year. The pull of adjusted bars (the entry above) was merged as PR #231
+(`eb010e1d1`), on B at 03:49 UTC and on A at 03:50, and then ran on B. This entry is the
+run, the reading back of what it wrote, and what the answers hold. Nothing here is a
+result about any idea: no return was computed and no price printed.
+
+**The run** (under the job lock; `run_adjusted_bars_build.sh`; the pull's own record is
+`artifacts/bar_lookups/adjusted_build_20261204T035203Z.json`, sha256 `e759f5544b50eeb2`):
+
+| What | Count |
+|---|---|
+| The plan | 9 seconds: 9,029 lookups on 1,325 lookup days, 1,533 requests, as the read-only try counted |
+| The pull | 782 seconds (03:52:12 to 04:05:14 UTC): 1,533 requests, none failed, none asked one ticker at a time |
+| What came back | Bars for 9,029 of 9,029 lookups (8,833 tickers): 14,487,907 bars, 586,551 of them with no volume |
+| Version | `bar_lookups_20261204T035219Z_7961e7ed`: price basis adjusted, of `securities_20261204T022552Z_5cc69d52`, feed sip, 2016-01-04 to 2026-05-15, content hash `e8433ad9...5ec1fa` |
+| Memory and disk | The job's memory peaked at 407 MiB; disk free 12,522 MiB before, 12,305 after |
+
+My estimate was a quarter of an hour; it took 13 minutes.
+
+**Read back** (`look_adjusted_written.py`, sha256 `8d19f22611ac8ed4`; the deployed code;
+22 seconds, 1,702 MiB; on B `~/rehearsals/adjusted_written_look_20261204T040603Z`):
+
+1. *The version is whole.* The plan on disk is the registered one. 1,533 files,
+   14,487,907 rows: the registered count. The content hash worked out again from the
+   files is the registered one. No row dated in the holdout; no ticker, lookup day and
+   day held twice; no close of zero or less; no lookup without a bar.
+2. *Every bar of the securities has its adjusted bar*: none missing of 14,098,892, in
+   9,198 securities.
+3. *The factor* (the adjusted close over the close as traded) is one on a security's
+   last day for 6,468 securities and one on every day for 4,000; 4,266 have no step. Of
+   2,852 big steps (the factor moves by a quarter or more), on 1,575 the adjusted close
+   moves by under a tenth (a split taken out), on 78, in 64 securities, the close as
+   traded moves by under a tenth (suspect: a step no price shows), and on the rest both
+   move by a tenth or more (not sorted).
+4. *The adjusted volume loses days.* 92,489 traded bars have an adjusted volume of zero
+   (my reading: a count restated for a split and rounded to whole shares). The screens
+   read the adjusted volume (`history_screen_service.py`), and to them such a day is a
+   day not traded. The wider history cannot carry this column as it came.
+5. *Securities given their bars by two lookups: 33.* The two lookups' factors meet at
+   the join for 9 and do not for 24. All 33 have a day both lookups answered for; on it
+   the two adjusted closes are the same for 14.
+6. *Against the present history* (734 tickers; `BRCM` and `PCP` are in no security, as
+   before): 1,700,075 of 1,700,515 traded bars found, each with an adjusted bar. The
+   adjusted close is the same on every day for 675 tickers, the same but for one factor
+   for 41, and **not the same for 16**. The design look's sample of 100 held none of
+   the 16.
+
+**Why the 16 differ** (four more looks, read-only, the deployed code, 7 to 22 seconds
+each: `look_adjusted_renamed.py` `72bd588b65479f2a`, `look_factor_steps.py`
+`b84a8bdcdf1c1e2e`, `look_shared_letters.py` `cda20621f83f0260`,
+`look_two_loose_ends.py` `49376ac8053a6c1f`). All 16 are tickers of companies that
+changed ticker. The present history asked such a company under the ticker of its member
+days. The securities asked it once, under the lookup that gives it its bars, mostly
+today's ticker. So the same shares were asked under two tickers, and the two answers
+can be laid side by side.
+
+**Asked under a ticker, the provider restates the prices for the dividends and splits
+filed under those letters, whichever company held them on the day.** This is the fault
+the dividend dates met on 2026-12-01 ("The dividend dates table, built on B", point 7:
+DOC 33, COR 21, IR 11, DD 7, FI 7, FB 3, BBT 2). Here both companies of a pair are
+securities, and it shows exactly. A step is a day the factor changes.
+
+| Asked as | The shares | Steps | Of them, the steps of the other security under those letters |
+|---|---|---|---|
+| `VAL` as of 2026-05-15 (security #3150, which ends 2020-08-14) | the history's `ESV` | 19 | 5 of the 6 steps of #8611 (`VAL` as of 2017-05-31); the sixth falls on a step of its own (2016-03-03) |
+| `ESV` as of 2016-03-29 (the history) | the same | 14 | none: these are the other 14 of the 19 |
+| `COR` as of 2026-05-15 (#39) | the history's `ABC` | 66 | 24, 2016-03-29 to 2021-12-01: those of #2172 (`COR`, which ends 2021-12-27) |
+| `ABC` as of 2023-08-29 (the history) | the same | 42 | none |
+| `DOC` as of 2026-05-15 (#2716) | the history's `HCP` and `PEAK` | 84 | 33, 2016-01-13 to 2024-01-02: those of #2715 (`DOC`, which ends 2024-02-29) |
+| `HCP` as of 2019-11-04, `PEAK` as of 2024-03-03 (the history) | the same | 51 each | none |
+| `DD` as of 2026-05-15 (#2561) | the history's `DWDP` | 51 | 7, 2016-02-10 to 2017-07-27: those of #2560 (`DD`, which ends 2017-08-31), one of them on a step of its own |
+| `DWDP` as of 2019-06-02 (the history) | the same | 44 | none |
+
+So the fault is in the answer under the letters two companies used, and the answer
+under the other ticker is free of it. It runs both ways in time. The four above took in
+an earlier holder's steps. In the history, three old tickers took in steps their
+company's answer under another ticker lacks: `FI` seven (2016-03-03 to 2017-08-29, the
+dividend dates entry's seven), `BBT` two (2025-11-10, 2026-05-15) and one of another
+size (2026-02-13), `FB` three (2025-09-24, 2025-12-24, 2026-03-25). For these three the
+other holder was not looked for among the securities: that the steps are another
+company's is my reading (for `BBT` and `FB`, letters taken up again after the renaming).
+
+The 16, by what differs:
+
+| What differs | Tickers of the history | Which answer has the fault |
+|---|---|---|
+| The securities' answer carries the steps of an earlier holder of today's letters | ABC, HCP, PEAK, DWDP, ESV (four securities: #39, #2716, #2561, #3150) | The securities' |
+| The history's answer carries steps under its own letters that the company's answer under another ticker lacks | FI, BBT, FB | The history's (my reading) |
+| The history's answer lacks one or two steps in the year before the renaming that the answer under the new ticker has | ANTM (2022-06-09), CTL (2020-08-28), WLTW (2021-12-30), RE (2023-03-15), COG (2021-05-12, 2021-08-11), ADS (2022-02-10), FBHS (2022-11-23) | The history's (my reading: for the five whose days were listed, the missing step sits on the company's own quarterly days) |
+| No step: the two answers lie apart by under a thousandth on every day, as two roundings of one series do | CAM (62 days) | Neither |
+
+Three smaller things, not looked into: `DWDP` lacks a big step on 2019-06-03, the day
+of its renaming, that `DD` has; `HCP` and `PEAK` have two steps of different sizes
+(2019-08-02, 2019-11-01); `COG` has one step (2016-08-08) that `CTRA` lacks. The second
+look's own measure named 14 of the 16: it laid `ESV` beside the later of the two
+securities its bars are in (which has no step), and `CAM` has no step.
+
+**The same count on the whole pull** (`look_shared_letters.py`). Of 8,833 tickers that
+give bars, 344 give them to two securities or more. 56 pairs of securities have bars
+under the same letters on the same days (51 of them for 90 days or more): 112
+securities, 10 in the index file, 76 of 1,000 traded bars or more. In 28 of the 56
+pairs both factors step on the same day: 349 such days, 9 of them a step of a twentieth
+or more; 56 securities, 5 in the index file, 40 of 1,000 traded bars or more. The pairs
+with most such days: `B` 35, `CWBC` 33, `DOC` 33, `HR` 30, `RPT` 29, `COR` 24, `DCOM`
+20, `ACT` 17, `BBBY` 16, `WES` 13, `SPB` 10. In each of the four pairs looked at
+closely the later holder's series carries the earlier holder's steps, and the earlier
+holder's has only its own. All the factor's steps: 92,524, in 4,903 securities.
+
+What that count cannot see: a holder of the letters that is not one of the securities
+(a fund, a company outside the list), and letters taken up after a security's last
+lookup. A pair with one or two such days may be chance: two companies do pay on the
+same day (`VAL`, 2016-03-03).
+
+**What it means for the wider history.**
+
+1. *The adjusted pair cannot be the provider's answer laid beside the bars as traded
+   and restated.* On the bench of 500 the member days and the leave-out list kept these
+   steps out of the tests. On a bench cut by rank a security is in whenever it trades
+   enough: `COR`'s 24 false steps, one a quarter for six years, would all be read.
+2. *It can be told with what is stored.* Where both holders of the letters are
+   securities, the false steps of one are the own steps of the other, on known days. A
+   big step can be held against the price as traded. Where a second lookup of the same
+   shares exists under letters no one else held, its answer is a second opinion.
+3. *The adjusted volume is not carried as it came* (point 4 above).
+4. *The finish line of step 2c is read with it.* "The same adjusted closes as the
+   present history" holds for 716 of 732 tickers. For the 16 the question is which of
+   two answers is right: for 5 the fault is in the securities' answer, for 10 in the
+   history's (my reading), and one is rounding.
+
+**Decided, mine.** The making of step 2c is built in two parts and not one. The ranks
+first: they read bars as traded only, and nothing above touches them (the next entry).
+Then the adjusted pair, whose design is a look of its own on these answers: how a
+security's own steps are told from another's, what is done with a step that cannot be
+told, how the two lookups of a joined security are joined, and how volume is carried.
+Whether a security with a step that cannot be judged counts on a bench is part of who
+counts (step 2d, the user's).
+
+**What it does not say.** How the provider keeps its records: the rule in bold is read
+off these pairs and fits every case seen; the provider was not asked. Which companies
+the other holders are, beyond their being other securities. How many securities carry
+false steps in all: the 28 pairs are those the stored answers can show. Nothing about
+the 24 joins that do not meet. Nothing about any idea: the two ideas already run read
+the present history by its member days and with its leave-out list, and nothing here
+reopens them.
+
+**Found on the way.** The present history's `ESV` (asked as of 2016-03-29) holds bars to
+2026-05-15: the shares that stopped trading on 2020-08-14 and the ones listed on
+2021-05-03, under one name. The securities hold them as two (#3150, #8612).
+
+**Next.** The ranks (the next entry). Then the design look of the adjusted pair.
+
+### The wider bench, step 2c: the ranks, built and worked out on the real securities (2026-12-04 UTC)
+
+**Where this stands.** Same goal, same bench. A bench is "the N most traded securities
+on each date". This build makes the table that sentence is read off: every security's
+rank on every month's first session. Built and tested on the laptop, on
+`research/wider-bench-security-ranks`, and worked out on B's securities by a read-only
+try. Not written on B: that follows the merge. Nothing here is a result about any idea.
+
+**What was built.**
+`atp datasets build-security-ranks --securities <securities version id> (--plan | --enforce)`.
+
+- *The rule*, the design look's: on the first session of each calendar month, every
+  security is ranked by its middle day's trading in dollars (the median of close times
+  volume, as traded) over the sessions of the three calendar months before. The rank
+  day's own bar is not read. A session with no bar counts as nothing traded. Rank 1 is
+  the largest; of two equal, the lower security id comes first.
+- *What is stored.* One row for each security that has a rank on a rank day: the day,
+  the security, the rank, the middle itself, the window's sessions, and how many of
+  them hold a bar of the security, and a bar with volume. Every rank, not the first few
+  thousand.
+- *How.* Nothing is asked of anyone. The bars are held against the securities' manifest
+  before a rank is worked out: the count, each bar of a security the manifest names, no
+  security with two bars of one day. The table is written whole, read back from disk
+  with its content hash, and then registered. A second build of the same securities
+  writes nothing. Securities that end in the holdout are refused.
+
+| File | What it holds |
+|---|---|
+| `universe/services/security_ranks.py` (new) | The arithmetic alone: the rank days and their windows, the middles, the ranks |
+| `application/services/security_ranks_service.py` (new) | Reads the securities, works the ranks out, writes, reads back, registers |
+| `contracts/runtime/security_ranks.py` (new) | The build's result and its counts |
+| `storage/parquet/schemas.py`, `storage/parquet/datasets.py`, `storage/parquet/repositories/parquet_security_ranks_repository.py` (new) | The table's columns, its place on disk, its reader |
+| `contracts/validators/dataset_version.py`, `application/services/worker_state_reset_service.py` | The registry's check and the worker's reset know the dataset |
+| `cli/commands/datasets.py` | The command |
+
+**Changed from the design look, mine.**
+
+1. *No mark of an owner beside a rank.* The design said: beside each rank, whether a
+   company was filing reports around that day. It is not built. It can be worked out
+   from the securities' manifest (the owners and their report days) when a bench is
+   cut, so nothing is lost. What it should mean is part of who counts, which is step
+   2d's and the user's. And as designed it had two leans a rank should not carry: it
+   counted a company from 120 days before its first report, so a day's row would have
+   read a report not yet filed; and some owners are known only from the SEC's list of
+   today.
+2. *"More than half" is "half" in an even window.* The middle of an even number of days
+   is the mean of the two middle ones, so a security that traded on just half of a
+   window's sessions has a rank: 426 of 653,096 rows on B, none on fewer than half; 54
+   of the 122 windows are even. Such a row sits at the bottom of the ranks, where no
+   bench is cut. Kept as the plain median, said so in the code and held by a test.
+
+**Tests.** 31 new: 8 on the arithmetic; 16 on the build (a small world's ranks worked
+out again by hand, ties, bars without volume, two files, broken inputs, the content
+hash, a second build that writes nothing); 6 on the command; 1 on the registry's check.
+The tests around the files touched pass (2,562). ruff, format and mypy are clean.
+
+**Worked out on B** (`look_ranks_plan.py`, sha256 `73568f7ca56d635c`; read-only, the
+branch's code laid over the image's; 10 seconds, 1,092 MiB; on B
+`~/rehearsals/ranks_plan_look_20261204T042201Z`). The build was asked for its plan: it
+works every rank out and writes nothing.
+
+| What | Count |
+|---|---|
+| Securities; bars read | 9,198; 14,098,892, the manifest's count |
+| Sessions | 2,607, 2016-01-04 to 2026-05-15 |
+| Rank days | 122, 2016-04-01 to 2026-05-01, one in each month |
+| Sessions in a window | 59 to 65 |
+| Ranks | 653,096; 4,859 to 6,209 on a day |
+| Securities with a rank on some day; on none | 9,037; 161 |
+| Rows with a bar on every session of the window | 642,560 (10,536 with fewer) |
+| Content hash | `29af2197...acb0b938`, the same when worked out a second time |
+
+*By another road.* Three rank days (2016-04-01, 2020-05-01, 2026-05-01) were worked out
+again with a pandas table and the window taken by the calendar: the same securities in
+the same order (4,941, 5,031 and 5,278 of them), the same middles to the last digit.
+The design look's counts on the days it showed are the build's on those days.
+
+*Who is at the top* (tickers only). 2016-04-01: AAPL, META, AMZN, EEM, MSFT, GOOGL.
+2026-05-01: NVDA, TSLA, MU, MSFT, SNDK, AMZN. Of the first 500 on the three days 429,
+400 and 355 are in the index file, and 96, 47 and 1 ended before the last day. `EEM` is
+a fund: who counts is step 2d's.
+
+**What it does not say.** Who counts on a bench (funds, foreign companies, shares with
+no owner known): every security with a rank is in the table. Nothing about the adjusted
+prices: the ranks read bars as traded. Nothing about any idea.
+
+**Next.** On the user's word: the commit and the PR. After the merge, on B: the plan,
+then the build, then a look that reads what was written. Then the design look of the
+adjusted pair (the entry above).

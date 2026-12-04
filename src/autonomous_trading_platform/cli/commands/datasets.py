@@ -301,6 +301,35 @@ def register(subparsers) -> None:
     securities.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     securities.set_defaults(func=handle_build_securities)
 
+    ranks = sub.add_parser(
+        "build-security-ranks",
+        help=(
+            "Rank every security of a securities version on each month's first session, "
+            "by its middle day's trading in dollars over the three calendar months "
+            "before. Asks nothing of anyone: it reads the bars build-securities stored. "
+            "Every rank is stored; who is on a bench is cut from them afterwards."
+        ),
+    )
+    ranks.add_argument(
+        "--securities",
+        required=True,
+        help="The securities to rank: a dataset version id (build-securities).",
+    )
+    ranks_mode = ranks.add_mutually_exclusive_group(required=True)
+    ranks_mode.add_argument(
+        "--plan",
+        action="store_true",
+        help="Work the ranks out and count them; write nothing.",
+    )
+    ranks_mode.add_argument(
+        "--enforce", action="store_true", help="Write the ranks and register the version."
+    )
+    ranks.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    ranks.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    ranks.set_defaults(func=handle_build_security_ranks)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -601,6 +630,43 @@ def handle_build_securities(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Securities not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_security_ranks(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.security_ranks_service import (
+        SecurityRanksService,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    print_header(f"Security ranks of {args.securities}")
+    try:
+        with session_scope() as session:
+            result = SecurityRanksService(session, base_path=args.data_root).build(
+                securities=args.securities,
+                now_utc=datetime.now(UTC),
+                plan_only=args.plan,
+                progress=say,
+            )
+    except ValueError as exc:
+        # The securities' files do not hold what their manifest says, or what was
+        # written does not read back: the build has removed its own folder.
+        print_error(f"Security ranks not built: {exc}")
+        return 1
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Security ranks not built: " + "; ".join(result.errors))
         return 1
     return 0
 
