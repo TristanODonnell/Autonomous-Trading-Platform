@@ -678,3 +678,36 @@ CORPORATE_ACTION_RECORDS_SCHEMA = pa.schema(
         pa.field("raw", pa.string(), nullable=False),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Security dividends (research): the dividend records sorted to securities
+# ---------------------------------------------------------------------------
+
+# One row per security and day. ``verdict`` is what the day is read as, in the words
+# of DIVIDEND_DATES_SCHEMA and one more: ``confirmed``, ``too_small`` and ``disagrees``
+# (a record under letters the security holds that day, by the test), ``price_only`` (a
+# step and no record), and ``another_security`` (a step up on a day a record under the
+# security's letters is another security's: carried falsely by the provider).
+# ``symbol`` is the letters the record is filed under (null for ``price_only``).
+# ``by_stretch`` says the security holds those letters that day by a stretch of the
+# sorting; false, it was only looked up under them and no security owns the day.
+# ``owner_id`` is set on ``another_security`` alone: the security that paid.
+# ``part``, ``allowance`` and ``close_before`` are of the security's own bars, as in
+# the dividend dates. ``cash`` is the amount the step agrees with where it agrees,
+# else the day's records added; ``records`` how many records the day holds.
+SECURITY_DIVIDENDS_SCHEMA = pa.schema(
+    [
+        pa.field("security_id", pa.int32(), nullable=False),
+        pa.field("session", pa.date32(), nullable=False),
+        pa.field("verdict", pa.string(), nullable=False),
+        pa.field("symbol", pa.string(), nullable=True),
+        pa.field("by_stretch", pa.bool_(), nullable=False),
+        pa.field("owner_id", pa.int32(), nullable=True),
+        pa.field("part", pa.float64(), nullable=False),
+        pa.field("allowance", pa.float64(), nullable=False),
+        pa.field("close_before", pa.float64(), nullable=False),
+        pa.field("cash", pa.float64(), nullable=True),
+        pa.field("records", pa.int32(), nullable=False),
+        pa.field("special", pa.bool_(), nullable=True),
+    ]
+)

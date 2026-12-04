@@ -371,6 +371,44 @@ def register(subparsers) -> None:
     records.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     records.set_defaults(func=handle_build_corporate_action_records)
 
+    sorted_records = sub.add_parser(
+        "build-security-dividends",
+        help=(
+            "Sort the cash-dividend records to the securities that paid them, and read "
+            "each security's dividend days from the sorting: confirmed, too small to "
+            "tell, disagreeing, a step with no record, and a step that is another "
+            "security's dividend carried falsely. Asks nothing of anyone: it reads the "
+            "records, the adjusted bars and the securities already stored."
+        ),
+    )
+    sorted_records.add_argument(
+        "--records",
+        required=True,
+        help="The records to sort: a dataset version id (build-corporate-action-records).",
+    )
+    sorted_records.add_argument(
+        "--adjusted",
+        required=True,
+        help=(
+            "The adjusted bars of the securities: a dataset version id (build-bar-lookups "
+            "with --securities). The securities are the ones it was pulled for."
+        ),
+    )
+    sorted_mode = sorted_records.add_mutually_exclusive_group(required=True)
+    sorted_mode.add_argument(
+        "--plan",
+        action="store_true",
+        help="Sort the records and count the rows; write nothing.",
+    )
+    sorted_mode.add_argument(
+        "--enforce", action="store_true", help="Write the rows and register the version."
+    )
+    sorted_records.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    sorted_records.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    sorted_records.set_defaults(func=handle_build_security_dividends)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -747,6 +785,44 @@ def handle_build_corporate_action_records(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status in ("refused", "failed"):
         print_error("Corporate action records not pulled: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_security_dividends(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.security_dividends_service import (
+        SecurityDividendsService,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    print_header(f"Security dividends of {args.records}")
+    try:
+        with session_scope() as session:
+            result = SecurityDividendsService(session, base_path=args.data_root).build(
+                records=args.records,
+                adjusted=args.adjusted,
+                now_utc=datetime.now(UTC),
+                plan_only=args.plan,
+                progress=say,
+            )
+    except ValueError as exc:
+        # A version's files do not hold what it was registered with, or what was
+        # written does not read back: the build has removed its own folder.
+        print_error(f"Security dividends not built: {exc}")
+        return 1
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Security dividends not built: " + "; ".join(result.errors))
         return 1
     return 0
 

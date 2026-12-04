@@ -88,6 +88,43 @@ COLUMNS = [
 ]
 
 
+def readable(close: Any, adjusted: Any) -> Any:
+    """Whether a bar's two closes can be read: both positive numbers, and the restated
+    one more than half a cent (less is not a price rounded to a cent)."""
+    with np.errstate(invalid="ignore"):
+        return np.isfinite(close) & np.isfinite(adjusted) & (close > 0) & (adjusted > HALF_CENT)
+
+
+def step_and_allowance(
+    close: Any, adjusted: Any, close_before: Any, adjusted_before: Any
+) -> tuple[Any, Any]:
+    """The part of the price a bar's ratio stepped by since the bar before it, and the
+    most rounding can leave there. The one arithmetic of a step: a ticker's history and
+    a security's bars are both read with it.
+
+    Each restated close is within half a cent of what it was rounded from. The ratio of
+    the two is furthest off when the one before was rounded up and this one down:
+    (1 + h / this one) / (1 - h / the one before) - 1. At usual prices that is half a
+    cent over each of the two; at a restated price under a dollar it is a little more.
+    """
+    factor = adjusted / close
+    factor_before = adjusted_before / close_before
+    part = 1.0 - factor_before / factor
+    furthest = (1.0 + HALF_CENT / adjusted) / (1.0 - HALF_CENT / adjusted_before) - 1.0
+    return part, ROUNDING_SLACK * furthest + 1e-9
+
+
+def agrees(part: Any, allowance: Any, expected: Any) -> Any:
+    """Whether a step is a record's amount: ``expected`` is the record's cash over the
+    close before."""
+    return np.abs(part - expected) <= allowance + AMOUNT_TOLERANCE * expected
+
+
+def tells(expected: Any, allowance: Any) -> Any:
+    """Whether a record's part of the price is large enough to be seen in a step."""
+    return expected > TELLS_FROM * allowance
+
+
 def price_steps(history: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     """Every row of a daily history that has a row of its ticker before it, with the part
     of the price its ratio stepped by, and how many rows were not read.
@@ -109,9 +146,7 @@ def price_steps(history: pd.DataFrame) -> tuple[pd.DataFrame, int]:
         }
     )
     close, adjusted = frame["close"].to_numpy(), frame["adjusted_close"].to_numpy()
-    with np.errstate(invalid="ignore"):
-        # A restated close of half a cent or less is not a price rounded to a cent.
-        read = np.isfinite(close) & np.isfinite(adjusted) & (close > 0) & (adjusted > HALF_CENT)
+    read = readable(close, adjusted)
     kept = frame[read].drop_duplicates(["symbol", "session"], keep="last")
     not_read = len(frame) - len(kept)
     ordered = kept.sort_values(["symbol", "session"], ignore_index=True)
@@ -121,17 +156,9 @@ def price_steps(history: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     ordered["session_before"] = by_name["session"].shift(1)
     ordered["session_after"] = by_name["session"].shift(-1)
     steps = ordered[ordered["close_before"].notna()].reset_index(drop=True)
-    factor = steps["adjusted_close"] / steps["close"]
-    factor_before = steps["adjusted_before"] / steps["close_before"]
-    steps["part"] = 1.0 - factor_before / factor
-    # Each restated close is within half a cent of what it was rounded from. The ratio of
-    # the two is furthest off when the one before was rounded up and this one down:
-    # (1 + h / this one) / (1 - h / the one before) - 1. At usual prices that is half a
-    # cent over each of the two; at a restated price under a dollar it is a little more.
-    furthest = (1.0 + HALF_CENT / steps["adjusted_close"]) / (
-        1.0 - HALF_CENT / steps["adjusted_before"]
-    ) - 1.0
-    steps["allowance"] = ROUNDING_SLACK * furthest + 1e-9
+    steps["part"], steps["allowance"] = step_and_allowance(
+        steps["close"], steps["adjusted_close"], steps["close_before"], steps["adjusted_before"]
+    )
     return steps, not_read
 
 
@@ -162,8 +189,8 @@ def read_dividend_dates(
     has = rows["cash"].notna().to_numpy()
     other = rows["other"].notna().to_numpy()
     expected = np.where(has, rows["cash"].to_numpy() / rows["close_before"].to_numpy(), 0.0)
-    within = np.abs(part - expected) <= allowance + AMOUNT_TOLERANCE * expected
-    tells = expected > TELLS_FROM * allowance
+    within = agrees(part, allowance, expected)
+    told = tells(expected, allowance)
     split_like = (part >= LARGEST_DIVIDEND_STEP) | (
         part <= 1.0 - 1.0 / (1.0 - LARGEST_DIVIDEND_STEP)
     )
@@ -172,8 +199,8 @@ def read_dividend_dates(
 
     verdict = np.full(len(rows), "", dtype=object)
     judged = has & ~other
-    verdict[judged & within & tells] = CONFIRMED
-    verdict[judged & within & ~tells] = TOO_SMALL
+    verdict[judged & within & told] = CONFIRMED
+    verdict[judged & within & ~told] = TOO_SMALL
     verdict[judged & ~within] = DISAGREES
     verdict[loose & ~other & ~split_like & (part > 0)] = PRICE_ONLY
     rows["verdict"] = verdict
