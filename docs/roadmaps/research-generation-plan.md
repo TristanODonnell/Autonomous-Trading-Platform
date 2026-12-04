@@ -310,9 +310,9 @@ own (piece 2, four steps). The readers of a history stay as they are.
 | 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when its bars are the company's. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | 🟡 designed 2026-12-03 from three read-only looks on B ("Piece 2, the design look", below); built in four steps (three at first; the last was split in two on 2026-12-04) |
 | 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | 🟢 done 2026-12-03 (PR #229): `bar_lookups_20261203T215643Z_5a0c5208` on B. 36,465 lookups in 3,441 requests, none failed; 25,374 lookups returned bars (10,138 tickers); 43.3 million bars; 38 minutes |
 | 2b | The securities: each lookup cut where trading stops, kept when it is the company's, and one security under two names made one | A table of securities on B; the 734 tickers of the present history found in it with the same bars | 🟢 done 2026-12-04 UTC (PR #230): `securities_20261204T022552Z_5cc69d52` on B. 9,198 securities of 14.1 million bars; the plan 47 seconds, the build 81. The stored files read again and held against their manifest, no fault; 725 of the 734 tickers found in them with every traded bar ("Step 2b, the securities: done on B", below) |
-| 2c | The ranks and the adjusted bars, for every security: its rank by a day's trading on each month's first session, and its bars with prices adjusted for splits and dividends | The ranks and the adjusted bars on B; the present history's tickers found with the same adjusted closes | 🟡 design look done 2026-12-04 UTC, read-only: the ranks agree with the S&P 500 (490 or more of its members in the top 1,000 on every day shown) and the adjusted closes with the present history (100 of 100 sampled securities) ("Step 2c, the design look", below). Built in three parts (two at first: the making was split on 2026-12-04, the ranks first). **The first, the pull of adjusted bars, done on B 2026-12-04** (PR #231): `bar_lookups_20261204T035219Z_7961e7ed`, 9,029 lookups in 1,533 requests, none failed, 14.5 million bars, 13 minutes; the stored files read again with no fault. **The second, the ranks, done on B 2026-12-04** (PR #232): `security_ranks_20261204T051200Z_26b51208`, 122 rank days, 653,096 ranks, 12 seconds, the content hash the read-only try's, read back with no fault in what it holds. The read-back found the file's rows out of rank order (the shared writer does not keep a large table's order); the ranks' reader now puts them in order, on `research/wider-bench-ranks-on-b` ("the ranks on B", below). **The third, the adjusted pair beside the bars as traded, is to build, and is more than a laying beside:** asked under a ticker, the provider's adjusted prices carry the dividends of every company that used those letters (the fault the dividend dates met on 2026-12-01; seen here in 28 pairs of securities), so the making has to tell a security's own steps from another's. **Its design look is done 2026-12-04**, read-only ("the design look of the adjusted pair", below): a false step is the paying company's own ratio, and taking it out fits a second opinion on all 70 steps checked; but the 28 pairs our data sees are a floor (two more found by eye), so the making needs the dividend records to tell whose a step is. The user chose the records first (2026-12-04): the pull of the dividend records moves up from piece 3, before this third part. The finish line's "same adjusted closes" holds for 716 of 732 tickers; the other 16 are explained one by one ("Step 2c, what the adjusted prices hold", below) |
+| 2c | The ranks and the adjusted bars, for every security: its rank by a day's trading on each month's first session, and its bars with prices adjusted for splits and dividends | The ranks and the adjusted bars on B; the present history's tickers found with the same adjusted closes | 🟡 design look done 2026-12-04 UTC, read-only: the ranks agree with the S&P 500 (490 or more of its members in the top 1,000 on every day shown) and the adjusted closes with the present history (100 of 100 sampled securities) ("Step 2c, the design look", below). Built in three parts (two at first: the making was split on 2026-12-04, the ranks first). **The first, the pull of adjusted bars, done on B 2026-12-04** (PR #231): `bar_lookups_20261204T035219Z_7961e7ed`, 9,029 lookups in 1,533 requests, none failed, 14.5 million bars, 13 minutes; the stored files read again with no fault. **The second, the ranks, done on B 2026-12-04** (PR #232): `security_ranks_20261204T051200Z_26b51208`, 122 rank days, 653,096 ranks, 12 seconds, the content hash the read-only try's, read back with no fault in what it holds. The read-back found the file's rows out of rank order (the shared writer does not keep a large table's order); the ranks' reader now puts them in order (PR #233, merged 2026-12-04; read back on B with the deployed code alone, no fault: the ranks are closed) ("the ranks on B", below). **The third, the adjusted pair beside the bars as traded, is to build, and is more than a laying beside:** asked under a ticker, the provider's adjusted prices carry the dividends of every company that used those letters (the fault the dividend dates met on 2026-12-01; seen here in 28 pairs of securities), so the making has to tell a security's own steps from another's. **Its design look is done 2026-12-04**, read-only ("the design look of the adjusted pair", below): a false step is the paying company's own ratio, and taking it out fits a second opinion on all 70 steps checked; but the 28 pairs our data sees are a floor (two more found by eye), so the making needs the dividend records to tell whose a step is. The user chose the records first (2026-12-04): the pull of the dividend records moves up from piece 3, before this third part (row 3: designed and built). The finish line's "same adjusted closes" holds for 716 of 732 tickers; the other 16 are explained one by one ("Step 2c, what the adjusted prices hold", below) |
 | 2d | A bench the tests read: for a rule (the top N, who counts), a daily history of the kind they read and its members by date. Split off 2c on 2026-12-04 | A test lays out its panel on a bench with no change to the test | ⚪ who counts is chosen here, with the user |
-| 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | ⚪ **its first part, the pull of the dividend records, is moved up before step 2c's third part (the user's choice, 2026-12-04, "Dividend records first")**: a record tells whose a step in the adjusted prices is, and one sorting of records to securities gives both the adjusted pair and the dividend dates. Next: its design look ("the design look of the adjusted pair", below) |
+| 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | 🟡 **its first part, the pull of the dividend records, is moved up before step 2c's third part (the user's choice, 2026-12-04, "Dividend records first")**: a record tells whose a step in the adjusted prices is, and one sorting of records to securities gives both the adjusted pair and the dividend dates. **Its design look is done 2026-12-04**, read-only, four looks on B ("the dividend records: the design look", below): asked by date with no ticker named the provider returns every record (a month in about a second); a record's cash over a security's own close tells whose a dividend is in every known case of shared letters; the provider matches a window by the day it processed a record, days to weeks after a dividend's ex-date, so a pull that stops at the window's last day lacks about half the dividends of its last four weeks, nearly all of the last week's (the cause of the loose end of 2026-12-01). **The pull is built 2026-12-04** on `research/wider-bench-dividend-records`: `atp datasets build-corporate-action-records` stores every kind of record as it came, 51 tests ("the dividend records: the pull, built", below). To do: the pull on B after the merge, asking 90 days past the window's last day (the user's choice, 2026-12-04, "90 days further"), then the sorting of records to securities |
 | 4 | What a run of the dividend month and of the earnings month could see on the names never read (S&P 500 members left out), then a card each, the user's, before any result | The two reaches | ⚪ |
 
 *The look (2026-12-02 and 03 UTC, read-only).* Section 5, "The wider bench: where the
@@ -573,8 +573,10 @@ read-only try gave. A look read it back: the registry's row, the file's checksum
 count, the content hash, the ranks worked out again and two days by another road all
 agree. One thing did not: the file holds its rows out of rank order. The shared writer
 lays a large table down in batches on several threads and does not keep their order;
-every row is there. The ranks' reader now returns them in rank day then rank order (on
-`research/wider-bench-ranks-on-b`, two new tests); the version on B needs no rebuild.
+every row is there. The ranks' reader now returns them in rank day then rank order (PR
+#233, two new tests); the version on B needs no rebuild. Merged and on B on 2026-12-04
+(`fd2069a79`); the look run again with the deployed code alone shows no fault. The
+ranks are closed.
 Section 5, "The wider bench, step 2c: the ranks on B, and the order a file holds".
 
 *Step 2c, the adjusted pair: the design look (2026-12-04 UTC).* Read-only. Asked under
@@ -587,6 +589,36 @@ alone cannot count them. So the making needs the dividend records: whose cash ov
 whose price a step is. That moves a part of piece 3 before the adjusted pair: the
 user chose so on 2026-12-04 ("Dividend records first"). Section 5, "The wider bench, step 2c: the design look of the
 adjusted pair".
+
+*The dividend records, moved up from piece 3: the design look (2026-12-04 UTC).*
+Read-only, four looks on B, about 80 requests of the provider. Asked by date with no
+ticker named, the provider returns every record of a month in about a second (3,054 in
+March 2019), the same records as when a ticker is named; so no list of tickers is
+needed, and none we have would be whole. The rule holds on every known case of shared
+letters: a dividend's cash over a security's own close of the day before is that
+security's step when the dividend is its own (in 10 of 13 sets of letters the paying
+security fits on every date, in 2 on all but one or two, and 1 pays too little to
+tell; the security that carries the letters falsely has a step of another size). The provider's records of changes of name are thin before 2020 and cannot be
+the rule. And the cause of a loose end of 2026-12-01 is found: the provider matches a
+window by the day it processed a record, which since about 2020 is days to weeks
+after a dividend's ex-date, so a pull that stops at the window's last day lacks about
+half the dividends of its last four weeks, nearly all of the last week's. Section 5, "The wider bench, the dividend records:
+the design look".
+
+*The dividend records: the pull, built (2026-12-04 UTC).* New:
+`atp datasets build-corporate-action-records --securities <version>`. It asks the
+window of a securities version a month at a time with no ticker named, keeps every kind
+of record once and by its own day, and stores it as it came beside the few values read
+out of it. `--days-after N` also asks for what the provider processed up to N days
+past the window's last day and drops, before anything is stored, whatever has a day
+after it; the default is none, and for the pull on B the user chose 90 (2026-12-04).
+A request not answered is made again after 5, 20 and 60
+seconds; if it is still not answered nothing is written. 51 new tests; twelve
+deliberate breaks of the code each turn a test red. Tried on B read-only with the
+branch's code: the plan is 125 months, and three real months (10,291 records) read
+with none unreadable. Built on `research/wider-bench-dividend-records`. It decides
+nothing about whose a record is: that is the sorting, the next piece. Section 5, "The
+wider bench, the dividend records: the pull, built".
 
 *Decided, mine, each said to the user in a line.* The wider set is "the N most traded
 companies on each date", worked out from the bars: no index is copied, so no licence is
@@ -11351,8 +11383,14 @@ hold, every other line as before.
 prices, nothing about any idea. The shared writer is as it was: a new table whose
 reader leans on the file's order has to sort on reading, as this one does now.
 
-**Next.** On the user's word: the commit and the PR of the mend. The design look of the
-adjusted pair is the next entry.
+**Afterwards (2026-12-04).** The mend merged as PR #233 (`fd2069a79`, 18:43 UTC), with
+a cap on OpenTelemetry that CI needed through no change of ours (direction page, log).
+The merge fell inside the deploy freeze: Box B took it (18:48 UTC); Box A stays on
+`33fcaecf0` until the next deploy outside the freeze, and nothing of the PR is needed
+there. The scratch copy of the code on B was removed and the look run again with the
+deployed code alone (`~/rehearsals/ranks_written_deployed_look_20261204T185026Z`, 11
+seconds, `ranks_written_deployed_look_out.txt`): every check true. The ranks are
+closed. The design look of the adjusted pair is the next entry.
 
 ### The wider bench, step 2c: the design look of the adjusted pair (2026-12-04 UTC)
 
@@ -11482,3 +11520,258 @@ how many requests), then its build, as its own piece with its own design questio
 Then the adjusted pair and the dates from one sorting. Step 2d (a bench the tests
 read; who counts is the user's) needs the ranks, which are done, and the adjusted
 pair for its prices.
+
+### The wider bench, the dividend records: the design look (2026-12-04 UTC)
+
+**Where this stands.** Same goal (a first strategy that survives an honest test), same
+bench. The design look of the adjusted pair ended on this: the bars cannot say whose a
+step is, the dividend records can, and the user moved their pull up from piece 3
+("Dividend records first"). This look asks two things: how to pull the records of some
+nine thousand securities, and whether a record can do the job. Read-only: four looks on
+B, about 80 requests of the provider (my count, at a thousand records to a request),
+nothing written. Nothing here is a result about any idea.
+
+**Words.** A *record* is one event the provider files under a ticker: a cash dividend,
+a split, a merger, a change of name. Its *ex-date* is the first day the share trades
+without the dividend; its *process date* is the day the provider processed it. The
+*letters* are a ticker as a label: one company after another uses the same ones.
+
+**The looks.** Each prints counts, tickers, days and field names: no price, no cash
+amount, no return.
+
+| Look | Script (sha256) | Code | Time, memory | On B |
+|---|---|---|---|---|
+| 19 | `look_dividend_records.py` (`9cf4fd2c76bbec4d`) | deployed (`fd2069a79`) | 11 s, 303 MiB | `~/rehearsals/dividend_records_look_20261204T185811Z` |
+| 20 | `look_record_dates.py` (`18e46dd7ba141f5a`) | deployed | 4 s, 45 MiB | `~/rehearsals/record_dates_look_20261204T190456Z` |
+| 21 | `look_record_end_hole.py` (`1c4c52d6844a11e3`) | deployed | 7 s, 243 MiB | `~/rehearsals/record_end_hole_look_20261204T190736Z` |
+| 22 | `look_records_pull_dry.py` (`3aafc34f19f13bc4`) | the branch's, laid over read-only | 4 s, 238 MiB | `~/rehearsals/records_pull_dry_look_20261204T201823Z` |
+
+Look 21 was run twice: the first stopped on a slip of its own (it read a row of the
+registry after its session had closed) before anything was asked.
+
+**1. Asked by date, with no ticker named, the provider returns every record.** March
+2019: 3,054 records in one second and 4 requests (3,030 cash dividends under 3,027
+tickers, 18 reverse splits, 4 forward splits, 2 stock dividends). The records of 13
+tickers in that month are the same asked by date and asked by ticker (3 and 3). The
+window of the securities is 125 months (2016-01-04 to 2026-05-15).
+
+Asked by ticker, as the build for the 500 does (50 to a request), it would be 177
+requests for the 8,833 tickers that give a security its bars and 304 for the 15,170
+our data names at all, and it would still miss a company's dividends under any ticker
+our data does not name. Asked by date nothing has to be known. The price: records of
+tickers outside the bench come too. Of that month's 3,027 tickers 911 give a security
+its bars, 56 are in the company list only and 2,060 are in neither (funds and other
+paper, my reading; not checked). They are a few megabytes and are stored.
+
+**2. The provider's changes of name cannot be the rule.** Asked for the whole window
+with no ticker named: 3,422 records, but by year 2017: 2, 2018: 2, 2019: 53, 2020:
+304, 2021: 576, 2022: 399, 2023: 500, 2024: 700, 2025: 670, 2026: 216. Thin before
+2020. For the 13 tickers they say HCP > PEAK (2019-11-06), BBT > TFC (2019-12-09), RBC
+> RRX (2021-10-05), ROLL > RBC (2022-09-26), ABC > COR (2023-08-30), PEAK > DOC
+(2024-03-04) and BHLB > BBT (2025-09-02). That agrees with what the last look read by
+eye (RBC, BBT), and it does not hold ESV > VAL or DWDP > DD. A help, not a rule.
+
+**3. The rule that tells whose a dividend is.** A cash dividend's amount over a
+security's own close of the day before equals that security's step on the ex-date when
+the dividend is its own (the test the dividend dates of the 500 already use). Held
+against the 14 securities that have bars under the 13 tickers, with an allowance for
+the rounding of the adjusted closes:
+
+| Letters | Records | The paying security | Carried falsely |
+|---|---|---|---|
+| RBC | 21 (2016-03 to 2021-03) | #7036 RRX: fits 21 of 21 | #7037 RBC: 21 steps, none fits |
+| RRX | 21 (2021-07 on) | #7036 RRX: fits 20, 1 of another size (not looked into) | |
+| BBT | 19 | #1047 TFC: fits 16 (to 2019-11), 1 of another size, 1 too small; #1048 BBT: fits 2 (from 2025-11) | #1048 BBT: 16 of another size, 1 too small |
+| TFC | 25 | #1047 TFC: fits 25 of 25 | |
+| COR | 34 | #2172 COR: fits 24 of 24 (to 2021-12-01); #39 COR: its own after | #39 COR: 21 of another size |
+| ABC | 31 | #39 COR: fits 31 of 31 | |
+| DOC | 50 | #2715 DOC: fits 33 of 33 (to 2024-01); #2716 DOC: fits 17 (from 2024-05) | #2716 DOC: 33 of another size |
+| HCP | 16 | #2716 DOC: fits 16 of 16 | |
+| PEAK | 19 | #2716 DOC: fits 19 of 19 | |
+| DD | 34 | #2560 DD: fits 7 of 7 (to 2017-07); #2561 DD: fits 27 (from 2019-07) | #2561 DD: 7 of another size |
+| DWDP | 7 | #2561 DD: fits 7 of 7 | |
+| VAL | 6 | #8611 VAL: fits 6 of 6 | #3150 VAL: 6 of another size |
+| ESV | 13 | #3150 VAL: all 13 too small to tell | |
+
+So it sorts every known case, the two the pairs could not see among them: all 21
+steps #7037 RBC has on those days are another company's, and 16 of #1048 BBT's.
+Three limits, each seen here:
+
+- *A record can fit two securities.* #39 COR fits 13 of the 34 records under COR, and
+  only 10 of them are after the earlier holder's last bar: at least 3 of the earlier
+  holder's dividends are, by chance, the same share of the later holder's price.
+- *A record can fit a security that never had the letters.* Unrelated securities with
+  the same ex-date fit 1 to 4 records here and there (#1047 TFC fits 3 of COR's).
+- *A small dividend tells nothing.* ESV's 13 are a cent a share.
+
+So the sorting is by stretches of the letters, not record by record, and only among
+the securities that were looked up under that ticker: one security owns the letters
+from a day to a day, and the many records of a stretch outvote a chance fit. That is
+the next piece's design, with its own look.
+
+One loose end closes: the two days the adjusted pair's repair left for #2716 against
+PEAK (2019-08-02, 2019-11-01) are dividends filed under both HCP and PEAK (HCP's
+records run to 2019-11-01, PEAK's start on 2019-08-02).
+
+**4. The provider matches a window by the day it processed a record.** In four
+windows asked with no ticker named, every record's process date is inside the window.
+The ex-dates are not:
+
+| Window asked | Cash dividends | Ex-date before the window | Processed on the ex-date |
+|---|---|---|---|
+| 2016-01-04 to 2016-01-31 | 1,062 | 0 | 1,062 |
+| 2019-03 | 3,030 | 8 | 2,798 |
+| 2023-06 | 4,434 | 1,431 | 3 |
+| 2026-05-01 to 2026-05-15 | 1,997 | 788 | 21 |
+
+Old records were processed on their ex-date; since about 2020 the process date trails
+it. For tickers that give a security its bars, the share of a month's dividends
+processed within so many days of the ex-date:
+
+| Ex-date in | Records | 5 days | 10 | 20 | 30 | 45 | 60 | Longest |
+|---|---|---|---|---|---|---|---|---|
+| 2025-10 | 482 | 7% | 20% | 78% | 93% | 99% | 99% | 222 days |
+| 2025-11 | 879 | 5% | 22% | 77% | 93% | 99% | 100% | 161 |
+| 2025-12 | 1,130 | 11% | 23% | 79% | 93% | 98% | 98% | 133 |
+| 2026-01 | 420 | 8% | 25% | 78% | 94% | 99% | 100% | 56 |
+| 2026-02 | 789 | 8% | 24% | 80% | 93% | 99% | 100% | 63 |
+
+(Over every ticker, funds among them, about half are processed within 5 days.) Now
+and then a record is processed a day before its day: 0 to 2 of a month's here.
+
+Inside the window that costs nothing: a later month's request returns the record, and
+it is kept by its own day. At the window's end it does. With the later months in hand,
+what a pull that stops on a last day would have missed (tickers of a security):
+
+| Ex-date, days before the last day | Last day 2025-12-31: records | Processed after it | Last day 2026-02-13: records | Processed after it |
+|---|---|---|---|---|
+| 0 to 6 | 298 | 272 | 240 | 231 |
+| 7 to 13 | 155 | 58 | 136 | 79 |
+| 14 to 29 | 537 | 133 | 254 | 56 |
+| 30 to 59 | 1,019 | 21 | 686 | 18 |
+| All | 2,009 | 484 | 1,316 | 384 |
+| Back by asking 30 days on | | 454 | | 366 |
+| 60 days on | | 467 | | 380 |
+| 90 days on | | 478 | | 384 |
+
+**This is the loose end of 2026-12-01, with its cause.** The dividend dates of the 500
+came back without records in the window's last weeks ("a window matched on a later
+date of the record than its ex-date (which date: not checked)"). The date is the
+process date. The stored table (`dividend_dates_20261201T070040Z_a9b6ea54`, 20,143
+rows) shows it by month, confirmed and price only: 2026-03: 214 and 12; 2026-04: 67
+and 14; 2026-05: 13 and 82; the nine months before, 6 to 17 price only. Those dates
+are right and were kept (a price-only step counts as a dividend date); what they lack
+is the amount and the special mark. Nothing of the dividend month is reopened.
+
+For the 500 the price caught what the records missed. On the wider bench the adjusted
+price is the thing in doubt, so the records of the last weeks matter more there. The
+remedy proposed on 2026-12-01 stands: ask for records processed after the window's
+last day and keep a record by its ex-date. It asks for what the provider filed in the
+holdout's weeks, and whatever has a day in the holdout is dropped before anything is
+stored. **Whether the pull does so, and how far (60 days brings back 380 of 384 and
+467 of 484; 90 days 384 and 478), is the user's choice**, as it was on 2026-12-01.
+**The user chose 90 days (2026-12-04, "90 days further").**
+
+**5. What a record holds.** A kind and an id name one record: no id came twice in a
+window, within a kind or across kinds, and none was missing.
+
+| Kind | Its day | Its ticker | Other fields |
+|---|---|---|---|
+| `cash_dividends` | `ex_date` | `symbol` | `rate` (dollars a share), `special`, `foreign`, `process_date`; `payable_date`, `record_date`, `cusip` on newer records |
+| `forward_splits`, `reverse_splits` | `ex_date` | `symbol` | `old_rate`, `new_rate` |
+| `stock_dividends` | `ex_date` | `symbol` | `rate` (shares, not dollars) |
+| `spin_offs` | `ex_date` | `source_symbol` | `new_symbol`, `source_rate`, `new_rate` |
+| `cash_mergers`, `stock_mergers`, `stock_and_cash_mergers` | `effective_date` | `acquiree_symbol` | `acquirer_symbol`, rates |
+| `unit_splits` | `effective_date` | `old_symbol` | `new_symbol`, `alternate_symbol`, rates |
+| `name_changes` | `process_date` (it has no other) | `old_symbol` | `new_symbol`, the two cusips |
+| `redemptions`, `rights_distributions`, `partial_calls`, `reorganizations`, `worthless_removals` | an ex-date where they have one, else the process date | `symbol` on a redemption; the others' fields were not listed | a few a month; stored whole |
+
+**6. The new code on the real records** (look 22, the branch's code, nothing
+written). The plan for `securities_20261204T022552Z_5cc69d52`: 125 months; with 90
+days after, 128 months through 2026-08-13. A dry ask of 2023-05 to 2023-07: 10,291
+records, none unreadable, none twice, every one with a ticker, each kind's day read
+from the field in the table above; 3,733 of them came back in a later month than
+their day's. Four of their twelve kinds have no name in the platform's own parser
+(`redemptions`, `rights_distributions`, `stock_and_cash_mergers`, `unit_splits`) and
+are stored all the same. Four seconds for three months: the whole pull is two to
+three minutes and some 400,000 records (my arithmetic).
+
+**What it does not say.** Whose any record is beyond the 13 tickers: the sorting is
+not designed in detail and not built. Why one of RRX's own 21 dividends does not fit.
+What the 2,060 tickers outside our data are. Whether the provider amends old records
+(a second pull would show it). Nothing about any idea.
+
+**Next.** The pull's build is the next entry. Then the merge, which is the user's, and
+the pull on B.
+
+### The wider bench, the dividend records: the pull, built (2026-12-04 UTC)
+
+**Where this stands.** The first part of piece 3, moved up by the user: every
+corporate-action record of the bench's window, on disk as a versioned dataset, so
+that the adjusted pair and the dividend dates can both be made from one sorting.
+Built and tested on the laptop, on `research/wider-bench-dividend-records`. Nothing
+is pulled on B yet: a write there waits for merged, deployed code.
+
+**New, existing, untouched.**
+
+- *New:* the command `atp datasets build-corporate-action-records`; the dataset
+  `corporate_action_records` (one file a version, 12 columns, schema 1.0.0); its
+  service, its reader, its contract, and a small module that turns one of the
+  provider's items into one row.
+- *Existing, used as it is:* the platform's client for the provider's records, the
+  shared writer, the registry of dataset versions, the securities' loader.
+- *Untouched:* the dividend dates of the 500 and their build; the `corporate_actions`
+  dataset of the actions the platform applies to what it trades (another key, another
+  folder); the client itself; everything Box A runs.
+- *Size:* four new source files (about 700 lines), five files that list datasets
+  touched by a few lines each, 51 tests.
+
+**What it does**, each choice in a line, with the road not taken:
+
+1. *Asks by date, with no ticker named, a calendar month at a time, every kind.* Not
+   by ticker: that needs a whole list of tickers, and none we have is whole (the look,
+   1).
+2. *Keeps a record by its own day*: its ex-date; a merger's effective date; a change
+   of name has only its process date. The column `day_field` says which. A record
+   whose day is outside the window is dropped and counted. Not by the month it came
+   back in: a third of the newer records come back in a later month (the look, 4).
+3. *Stores every record once* (a kind and an id name it) *and as it came*: the whole
+   item as text, its keys in order, beside the few values read out of it (ticker, day,
+   process date, cash, the two rates of a split, the special mark, the second ticker).
+   Not parsed through the platform's `CorporateAction`: that drops the kinds it has
+   no name for and the fields it does not read.
+4. *`--days-after N`* also asks for what the provider processed up to N days after the
+   window's last day; whatever comes back with a day after the last is dropped before
+   anything is stored, and only counted. The default is 0. For the pull on B the user
+   chose 90 (2026-12-04, "90 days further"; the look, 4).
+5. *All or nothing.* A request not answered is made again after 5, 20 and 60 seconds
+   (the waits grow so that a limit on requests a minute has passed); still not
+   answered, the result is `failed`, names the month, and nothing is written. Not
+   saved part-way: the pull is two to three minutes.
+6. *Written whole, read back from disk, then registered*, as the ranks are. The
+   reader returns the rows in day, kind, then id order whatever order the file holds
+   (the lesson of the ranks). The registry's row names the securities version, the
+   window, the days after, and the counts.
+7. *The same records are not written twice*: a second pull whose content hash is the
+   newest version's writes nothing (`up_to_date`). A record the provider amended
+   makes a new version, and what was made from the old one still names it by id.
+8. *A worker reset keeps a version*: hundreds of requests, and a record can be
+   amended.
+9. *It decides nothing about whose a record is.* That is the sorting.
+
+**How it is tested.** 51 new tests: 18 on reading one item (each kind, an item with no
+id or no day, a value that is not a number), 24 on the pull (what is stored and what
+is left out and counted, the days after, the holdout, a plan, a second pull, an
+amended record, a request answered on a later try, a month never answered, the
+registry's row, a failed read-back, the order a file holds, a table of 150,000 rows),
+8 on the command, 1 on the registry's rule. The stand-in for the provider answers as
+the provider does: by the day a record was processed. Twelve deliberate breaks of the
+code, each made in memory with the repo's files untouched, each turn a test red. The
+neighbouring suites pass (517 tests). On B, read-only: the look, 6.
+
+**What it does not do.** No pull on B yet. No sorting of records to securities. The
+client holds one month's pages in memory at a time (some thousands of records).
+
+**Next.** Committed and pushed on the user's word (2026-12-04, "Commit and push"); the
+merge is the user's. After it, on B: the plan, then the pull with `--days-after 90`,
+then a look that reads it back. Then the design look of the sorting.
