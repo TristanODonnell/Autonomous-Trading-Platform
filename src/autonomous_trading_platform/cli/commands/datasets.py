@@ -409,6 +409,40 @@ def register(subparsers) -> None:
     sorted_records.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     sorted_records.set_defaults(func=handle_build_security_dividends)
 
+    pair = sub.add_parser(
+        "build-security-adjusted-bars",
+        help=(
+            "Lay an adjusted close and an adjusted volume beside each security's bar as "
+            "traded: the provider's adjusted closes with the steps taken out that are "
+            "another security's dividend, the answers of two lookups on one footing, and "
+            "a volume restated for the splits kept. Asks nothing of anyone: it reads the "
+            "security dividends, and the adjusted bars and the securities they were "
+            "sorted on."
+        ),
+    )
+    pair.add_argument(
+        "--dividends",
+        required=True,
+        help=(
+            "The security dividends: a dataset version id (build-security-dividends). "
+            "The adjusted bars and the securities are the ones it was sorted on."
+        ),
+    )
+    pair_mode = pair.add_mutually_exclusive_group(required=True)
+    pair_mode.add_argument(
+        "--plan",
+        action="store_true",
+        help="Work the rows out and count them; write nothing.",
+    )
+    pair_mode.add_argument(
+        "--enforce", action="store_true", help="Write the rows and register the version."
+    )
+    pair.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    pair.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    pair.set_defaults(func=handle_build_security_adjusted_bars)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -823,6 +857,43 @@ def handle_build_security_dividends(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Security dividends not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_security_adjusted_bars(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.security_adjusted_bars_service import (
+        SecurityAdjustedBarsService,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    print_header(f"Security adjusted bars of {args.dividends}")
+    try:
+        with session_scope() as session:
+            result = SecurityAdjustedBarsService(session, base_path=args.data_root).build(
+                dividends=args.dividends,
+                now_utc=datetime.now(UTC),
+                plan_only=args.plan,
+                progress=say,
+            )
+    except ValueError as exc:
+        # A version's files do not hold what it was registered with, or what was
+        # written does not read back: the build has removed its own folder.
+        print_error(f"Security adjusted bars not built: {exc}")
+        return 1
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Security adjusted bars not built: " + "; ".join(result.errors))
         return 1
     return 0
 

@@ -25,6 +25,7 @@ from .schemas import (
     REGIME_ANALYSIS_METRICS_SCHEMA,
     REGIME_TRANSITION_SUMMARY_SCHEMA,
     SECURITIES_SCHEMA,
+    SECURITY_ADJUSTED_BARS_SCHEMA,
     SECURITY_DIVIDENDS_SCHEMA,
     SECURITY_RANKS_SCHEMA,
     SIMULATION_EQUITY_CURVE_SCHEMA,
@@ -386,5 +387,16 @@ SECURITY_DIVIDENDS_DATASET = ParquetDataset(
     schema=SECURITY_DIVIDENDS_SCHEMA,
     schema_version="1.0.0",
     root_parts=("security_dividends",),
+    partition_cols=(),
+)
+
+# As many rows as the securities it is made of (some tens of millions), a part for each
+# of their parts and whole securities in each: written in named parts (``staged.py``)
+# with a short plan beside them, and read a part at a time.
+SECURITY_ADJUSTED_BARS_DATASET = ParquetDataset(
+    dataset_key="security_adjusted_bars",
+    schema=SECURITY_ADJUSTED_BARS_SCHEMA,
+    schema_version="1.0.0",
+    root_parts=("security_adjusted_bars",),
     partition_cols=(),
 )
