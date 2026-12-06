@@ -83,6 +83,7 @@ from autonomous_trading_platform.research.event_test.dividend_dates import LARGE
 from autonomous_trading_platform.research.event_test.security_dividends import (
     ANOTHER_SECURITY,
     DAY_BITS,
+    owner_steps,
 )
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
 from autonomous_trading_platform.runtime.services.dataset_registration_service import (
@@ -325,20 +326,19 @@ class SecurityAdjustedBarsService:
             raise ValueError(
                 f"security dividends {held.dividends}: two rows of one security and day"
             )
+        # The owner's own step of that day: its row, unless that too is another's.
+        owner_parts, owner_allowances = owner_steps(ids, days, parts, allowances, owners, false)
         false_steps: dict[int, list[FalseStep]] = {}
         for at in np.flatnonzero(false).tolist():
-            wanted = (int(owners[at]) << DAY_BITS) | int(days[at])
-            theirs = int(np.searchsorted(keys, wanted))
-            # The owner's own step of that day: its row, unless that too is another's.
-            has = theirs < len(keys) and keys[theirs] == wanted and not bool(false[theirs])
+            has = bool(np.isfinite(owner_parts[at]))
             false_steps.setdefault(int(ids[at]), []).append(
                 FalseStep(
                     security=int(ids[at]),
                     day=int(days[at]),
                     part=float(parts[at]),
                     allowance=float(allowances[at]),
-                    owner_part=float(parts[theirs]) if has else None,
-                    owner_allowance=float(allowances[theirs]) if has else None,
+                    owner_part=float(owner_parts[at]) if has else None,
+                    owner_allowance=float(owner_allowances[at]) if has else None,
                 )
             )
         say(

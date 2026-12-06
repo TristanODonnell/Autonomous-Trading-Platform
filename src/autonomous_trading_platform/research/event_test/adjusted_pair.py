@@ -57,7 +57,10 @@ from autonomous_trading_platform.research.event_test.dividend_dates import (
     readable,
     step_and_allowance,
 )
-from autonomous_trading_platform.research.event_test.security_dividends import DAY_BITS
+from autonomous_trading_platform.research.event_test.security_dividends import (
+    DAY_BITS,
+    leaves_a_step,
+)
 
 # A step is big when the factor grows or shrinks by this much (a quarter up, a fifth
 # down: one is the other turned over).
@@ -201,8 +204,9 @@ def adjusted_pair(
         if (
             step.owner_part is not None
             and step.owner_allowance is not None
-            and 0.0 < step.owner_part < step.part
-            and step.part - step.owner_part > step.allowance + step.owner_allowance
+            and bool(
+                leaves_a_step(step.part, step.allowance, step.owner_part, step.owner_allowance)
+            )
         ):
             # A dividend of its own the same day: the owner's ratio is out, the rest stays.
             ratio = 1.0 - step.owner_part
