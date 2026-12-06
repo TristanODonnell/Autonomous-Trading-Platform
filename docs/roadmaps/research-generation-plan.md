@@ -310,9 +310,9 @@ own (piece 2, four steps). The readers of a history stay as they are.
 | 2 | The wider daily history: bars for every listed ticker, looked up as of a day it filed; a ticker is kept when its bars are the company's. Who is in on a date: the N most traded | The history on B; a known list of dead companies found in it | 🟡 designed 2026-12-03 from three read-only looks on B ("Piece 2, the design look", below); built in four steps (three at first; the last was split in two on 2026-12-04) |
 | 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | 🟢 done 2026-12-03 (PR #229): `bar_lookups_20261203T215643Z_5a0c5208` on B. 36,465 lookups in 3,441 requests, none failed; 25,374 lookups returned bars (10,138 tickers); 43.3 million bars; 38 minutes |
 | 2b | The securities: each lookup cut where trading stops, kept when it is the company's, and one security under two names made one | A table of securities on B; the 734 tickers of the present history found in it with the same bars | 🟢 done 2026-12-04 UTC (PR #230): `securities_20261204T022552Z_5cc69d52` on B. 9,198 securities of 14.1 million bars; the plan 47 seconds, the build 81. The stored files read again and held against their manifest, no fault; 725 of the 734 tickers found in them with every traded bar ("Step 2b, the securities: done on B", below) |
-| 2c | The ranks and the adjusted bars, for every security: its rank by a day's trading on each month's first session, and its bars with prices adjusted for splits and dividends | The ranks and the adjusted bars on B; the present history's tickers found with the same adjusted closes | 🟡 design look done 2026-12-04 UTC, read-only: the ranks agree with the S&P 500 (490 or more of its members in the top 1,000 on every day shown) and the adjusted closes with the present history (100 of 100 sampled securities) ("Step 2c, the design look", below). Built in three parts (two at first: the making was split on 2026-12-04, the ranks first). **The first, the pull of adjusted bars, done on B 2026-12-04** (PR #231): `bar_lookups_20261204T035219Z_7961e7ed`, 9,029 lookups in 1,533 requests, none failed, 14.5 million bars, 13 minutes; the stored files read again with no fault. **The second, the ranks, done on B 2026-12-04** (PR #232): `security_ranks_20261204T051200Z_26b51208`, 122 rank days, 653,096 ranks, 12 seconds, the content hash the read-only try's, read back with no fault in what it holds. The read-back found the file's rows out of rank order (the shared writer does not keep a large table's order); the ranks' reader now puts them in order (PR #233, merged 2026-12-04; read back on B with the deployed code alone, no fault: the ranks are closed) ("the ranks on B", below). **The third, the adjusted pair beside the bars as traded, is more than a laying beside:** asked under a ticker, the provider's adjusted prices carry the dividends of every company that used those letters (the fault the dividend dates met on 2026-12-01; seen here in 28 pairs of securities), so the making has to tell a security's own steps from another's. **Its design look is done 2026-12-04**, read-only ("the design look of the adjusted pair", below): a false step is the paying company's own ratio, and taking it out fits a second opinion on all 70 steps checked; but the 28 pairs our data sees are a floor (two more found by eye), so the making needs the dividend records to tell whose a step is. The user chose the records first (2026-12-04): the pull of the dividend records moves up from piece 3, before this third part (row 3: done on B; the sorting that tells whose a step is, built and on B since 2026-12-05 UTC). The finish line's "same adjusted closes" holds for 716 of 732 tickers; the other 16 are explained one by one ("Step 2c, what the adjusted prices hold", below). **The third part is built 2026-12-05 UTC** on `research/wider-bench-adjusted-pair` (`atp datasets build-security-adjusted-bars`: a row per security and session, the bar as traded with an adjusted close and volume beside it; 54 tests, and 13 faults put into the rule on purpose are all caught) and **tried on the whole of B's data read-only**, the branch's code laid over the deployed code, nothing written ("the adjusted pair, built", below): 14,098,892 rows planned in 20 seconds; the 410 false steps taken out of 30 securities, 33 joins of two lookups put on one footing, 36,014 bars changed in 49 securities and every other readable bar the provider's to the last digit. Against the present history 103 days part no more (the answers under letters no one else held: ABC, HCP, PEAK, DWDP, ESV) and 75 part now, all in four tickers where the history's own answer carries the fault (COR, DOC, DD, IR): 712 of 732 tickers the same or one factor apart, the other 20 accounted for. It is on B after the merge |
+| 2c | The ranks and the adjusted bars, for every security: its rank by a day's trading on each month's first session, and its bars with prices adjusted for splits and dividends | The ranks and the adjusted bars on B; the present history's tickers found with the same adjusted closes | 🟢 done 2026-12-06 UTC: the ranks and the adjusted pair are on B (the third part last: the end of this cell). Design look done 2026-12-04 UTC, read-only: the ranks agree with the S&P 500 (490 or more of its members in the top 1,000 on every day shown) and the adjusted closes with the present history (100 of 100 sampled securities) ("Step 2c, the design look", below). Built in three parts (two at first: the making was split on 2026-12-04, the ranks first). **The first, the pull of adjusted bars, done on B 2026-12-04** (PR #231): `bar_lookups_20261204T035219Z_7961e7ed`, 9,029 lookups in 1,533 requests, none failed, 14.5 million bars, 13 minutes; the stored files read again with no fault. **The second, the ranks, done on B 2026-12-04** (PR #232): `security_ranks_20261204T051200Z_26b51208`, 122 rank days, 653,096 ranks, 12 seconds, the content hash the read-only try's, read back with no fault in what it holds. The read-back found the file's rows out of rank order (the shared writer does not keep a large table's order); the ranks' reader now puts them in order (PR #233, merged 2026-12-04; read back on B with the deployed code alone, no fault: the ranks are closed) ("the ranks on B", below). **The third, the adjusted pair beside the bars as traded, is more than a laying beside:** asked under a ticker, the provider's adjusted prices carry the dividends of every company that used those letters (the fault the dividend dates met on 2026-12-01; seen here in 28 pairs of securities), so the making has to tell a security's own steps from another's. **Its design look is done 2026-12-04**, read-only ("the design look of the adjusted pair", below): a false step is the paying company's own ratio, and taking it out fits a second opinion on all 70 steps checked; but the 28 pairs our data sees are a floor (two more found by eye), so the making needs the dividend records to tell whose a step is. The user chose the records first (2026-12-04): the pull of the dividend records moves up from piece 3, before this third part (row 3: done on B; the sorting that tells whose a step is, built and on B since 2026-12-05 UTC). The finish line's "same adjusted closes" holds for 716 of 732 tickers; the other 16 are explained one by one ("Step 2c, what the adjusted prices hold", below). **The third part is built 2026-12-05 UTC** on `research/wider-bench-adjusted-pair` (`atp datasets build-security-adjusted-bars`: a row per security and session, the bar as traded with an adjusted close and volume beside it; 54 tests, and 13 faults put into the rule on purpose are all caught) and **tried on the whole of B's data read-only**, the branch's code laid over the deployed code, nothing written ("the adjusted pair, built", below): 14,098,892 rows planned in 20 seconds; the 410 false steps taken out of 30 securities, 33 joins of two lookups put on one footing, 36,014 bars changed in 49 securities and every other readable bar the provider's to the last digit. Against the present history 103 days part no more (the answers under letters no one else held: ABC, HCP, PEAK, DWDP, ESV) and 75 part now, all in four tickers where the history's own answer carries the fault (COR, DOC, DD, IR): 712 of 732 tickers the same or one factor apart, the other 20 accounted for. **The third part is on B 2026-12-06 UTC** (PR #236, `e524674c1`, on A and B): `security_adjusted_bars_20261206T062729Z_34e31a33`, 14,098,892 rows in 36 parts, the content hash the read-only try's, the plan 22 seconds and the build 38. Read back with no fault: every part the same in every column as the build worked out again, and the bars that are not the provider's number counted as in the try ("the adjusted pair on B", below) |
 | 2d | A bench the tests read: for a rule (the top N, who counts), a daily history of the kind they read and its members by date. Split off 2c on 2026-12-04 | A test lays out its panel on a bench with no change to the test | ⚪ who counts is chosen here, with the user |
-| 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | 🟡 **its first part, the pull of the dividend records, is moved up before step 2c's third part (the user's choice, 2026-12-04, "Dividend records first")**: a record tells whose a step in the adjusted prices is, and one sorting of records to securities gives both the adjusted pair and the dividend dates. **Its design look is done 2026-12-04**, read-only, four looks on B ("the dividend records: the design look", below): asked by date with no ticker named the provider returns every record (a month in about a second); a record's cash over a security's own close tells whose a dividend is in every known case of shared letters; the provider matches a window by the day it processed a record, days to weeks after a dividend's ex-date, so a pull that stops at the window's last day lacks about half the dividends of its last four weeks, nearly all of the last week's (the cause of the loose end of 2026-12-01). **The pull is built 2026-12-04** on `research/wider-bench-dividend-records`: `atp datasets build-corporate-action-records` stores every kind of record as it came, 51 tests ("the dividend records: the pull, built", below). **The pull is done on B 2026-12-04** (PR #234): `corporate_action_records_20261204T212355Z_f3c95dc5`, 362,163 records of 15 kinds (346,122 cash dividends) under 26,400 tickers, 128 months asked in 110 seconds with no request made twice; 90 days were asked past the window's last day (the user's choice, 2026-12-04, "90 days further"), and 13,220 records of later days were dropped unstored. Read back with no fault ("the dividend records: on B", below). **The design look of the sorting is done 2026-12-04** (read-only; "the sorting of records to securities: the design look", below): record by record cannot work (77,947 of 89,662 steps fit two or more dividends of their day), so a ticker's days are sorted into stretches owned by one security; the rule reproduces every case sorted by hand (13 tickers) and the false steps of the six known securities to the count; 3,679 stretches, 81,555 of the 83,779 ticker-days in them fit, and 413 steps in 32 securities are another company's dividend. **The sorting is built 2026-12-04** on `research/wider-bench-sorting` (`atp datasets build-security-dividends`: one table, a row per security and day with a verdict; 42 tests, and 31 faults put into the code on purpose are all caught) and **tried on the whole of B's data read-only**, the branch's code laid over the deployed code, nothing written ("the sorting of records to securities: built", below): 91,692 rows in half a minute (87,622 confirmed, 3,373 too small, 162 disagreeing, 125 price only, 410 another security's). Twelve of the 13 tickers come out as sorted by hand and the thirteenth (ESV, too small for the look's test) now goes to the company that had the letters; the six known counts are equal. Against the look's 413 steps in 32 securities it names 410 in 30: the same in 26 of them, the six that differ named one by one. **The sorting is on B 2026-12-05 UTC** (PR #235, `b1a94f2fd`, on A and B): `security_dividends_20261205T003132Z_0ca961de`, 91,692 rows, the content hash the read-only try's, the plan 34 seconds and the build 36. Read back with no fault, and 18,589 of the 500's 18,593 confirmed dividend dates have a confirmed row in it under the same letters ("the sorting of records to securities: on B", below). Next: the adjusted pair on B (built 2026-12-05 UTC, row 2c) and the dividend dates, both read from this table; the earnings dates after them |
+| 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | 🟡 **its first part, the pull of the dividend records, is moved up before step 2c's third part (the user's choice, 2026-12-04, "Dividend records first")**: a record tells whose a step in the adjusted prices is, and one sorting of records to securities gives both the adjusted pair and the dividend dates. **Its design look is done 2026-12-04**, read-only, four looks on B ("the dividend records: the design look", below): asked by date with no ticker named the provider returns every record (a month in about a second); a record's cash over a security's own close tells whose a dividend is in every known case of shared letters; the provider matches a window by the day it processed a record, days to weeks after a dividend's ex-date, so a pull that stops at the window's last day lacks about half the dividends of its last four weeks, nearly all of the last week's (the cause of the loose end of 2026-12-01). **The pull is built 2026-12-04** on `research/wider-bench-dividend-records`: `atp datasets build-corporate-action-records` stores every kind of record as it came, 51 tests ("the dividend records: the pull, built", below). **The pull is done on B 2026-12-04** (PR #234): `corporate_action_records_20261204T212355Z_f3c95dc5`, 362,163 records of 15 kinds (346,122 cash dividends) under 26,400 tickers, 128 months asked in 110 seconds with no request made twice; 90 days were asked past the window's last day (the user's choice, 2026-12-04, "90 days further"), and 13,220 records of later days were dropped unstored. Read back with no fault ("the dividend records: on B", below). **The design look of the sorting is done 2026-12-04** (read-only; "the sorting of records to securities: the design look", below): record by record cannot work (77,947 of 89,662 steps fit two or more dividends of their day), so a ticker's days are sorted into stretches owned by one security; the rule reproduces every case sorted by hand (13 tickers) and the false steps of the six known securities to the count; 3,679 stretches, 81,555 of the 83,779 ticker-days in them fit, and 413 steps in 32 securities are another company's dividend. **The sorting is built 2026-12-04** on `research/wider-bench-sorting` (`atp datasets build-security-dividends`: one table, a row per security and day with a verdict; 42 tests, and 31 faults put into the code on purpose are all caught) and **tried on the whole of B's data read-only**, the branch's code laid over the deployed code, nothing written ("the sorting of records to securities: built", below): 91,692 rows in half a minute (87,622 confirmed, 3,373 too small, 162 disagreeing, 125 price only, 410 another security's). Twelve of the 13 tickers come out as sorted by hand and the thirteenth (ESV, too small for the look's test) now goes to the company that had the letters; the six known counts are equal. Against the look's 413 steps in 32 securities it names 410 in 30: the same in 26 of them, the six that differ named one by one. **The sorting is on B 2026-12-05 UTC** (PR #235, `b1a94f2fd`, on A and B): `security_dividends_20261205T003132Z_0ca961de`, 91,692 rows, the content hash the read-only try's, the plan 34 seconds and the build 36. Read back with no fault, and 18,589 of the 500's 18,593 confirmed dividend dates have a confirmed row in it under the same letters ("the sorting of records to securities: on B", below). The adjusted pair, made from this table, is on B (2026-12-06 UTC, row 2c). Next: the dividend dates, read from this table too; the earnings dates after them |
 | 4 | What a run of the dividend month and of the earnings month could see on the names never read (S&P 500 members left out), then a card each, the user's, before any result | The two reaches | ⚪ |
 
 *The look (2026-12-02 and 03 UTC, read-only).* Section 5, "The wider bench: where the
@@ -670,6 +670,26 @@ security and day is held twice, no day lies outside the window or in the holdout
 the six known counts are as before. A second opinion: 18,589 of the 500's 18,593
 confirmed dividend dates have a confirmed row here under the same letters on the same
 day. Section 5, "The wider bench, the sorting of records to securities: on B".
+
+*Step 2c, the adjusted pair: built, and on B (2026-12-06 UTC).*
+`atp datasets build-security-adjusted-bars` writes a row per security and session: the
+bar as traded, with an adjusted close and an adjusted volume beside it. The 410 false
+steps the sorting names are taken out by the paying security's ratio, the two lookups
+of one security are put on one footing, and the volume is restated across splits.
+Tried on the whole of B's data read-only on 2026-12-05 UTC: 14,098,892 rows, 36,014
+bars changed in 49 securities, every other readable bar the provider's to the last
+digit; against the 500's history 712 of 732 tickers the same or one factor apart, the
+other 20 accounted for. Merged as PR #236 (`e524674c1`), on A and B (deployed 06:22
+UTC on 2026-12-06, a Sunday: no freeze). On B, with the deployed code and under the
+job lock: the plan alone first, as a rehearsal of the runner (25 seconds, nothing
+written), then the plan again and the build (38 seconds):
+`security_adjusted_bars_20261206T062729Z_34e31a33`, 271 MiB on disk. The plan had to
+give the read-only try's rows and content hash before anything was written, and did,
+with every count of the report equal. A look then read the stored version back: the
+parts' checksum and the content hash are the registered ones, no row is out of order,
+outside the window or in the holdout, and all 36 parts are the same in every column
+as the build worked out again. Step 2c is done. Section 5, "The wider bench, step 2c:
+the adjusted pair, built" and "the adjusted pair on B".
 
 *Decided, mine, each said to the user in a line.* The wider set is "the N most traded
 companies on each date", worked out from the bars: no index is copied, so no licence is
@@ -12364,7 +12384,8 @@ security's dividend.
 - Box A has the code and none of this data. Nothing ran there.
 - Nothing about any idea: no return was worked out, and no price or amount printed.
 
-**Next.** The adjusted pair (step 2c, third part; built 2026-12-05 UTC, the next entry):
+**Next.** The adjusted pair (step 2c, third part; built 2026-12-05 UTC and on B
+2026-12-06 UTC, the next two entries):
 each security's adjusted bars with
 the 410 false steps taken out by the paying security's ratio, laid beside its bars as
 traded. The dividend dates of the wider history, read from this table. Then the
@@ -12380,8 +12401,8 @@ security needs an adjusted close beside its close as traded. The provider's adju
 closes carry other companies' dividends where two companies used the same letters, and
 the sorting above names those steps. This entry is the build that takes them out:
 planned work (step 2c, third part), nothing new in scope. It is built on the laptop
-and tried on the whole of B's data read-only. Nothing is stored on B: that follows the
-merge.
+and tried on the whole of B's data read-only. Nothing was stored on B by this entry's
+work: that followed the merge (done 2026-12-06 UTC: the next entry).
 
 **What is built**, on `research/wider-bench-adjusted-pair`.
 
@@ -12568,10 +12589,10 @@ and the comparisons.) The writing was not timed: nothing was written.
 
 **What it does not say.**
 
-- *Nothing is stored on B.* The build runs there after the merge, the plan first.
-  The runner (`run_security_adjusted_bars_build.sh`) writes nothing unless the
-  checkout is the merged commit and the plan gives 14,098,892 rows and the content
-  hash above.
+- *Nothing was stored on B by this entry's work.* The build ran there after the
+  merge, the plan first (done 2026-12-06 UTC: the next entry). The runner
+  (`run_security_adjusted_bars_build.sh`) writes nothing unless the checkout is the
+  merged commit and the plan gives 14,098,892 rows and the content hash above.
 - *The six days of a false step on a security's own dividend* (BBT 1, CWBC 4, RPT 1)
   are left as the provider gave them: the false step stays in the price there. The
   right place for them is the sorting (a verdict for a day that is both), which is
@@ -12599,7 +12620,84 @@ and the comparisons.) The writing was not timed: nothing was written.
 
 **Next.** The merge and the deploy are the user's. Then on B, with the deployed code
 and under the job lock: the plan, the build, and a look that reads the stored table
-back. Then the dividend dates of the wider history, read from the sorting's table; a
-bench the tests read (step 2d: who counts is the user's); the earnings dates on the
-wider history; and what a run of each idea could see on the names never read (piece
-4).
+back (done 2026-12-06 UTC: the next entry). Then the dividend dates of the wider
+history, read from the sorting's table; a bench the tests read (step 2d: who counts is
+the user's); the earnings dates on the wider history; and what a run of each idea
+could see on the names never read (piece 4).
+
+### The wider bench, step 2c: the adjusted pair on B (2026-12-06 UTC)
+
+**The goal and where this is.** The goal is a first strategy that survives an honest
+test. The wider bench (direction page, P5) gives the two ideas read so far names they
+were never read on. The entry above built the table that lays each security's adjusted
+close and volume beside its bar as traded, with other companies' dividends taken out.
+This entry is that table stored on B: the last part of step 2c, planned work, nothing
+new in scope.
+
+**The merge and the deploy** (the user's). PR #236 merged as `e524674c1`; the deploy
+log of both boxes shows it at 06:22 UTC on 2026-12-06 (a Sunday, so no freeze), and
+both checkouts are on it.
+
+**The build**, with the deployed code and under the job lock
+(`run_security_adjusted_bars_build.sh`, sha256 `a845db9cfc984e4d`: it runs nothing
+unless the checkout is the merged commit, and writes nothing unless the plan gives the
+rows and the content hash it is told to expect). Read: security dividends
+`security_dividends_20261205T003132Z_0ca961de`, and through it adjusted bars
+`bar_lookups_20261204T035219Z_7961e7ed` and securities
+`securities_20261204T022552Z_5cc69d52`. On B:
+`~/rehearsals/security_adjusted_bars_plan_20261206T062601Z` and
+`~/rehearsals/security_adjusted_bars_build_20261206T062643Z`.
+
+| Step | Result |
+|---|---|
+| The plan alone, as a rehearsal of the runner | 25 seconds; planned; 14,098,892 rows; the content hash the read-only try's (`3fb15b6756d44064`); every count of the report equal to the try's; no dataset folder on disk; nothing written |
+| The plan again, then the build | 22 and 38 seconds; created: **`security_adjusted_bars_20261206T062729Z_34e31a33`**; the same rows and content hash |
+| Memory of the job's container, sampled every three seconds | 1.05 GiB at the highest sample (the process's own count for the plan in the read-only try: 1,175 MiB), under a ceiling of 3,055 MiB |
+| On disk | 38 files, 36 of them parts, 271 MiB together |
+
+**Read back** (look 29, `look_security_adjusted_bars_written.py`, sha256
+`d4c0fd138d03995e`, read-only, the deployed code, 20 seconds, 1.2 GiB; on B
+`~/rehearsals/security_adjusted_bars_written_look_20261206T062808Z`). It opens the
+stored version by itself and holds it against the registry and the read-only try.
+Then it works the whole build out again from the same three versions and holds every
+stored column against it.
+
+| Check | Result |
+|---|---|
+| Versions registered; the three versions it names are the ones registered now | 1, validated; yes |
+| The parts' checksum is the registered one | yes |
+| Rows and parts through the reader; the content hash is the registered one and the try's | 14,098,892 in 36; yes; yes |
+| Rows out of security then day order, or a security and a day twice; securities in two parts | 0; 0 |
+| Days before the window's first, after its last, in the holdout (from 2026-05-18) | 0; 0; 0 |
+| Securities with a row; rows of a security that is not one of the 9,198 | 9,198; 0 |
+| Rows with no adjusted close; traded rows with no adjusted volume; an adjusted volume that is not a number, or under zero | 0; 0; 0 |
+| Parts whose bar as traded (close, volume, trade count) is the securities' own | 36 of 36 |
+| Parts the same in every column as the build worked out again | 36 of 36 |
+| The report stored with the version gives the try's 27 counts | yes |
+| Bars whose adjusted close is not the provider's: readable, in how many securities; filled | 36,014 in 49; 3 (#1812 CETXP): as the try |
+
+**What it does not say.**
+
+- The comparison with the 500's history (712 of 732 tickers the same or one factor
+  apart) was made on the read-only try and not run again on the stored table. The
+  stored table has the try's content hash, so by my reading it holds for it.
+- The look works the build out again with the code that wrote it. That shows the files
+  hold what the build makes. It is no second opinion on the rule: those are the entry
+  above's.
+- The registry's row gives the price basis as `raw`. The version marks that column as
+  a stand-in (`registry_stand_ins`): the table holds both the bar as traded and the
+  adjusted pair, and the column can say only one.
+- The open points of the entry above stand: the six days of a false step on a
+  security's own dividend, the 24 days where the rest of a step is kept, the 73 big
+  steps no price shows, the joins, the volume that is not the provider's on 3.3% of
+  the bars compared, IR's 11.
+- Nothing reads this table yet: no test or screen is pointed at it. That is the bench
+  the tests read (step 2d).
+- Box A has the code and none of this data. Nothing ran there.
+- Nothing about any idea: no return was worked out, and no price or amount printed.
+
+**Next.** The dividend dates of the wider history, read from the sorting's table. To
+mind there: on the 24 days where the rest of a step is kept, the table holds one row
+for the security, the false step. Then a bench the tests read (step 2d: who counts is
+the user's), the earnings dates on the wider history, and what a run of each idea
+could see on the names never read (piece 4).
