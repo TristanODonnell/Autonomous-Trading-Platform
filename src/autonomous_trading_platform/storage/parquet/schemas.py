@@ -711,3 +711,26 @@ SECURITY_DIVIDENDS_SCHEMA = pa.schema(
         pa.field("special", pa.bool_(), nullable=True),
     ]
 )
+
+# ---------------------------------------------------------------------------
+# Security adjusted bars (research): each security's bars as traded and adjusted
+# ---------------------------------------------------------------------------
+
+# One row per security per day it has a bar: the securities' own rows, with the adjusted
+# pair beside the bar as traded. ``close``, ``volume`` and ``trade_count`` are as traded.
+# ``adjusted_close`` is the provider's restated close with the steps taken out that are
+# another security's dividend, and with the answers of two lookups put on one footing.
+# ``adjusted_volume`` is the volume as traded restated for the splits the adjusted close
+# keeps, not rounded to whole shares: it is never zero on a day that traded.
+# ``security_id`` is the securities version's.
+SECURITY_ADJUSTED_BARS_SCHEMA = pa.schema(
+    [
+        pa.field("security_id", pa.int32(), nullable=False),
+        pa.field("session", pa.date32(), nullable=False),
+        pa.field("close", pa.float64(), nullable=False),
+        pa.field("volume", pa.float64(), nullable=False),
+        pa.field("trade_count", pa.int64(), nullable=True),
+        pa.field("adjusted_close", pa.float64(), nullable=False),
+        pa.field("adjusted_volume", pa.float64(), nullable=False),
+    ]
+)

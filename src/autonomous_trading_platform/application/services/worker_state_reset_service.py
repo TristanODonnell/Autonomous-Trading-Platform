@@ -39,6 +39,9 @@ from autonomous_trading_platform.contracts.runtime.research_window_dataset impor
     RESEARCH_WINDOW_LIFECYCLE,
 )
 from autonomous_trading_platform.contracts.runtime.securities import SECURITIES_LIFECYCLE
+from autonomous_trading_platform.contracts.runtime.security_adjusted_bars import (
+    SECURITY_ADJUSTED_BARS_LIFECYCLE,
+)
 from autonomous_trading_platform.contracts.runtime.security_dividends import (
     SECURITY_DIVIDENDS_LIFECYCLE,
 )
@@ -86,7 +89,8 @@ RESETTABLE_APP_ENVS = frozenset({"backtest", "dev", "test"})
 # and it can amend a record, so a second pull is not promised to give the records
 # an adjusted history or a table of dividend dates was made from. The dividends
 # sorted to securities are kept with them: the adjusted prices repaired from them
-# name them by version id.
+# name them by version id. So are those adjusted bars: a bench names the bars it was
+# cut from.
 BUILT_RESEARCH_LIFECYCLES = frozenset(
     {
         RESEARCH_WINDOW_LIFECYCLE,
@@ -100,6 +104,7 @@ BUILT_RESEARCH_LIFECYCLES = frozenset(
         SECURITY_RANKS_LIFECYCLE,
         CORPORATE_ACTION_RECORDS_LIFECYCLE,
         SECURITY_DIVIDENDS_LIFECYCLE,
+        SECURITY_ADJUSTED_BARS_LIFECYCLE,
     }
 )
 

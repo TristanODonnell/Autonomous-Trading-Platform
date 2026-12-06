@@ -1413,3 +1413,132 @@ class TestBuildSecurityDividendsCli:
         args = build_parser().parse_args([*self._BASE, "--enforce"])
         assert args.func(args) == 1
         assert "Security dividends not built: corporate action records x" in capsys.readouterr().out
+
+
+class TestBuildSecurityAdjustedBarsCli:
+    """``atp datasets build-security-adjusted-bars``: options, the result file, the exit
+    codes."""
+
+    _BASE = ["datasets", "build-security-adjusted-bars", "--dividends", "security_dividends_x"]
+    result: Any
+
+    @pytest.fixture()
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """Replaces the service: records each call and returns ``self.result``."""
+        from autonomous_trading_platform.application.services import (
+            security_adjusted_bars_service,
+        )
+
+        calls: list[dict[str, Any]] = []
+        test = self
+
+        class _Service:
+            def __init__(self, session: Any, *, base_path: Any = None) -> None:
+                calls.append({"base_path": base_path})
+
+            def build(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs)
+                kwargs["progress"]("worked out 10 of 36 parts: 3988276 bars")
+                if isinstance(test.result, Exception):
+                    raise test.result
+                return test.result
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(security_adjusted_bars_service, "SecurityAdjustedBarsService", _Service)
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        return calls
+
+    def _result(self, status: str, **fields: Any) -> Any:
+        from autonomous_trading_platform.contracts.runtime.security_adjusted_bars import (
+            SecurityAdjustedBarsBuildResult,
+            SecurityAdjustedBarsReport,
+        )
+
+        return SecurityAdjustedBarsBuildResult(
+            status=status,  # type: ignore[arg-type]
+            dividends="security_dividends_x",
+            securities="securities_x",
+            adjusted="bar_lookups_x",
+            report=SecurityAdjustedBarsReport(securities=9198, rows=14000000, false_steps=410),
+            **fields,
+        )
+
+    def test_registered_and_needs_the_dividends_and_one_mode(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([*self._BASE, "--plan"])
+        assert args.func is datasets_cmd.handle_build_security_adjusted_bars
+        assert args.dividends == "security_dividends_x"
+        assert (args.plan, args.enforce, args.output, args.data_root) == (True, False, None, None)
+        for incomplete in (
+            self._BASE,
+            [*self._BASE, "--plan", "--enforce"],
+            ["datasets", "build-security-adjusted-bars", "--plan"],
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args(incomplete)
+
+    def test_a_plan_writes_nothing_and_exits_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned")
+        args = build_parser().parse_args([*self._BASE, "--plan", "--data-root", "data"])
+        assert args.func(args) == 0
+        assert built[0]["base_path"] == Path("data") and built[0]["plan_only"] is True
+        assert built[0]["dividends"] == "security_dividends_x"
+        assert built[0]["now_utc"].tzinfo is UTC and isinstance(built[0]["now_utc"], datetime)
+        captured = capsys.readouterr()
+        assert "Security adjusted bars of security_dividends_x" in captured.out
+        assert '"status": "planned"' in captured.out and '"false_steps": 410' in captured.out
+        # How far the build is goes to the other stream: the result stays JSON alone.
+        assert "worked out 10 of 36" in captured.err and "worked out 10 of 36" not in captured.out
+
+    def test_a_build_writes_its_result_to_the_output_file(
+        self, built: list[dict[str, Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        self.result = self._result(
+            "created", dataset_version_id="security_adjusted_bars_x", content_hash="ab" * 32
+        )
+        output = tmp_path / "pair" / "result.json"
+        args = build_parser().parse_args([*self._BASE, "--enforce", "--output", str(output)])
+        assert args.func(args) == 0
+        assert built[0]["plan_only"] is False and built[0]["base_path"] is None
+        written = json.loads(output.read_text(encoding="utf-8"))
+        assert (written["status"], written["dataset_version_id"]) == (
+            "created",
+            "security_adjusted_bars_x",
+        )
+        assert written["content_hash"] == "ab" * 32 and written["report"]["rows"] == 14000000
+        assert '"dataset_version_id": "security_adjusted_bars_x"' in capsys.readouterr().out
+
+    def test_rows_already_built_exit_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("up_to_date", dataset_version_id="security_adjusted_bars_x")
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 0
+        assert '"status": "up_to_date"' in capsys.readouterr().out
+
+    def test_a_refusal_exits_one_and_says_why(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result(
+            "refused", errors=["dataset version security_dividends_x is not registered"]
+        )
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        out = capsys.readouterr().out
+        assert '"status": "refused"' in out
+        assert "Security adjusted bars not built: dataset version security_dividends_x" in out
+
+    def test_files_that_do_not_match_their_registration_exit_one(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = ValueError("securities x: the files do not match their registration")
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        assert "Security adjusted bars not built: securities x" in capsys.readouterr().out

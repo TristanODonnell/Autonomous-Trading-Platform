@@ -38,15 +38,13 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.application.services.adjusted_by_lookup import (
+    read_adjusted_by_lookup,
+)
 from autonomous_trading_platform.application.services.bar_lookups_loader import (
     BarLookups,
     BarLookupsLoadError,
     load_bar_lookups,
-)
-from autonomous_trading_platform.application.services.bar_lookups_service import (
-    Digests,
-    bar_lookups_content_hash,
-    part_digests,
 )
 from autonomous_trading_platform.application.services.corporate_action_records_service import (
     corporate_action_records_content_hash,
@@ -128,8 +126,6 @@ NAME_CHANGES = "name_changes"
 # The adjustment a pull of adjusted bars asks the provider for.
 ADJUSTED = "all"
 _EPOCH = date(1970, 1, 1)
-_S32, _S16 = np.uint64(32), np.uint64(16)
-_NO_TICKER = np.uint64(2**31 - 1)
 
 
 def _day(number: int) -> date:
@@ -434,48 +430,7 @@ class SecurityDividendsService:
 
         The adjusted bars are read whole first (a close by its lookup and session),
         then the bars as traded a part at a time, each meeting its adjusted close."""
-        version = held.adjusted.dataset_version_id
-        plan = held.adjusted.plan
-        symbol_ids: dict[str, int] = {}
-        keys_held: list[np.ndarray] = []
-        closes_held: list[np.ndarray] = []
-        digests: Digests = {}
-        for count, part in enumerate(plan.parts, start=1):
-            read = self._adjusted.read_part(version, part.name)
-            digests.update(part_digests(read, part).digests)
-            if read.num_rows:
-                encoded = read["symbol"].combine_chunks().dictionary_encode()
-                codes = np.asarray(encoded.indices.to_numpy(zero_copy_only=False))
-                ids = np.array(
-                    [
-                        symbol_ids.setdefault(symbol, len(symbol_ids))
-                        for symbol in encoded.dictionary.to_pylist()
-                    ],
-                    dtype=np.uint64,
-                )
-                asof = np.asarray(
-                    read["asof"].cast(pa.int32()).to_numpy(zero_copy_only=False), dtype=np.uint64
-                )
-                sessions = np.asarray(
-                    read["session"].cast(pa.int32()).to_numpy(zero_copy_only=False),
-                    dtype=np.uint64,
-                )
-                keys_held.append((ids[codes] << _S32) | (asof << _S16) | sessions)
-                closes_held.append(
-                    np.asarray(read["close"].to_numpy(zero_copy_only=False), dtype=np.float64)
-                )
-            if count % 500 == 0 or count == len(plan.parts):
-                say(f"read {count} of {len(plan.parts)} parts of adjusted bars")
-        if bar_lookups_content_hash(digests) != held.adjusted.content_hash:
-            raise ValueError(
-                f"bar lookups {version}: the files do not match their registration "
-                "(another content hash)"
-            )
-        keys = np.concatenate(keys_held) if keys_held else np.empty(0, dtype=np.uint64)
-        order = np.argsort(keys, kind="stable")
-        keys = keys[order]
-        restated = (np.concatenate(closes_held) if closes_held else np.empty(0))[order]
-        del keys_held, closes_held, order
+        restated = read_adjusted_by_lookup(self._adjusted, held.adjusted, say)
 
         securities = held.securities.dataset_version_id
         manifest = held.securities.manifest
@@ -488,27 +443,11 @@ class SecurityDividendsService:
         names = self._securities.part_names(securities)
         for count, name in enumerate(names, start=1):
             part_table = self._securities.read_part(securities, name)
-            encoded = part_table["symbol"].combine_chunks().dictionary_encode()
-            codes = np.asarray(encoded.indices.to_numpy(zero_copy_only=False))
-            ids = np.array(
-                [
-                    np.uint64(symbol_ids[symbol]) if symbol in symbol_ids else _NO_TICKER
-                    for symbol in encoded.dictionary.to_pylist()
-                ],
-                dtype=np.uint64,
-            )
-            symbol = ids[codes] if len(codes) else np.empty(0, dtype=np.uint64)
-            asof = np.asarray(
-                part_table["asof"].cast(pa.int32()).to_numpy(zero_copy_only=False),
-                dtype=np.uint64,
-            )
+            asked = restated.lookups(part_table)
             sessions = np.asarray(
                 part_table["session"].cast(pa.int32()).to_numpy(zero_copy_only=False),
                 dtype=np.int64,
             )
-            key = (symbol << _S32) | (asof << _S16) | sessions.astype(np.uint64)
-            at = np.minimum(np.searchsorted(keys, key), max(len(keys) - 1, 0))
-            met = keys[at] == key if len(keys) else np.zeros(len(key), dtype=bool)
             some = slice(filled, filled + part_table.num_rows)
             filled += part_table.num_rows
             if filled > expected:
@@ -519,11 +458,11 @@ class SecurityDividendsService:
             owner[some] = part_table["security_id"].to_numpy(zero_copy_only=False)
             day[some] = sessions
             close[some] = part_table["close"].to_numpy(zero_copy_only=False)
-            adjusted[some] = np.where(met, restated[at] if len(keys) else np.nan, np.nan)
-            lookup[some] = (symbol.astype(np.int64) << 16) | asof.astype(np.int64)
+            adjusted[some] = restated.closes_of(asked, sessions)
+            lookup[some] = asked
             if count % 10 == 0 or count == len(names):
                 say(f"read {count} of {len(names)} parts of the securities: {filled} bars")
-        del keys, restated
+        del restated
         if filled != expected:
             raise ValueError(
                 f"securities {securities}: the parts hold {filled} bars, the manifest {expected}"
