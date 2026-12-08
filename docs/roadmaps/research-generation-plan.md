@@ -311,7 +311,7 @@ own (piece 2, four steps). The readers of a history stay as they are.
 | 2a | The pull: bars as traded for every candidate (the list's rows as of two days, the SEC's tickers of today, the S&P 500 file), written as it goes, able to start again where it stopped | Every lookup's bars on B, with a count of what came back | 🟢 done 2026-12-03 (PR #229): `bar_lookups_20261203T215643Z_5a0c5208` on B. 36,465 lookups in 3,441 requests, none failed; 25,374 lookups returned bars (10,138 tickers); 43.3 million bars; 38 minutes |
 | 2b | The securities: each lookup cut where trading stops, kept when it is the company's, and one security under two names made one | A table of securities on B; the 734 tickers of the present history found in it with the same bars | 🟢 done 2026-12-04 UTC (PR #230): `securities_20261204T022552Z_5cc69d52` on B. 9,198 securities of 14.1 million bars; the plan 47 seconds, the build 81. The stored files read again and held against their manifest, no fault; 725 of the 734 tickers found in them with every traded bar ("Step 2b, the securities: done on B", below) |
 | 2c | The ranks and the adjusted bars, for every security: its rank by a day's trading on each month's first session, and its bars with prices adjusted for splits and dividends | The ranks and the adjusted bars on B; the present history's tickers found with the same adjusted closes | 🟢 done 2026-12-06 UTC: the ranks and the adjusted pair are on B (the third part last: the end of this cell). Design look done 2026-12-04 UTC, read-only: the ranks agree with the S&P 500 (490 or more of its members in the top 1,000 on every day shown) and the adjusted closes with the present history (100 of 100 sampled securities) ("Step 2c, the design look", below). Built in three parts (two at first: the making was split on 2026-12-04, the ranks first). **The first, the pull of adjusted bars, done on B 2026-12-04** (PR #231): `bar_lookups_20261204T035219Z_7961e7ed`, 9,029 lookups in 1,533 requests, none failed, 14.5 million bars, 13 minutes; the stored files read again with no fault. **The second, the ranks, done on B 2026-12-04** (PR #232): `security_ranks_20261204T051200Z_26b51208`, 122 rank days, 653,096 ranks, 12 seconds, the content hash the read-only try's, read back with no fault in what it holds. The read-back found the file's rows out of rank order (the shared writer does not keep a large table's order); the ranks' reader now puts them in order (PR #233, merged 2026-12-04; read back on B with the deployed code alone, no fault: the ranks are closed) ("the ranks on B", below). **The third, the adjusted pair beside the bars as traded, is more than a laying beside:** asked under a ticker, the provider's adjusted prices carry the dividends of every company that used those letters (the fault the dividend dates met on 2026-12-01; seen here in 28 pairs of securities), so the making has to tell a security's own steps from another's. **Its design look is done 2026-12-04**, read-only ("the design look of the adjusted pair", below): a false step is the paying company's own ratio, and taking it out fits a second opinion on all 70 steps checked; but the 28 pairs our data sees are a floor (two more found by eye), so the making needs the dividend records to tell whose a step is. The user chose the records first (2026-12-04): the pull of the dividend records moves up from piece 3, before this third part (row 3: done on B; the sorting that tells whose a step is, built and on B since 2026-12-05 UTC). The finish line's "same adjusted closes" holds for 716 of 732 tickers; the other 16 are explained one by one ("Step 2c, what the adjusted prices hold", below). **The third part is built 2026-12-05 UTC** on `research/wider-bench-adjusted-pair` (`atp datasets build-security-adjusted-bars`: a row per security and session, the bar as traded with an adjusted close and volume beside it; 54 tests, and 13 faults put into the rule on purpose are all caught) and **tried on the whole of B's data read-only**, the branch's code laid over the deployed code, nothing written ("the adjusted pair, built", below): 14,098,892 rows planned in 20 seconds; the 410 false steps taken out of 30 securities, 33 joins of two lookups put on one footing, 36,014 bars changed in 49 securities and every other readable bar the provider's to the last digit. Against the present history 103 days part no more (the answers under letters no one else held: ABC, HCP, PEAK, DWDP, ESV) and 75 part now, all in four tickers where the history's own answer carries the fault (COR, DOC, DD, IR): 712 of 732 tickers the same or one factor apart, the other 20 accounted for. **The third part is on B 2026-12-06 UTC** (PR #236, `e524674c1`, on A and B): `security_adjusted_bars_20261206T062729Z_34e31a33`, 14,098,892 rows in 36 parts, the content hash the read-only try's, the plan 22 seconds and the build 38. Read back with no fault: every part the same in every column as the build worked out again, and the bars that are not the provider's number counted as in the try ("the adjusted pair on B", below) |
-| 2d | A bench the tests read: for a rule (the top N, who counts), a daily history of the kind they read and its members by date. Split off 2c on 2026-12-04. Since 2026-12-06 it also writes the bench's dividend dates, under the bench's names (row 3: the dates need no table of their own) | A test lays out its panel on a bench with no change to the test | ⚪ who counts is chosen here, with the user. Next: its design look |
+| 2d | A bench the tests read: for a rule (the top N, who counts), a daily history of the kind they read and its members by date. Split off 2c on 2026-12-04. Since 2026-12-06 it also writes the bench's dividend dates, under the bench's names (row 3: the dates need no table of their own) | A test lays out its panel on a bench with no change to the test | 🟡 **the design look is done 2026-12-06 UTC** ("step 2d, a bench the tests read: the design look", below). **Who counts: US-style companies** (the user's, 2026-12-06): a company filing reports by the day and not once a year, and no commodity fund; property trusts stay in. Found: the plain ranks keep a security a month after its last bar, so a member has to have a bar on the rank day; a margin of 20% halves the coming and going; about 60 securities of a top-1,000 bench share letters with another, so each gets a name of its own. Names never read that pay a dividend: 227 in the top 1,000, 689 in the top 2,000, 1,052 in the top 3,000 (the 500 gave 407 payers). Open for the build: what a holder gets when a member's bars end after a deep fall, and how a bench's member days reach a test. Next: the build |
 | 3 | The dividend dates and the earnings dates on the wider history. The earnings dates take the company number from piece 1, not from the SEC's list of today | Both tables on B | 🟡 **its first part, the pull of the dividend records, is moved up before step 2c's third part (the user's choice, 2026-12-04, "Dividend records first")**: a record tells whose a step in the adjusted prices is, and one sorting of records to securities gives both the adjusted pair and the dividend dates. **Its design look is done 2026-12-04**, read-only, four looks on B ("the dividend records: the design look", below): asked by date with no ticker named the provider returns every record (a month in about a second); a record's cash over a security's own close tells whose a dividend is in every known case of shared letters; the provider matches a window by the day it processed a record, days to weeks after a dividend's ex-date, so a pull that stops at the window's last day lacks about half the dividends of its last four weeks, nearly all of the last week's (the cause of the loose end of 2026-12-01). **The pull is built 2026-12-04** on `research/wider-bench-dividend-records`: `atp datasets build-corporate-action-records` stores every kind of record as it came, 51 tests ("the dividend records: the pull, built", below). **The pull is done on B 2026-12-04** (PR #234): `corporate_action_records_20261204T212355Z_f3c95dc5`, 362,163 records of 15 kinds (346,122 cash dividends) under 26,400 tickers, 128 months asked in 110 seconds with no request made twice; 90 days were asked past the window's last day (the user's choice, 2026-12-04, "90 days further"), and 13,220 records of later days were dropped unstored. Read back with no fault ("the dividend records: on B", below). **The design look of the sorting is done 2026-12-04** (read-only; "the sorting of records to securities: the design look", below): record by record cannot work (77,947 of 89,662 steps fit two or more dividends of their day), so a ticker's days are sorted into stretches owned by one security; the rule reproduces every case sorted by hand (13 tickers) and the false steps of the six known securities to the count; 3,679 stretches, 81,555 of the 83,779 ticker-days in them fit, and 413 steps in 32 securities are another company's dividend. **The sorting is built 2026-12-04** on `research/wider-bench-sorting` (`atp datasets build-security-dividends`: one table, a row per security and day with a verdict; 42 tests, and 31 faults put into the code on purpose are all caught) and **tried on the whole of B's data read-only**, the branch's code laid over the deployed code, nothing written ("the sorting of records to securities: built", below): 91,692 rows in half a minute (87,622 confirmed, 3,373 too small, 162 disagreeing, 125 price only, 410 another security's). Twelve of the 13 tickers come out as sorted by hand and the thirteenth (ESV, too small for the look's test) now goes to the company that had the letters; the six known counts are equal. Against the look's 413 steps in 32 securities it names 410 in 30: the same in 26 of them, the six that differ named one by one. **The sorting is on B 2026-12-05 UTC** (PR #235, `b1a94f2fd`, on A and B): `security_dividends_20261205T003132Z_0ca961de`, 91,692 rows, the content hash the read-only try's, the plan 34 seconds and the build 36. Read back with no fault, and 18,589 of the 500's 18,593 confirmed dividend dates have a confirmed row in it under the same letters ("the sorting of records to securities: on B", below). The adjusted pair, made from this table, is on B (2026-12-06 UTC, row 2c). **The dividend dates: the design look is done and the rule is built, 2026-12-06 UTC** ("the dividend dates of the wider history: the design look and the rule", below). They need no table of their own and no build on B: the sorting's table already holds them (90,087 dates a test reads, in 3,551 securities, 96% confirmed by a record and the price), and a small rule reads them (`research/event_test/security_dividend_dates.py`, on `research/wider-bench-dividend-dates`). One thing is added: the 24 days where the rest of a step is kept are the security's own dividends and are read as dates (for WES and AM they are every dividend before April 2019). On the 500's names a test reads from it 18,350 of the 18,355 ticker-months it held, and none it did not. A test's dates are tied to one history and its names, so they are written when a bench is cut (row 2d). Next: the bench; the earnings dates on the wider history after it |
 | 4 | What a run of the dividend month and of the earnings month could see on the names never read (S&P 500 members left out), then a card each, the user's, before any result | The two reaches | ⚪ |
 
@@ -713,6 +713,23 @@ top 1,000 holds about 245 payers that are not S&P 500 members on a middle day, t
 2,000 about 746, the top 3,000 about 1,173, against the 407 payers the 500 gave.
 Section 5, "The wider bench, the dividend dates of the wider history: the design look
 and the rule".
+
+*Step 2d, a bench the tests read: the design look (2026-12-06 UTC).* A bench is each
+month's N most traded securities among those who count, with their bars, member days
+and dates in the shape the tests read. A look on B, read-only, counted what the ranks
+hold and what each way of choosing gives. Of the 1,000 most traded about 85% are
+companies filing quarterly reports, 4 to 6% property trusts, about a tenth by
+the end foreign companies (told by a proxy: reports once a year), and a few funds. **Who counts was
+put to the user and is decided: US-style companies** (a company filing by the day
+and not once a year, no commodity fund; property trusts stay, as on the 500). That
+gives 227 dividend payers never read in the top 1,000, 689 in the top 2,000 and 1,052
+in the top 3,000. Three things the look found go into the build: a member must have a
+bar on the rank day (the plain ranks keep a bought company a month too long), a
+margin of 20% (it halves the coming and going), and a name of its own for each
+security. Two are open for the build: what a holder gets when a member's bars end
+after a deep fall (7 such ends in a top-1,000 bench, 199 in a top-3,000), and how a
+bench's member days reach a test. Section 5, "The wider bench, step 2d, a bench the
+tests read: the design look".
 
 *Decided, mine, each said to the user in a line.* The wider set is "the N most traded
 companies on each date", worked out from the bars: no index is copied, so no licence is
@@ -12956,3 +12973,179 @@ registered, the overlay is removed, and B's checkout is clean on `fc68e5b40`.
 counts, which is the user's. The bench writes its daily history, its members by date
 and its dividend dates. After it the earnings dates on the wider history, and what a
 run of each idea could see on the names never read (piece 4).
+
+### The wider bench, step 2d, a bench the tests read: the design look (2026-12-06 UTC)
+
+**The goal and where this is.** The goal is a first strategy that survives an honest
+test. A bench is what puts the wider history in front of a test: each month the N
+most traded securities among those who count, with their bars, their member days and
+their dates, in the shape the tests already read. This is its design look: planned
+work (row 2d), nothing built. Left before a first reading on the wider bench after
+this: the bench's build, the earnings dates, and what a run could see.
+
+**The look** (`look_wider_bench_design.py`, a thirty-second read-only look; the
+deployed code `fc68e5b40`, under the job lock; nothing asked of anyone, nothing
+written). Two runs: the first (sha256 `f3b0aff8bbda3eb4`, 19 seconds; on B
+`~/rehearsals/wider_bench_design_look_20261206T073718Z`) showed two faults in the
+plain rule (points 2 and 3), and the second (sha256 `d2aa0e5f7cea77ba`, 23 seconds,
+1.9 GiB; `..._074116Z`) counts with them mended. Read: the securities
+`securities_20261204T022552Z_5cc69d52` and the company list they were made from
+(`listed_companies_20261203T015730Z_4bb4a6bf`), the ranks, the adjusted pair, the
+security dividends, and the 500's daily history for its members. The numbers below
+are the second run's unless said.
+
+**1. Who is ranked, by kind.** A kind is told from the company list alone, so it is
+rough. A company *files by a day* from its first report under the security's letters
+to 400 days after its last. It *files once a year* when its best stretch of reports
+under one ticker's files (a year and a half or longer) holds 1.6 a year or fewer: my
+proxy for a foreign company, since the list keeps no form (of 12,277 companies 1,046
+are told so, 8,252 file quarterly, 2,979 have no stretch long enough; few lie near the
+line: 359 between 1.6 and 3 a year, 7,670 between 3 and 5). A *property trust* is
+industry code 6798 (418 companies). The 1,000 and the 3,000 most traded, as ranked:
+
+| Kind | 2017-03-01 | 2021-10-01 | 2026-05-01 | Who they are (letters, the last day) |
+|---|---|---|---|---|
+| Files quarterly | 840; 2,409 | 831; 2,370 | 817; 2,292 | |
+| Files, too new to tell | 1; 10 | 9; 57 | 32; 155 | Listings of the last two years: `SNDK`, `CRWV`, `FIG`, `VG`, `TEM` |
+| A property trust | 58; 183 | 49; 157 | 37; 131 | `WELL`, `EQIX`, `AMT`, `PLD`, `O` |
+| Files once a year | 27; 110 | 99; 341 | 106; 378 | `TSM`, `ASML`, `BABA`, `SHOP`, `NVO`, `SHEL`, `SAP`, `BP` |
+| No company filing by then | 69; 283 | 8; 71 | 8; 44 | Point 3 |
+| No company at all | 5; 5 | 4; 4 | 0; 0 | |
+
+Among those that file quarterly are funds that report as companies do: commodity
+trusts (`GLD`, `SLV`, `USO`, `IAU`). Industry code 6221 is on 12 of the top 1,000 and
+35 of the top 3,000 on the last day; that the code holds such trusts and little else
+is my reading, to be checked at the build. Code 6199 cannot be used: it is also on
+`COIN`, `SOFI`, `AXP`, `KKR`.
+
+**2. The plain ranks keep a security after its last bar.** A rank reads the three
+months before the rank day, so a company bought out in June is still ranked on the
+first of July. On a middle rank day 42 ranked securities (22 to 113) have their last
+bar before the day: 4 of the top 1,000 (0 to 11), 16 of the top 3,000 (9 to 33).
+Every ranked security with no bar that day is one of these: none is a halt. A bench
+has to ask for a bar on the rank day, which is known that day.
+
+**3. "A company filing by then" is wrong at both ends, for different names.**
+
+- *At the start, foreign companies.* On 2017-03-01, 68 of the 69 in the top 1,000
+  have their first report after the day, and 54 of those 68 file once a year: the
+  SEC's data files begin late for them. Counted by "a company filing by then" alone
+  they would walk into the bench around 2018 to 2020 (27 once-a-year filers in the
+  top 1,000 in 2017, 99 in 2021) for no reason of their own. The other 14 file
+  quarterly or cannot be told (my reading: new listings before their first report).
+- *At the end, files not named by the ticker.* On 2026-05-01 all 8 in the top 1,000
+  (37 of 44 in the top 3,000) have a last report more than 400 days old. Four are
+  funds kept for letters a company once filed under (`EEM`, `EWT`, `SIL`, `VB`: funds
+  by their letters, my reading), and rightly out. Others are real companies whose report files stopped being named by
+  their ticker: `QRVO` (last report under its letters 2015-08-05), `JHG` (2023-02-28).
+  Letting a company the SEC's list of today names for the security stay past its last
+  report mends 1 of the 8 and 5 of the 37, so it is not built.
+
+So the rule that counts companies drops the once-a-year filers at every date, which
+is the same before and after their reports begin, and misses a few real companies: 4
+to 8 of the top 1,000 by the look of these days. A limit, written down.
+
+**4. How large a bench is.** A member has a bar on the day. The middle of 111 rank
+days, each column on its own; "of the 500" is members of the S&P 500 that day, a
+payer has a dividend date in the 12 months that end two months before, and is held
+when one is 3, 6, 9 or 12 months before (rough counts of mine, as in the entry
+above). The 500 gave 407 payers and 193 held.
+
+| Who counts | Top | Of the 500 | Payers | Payers not of the 500 | Held, not of the 500 | Ever a member | Bars | One number a name and session |
+|---|---|---|---|---|---|---|---|---|
+| A, everyone ranked | 1,000 | 497 | 645 | 245 | 116 | 2,280 | 4.7 million | 45 MiB |
+| | 2,000 | 502 | 1,149 | 746 | 371 | 4,200 | 8.1 million | 84 MiB |
+| | 3,000 | 502 | 1,577 | 1,175 | 587 | 6,027 | 10.9 million | 120 MiB |
+| C, a company filing by then and not once a year | 1,000 | 497 | 627 | 227 | 103 | 2,285 | 4.6 million | 45 MiB |
+| | 2,000 | 500 | 1,092 | 689 | 341 | 4,176 | 7.8 million | 83 MiB |
+| | 3,000 | 500 | 1,454 | 1,052 | 520 | 6,117 | 10.7 million | 122 MiB |
+| F, C and no property trust | 1,000 | 468 | 602 | 228 | 104 | | | |
+| | 2,000 | 470 | 1,025 | 650 | 320 | | | |
+| | 3,000 | 470 | 1,354 | 982 | 487 | | | |
+
+The 500's history is 734 names, so a top-1,000 bench is about three times what a
+test lays out today and a top-3,000 bench about eight times. Whether a test fits B's
+memory on each is for a rehearsal to say, not this look.
+
+**5. A margin halves the coming and going.** With no margin 28 securities come into
+a top-1,000 bench of rule C in a middle month (19 to 48), and 574 of its 2,285 are in
+three stretches or more. With a margin of 20% (a member stays while it is within the
+first 1,200 of those who count; it comes in only within the first 1,000) 15 come in
+(5 to 37), 118 are in three stretches or more, and the bench holds about 1,097
+(1,080 to 1,133). The top 2,000: 41 to 21 a month; the top 3,000: 52 to 28.
+
+Points 6 to 8 are counted under the look's rule E (rule C with the mend that point 3
+turns down), which differs from C by one security in the top 2,000 and none in the
+others.
+
+**6. Names.** Of the 2,285 securities ever in a top-1,000 bench, 61 carry last
+letters another of them carries too, and 31 sets of letters were traded under by two
+or more of them (top 2,000: 135 and 70; top 3,000: 263 and 134). Each security needs
+a name of its own. 5, 8 and 12 have a dot in their letters (a share class).
+
+**7. Members whose bars end inside the window.** With the margin, rule C:
+
+| Top | Ever a member | Bars end before the window does | A member on the last rank day of its bars | Over its last 63 bars the adjusted close fell over 90% | 50 to 90% | 20 to 50% | Less, or not at all |
+|---|---|---|---|---|---|---|---|
+| 1,000 | 2,285 | 633 | 418 | 3 | 4 | 4 | 407 |
+| 2,000 | 4,177 | 1,377 | 987 | 12 | 27 | 23 | 925 |
+| 3,000 | 6,117 | 2,238 | 1,696 | 53 | 146 | 67 | 1,430 |
+
+Most ends are quiet (my reading: a company bought). The ones after a deep fall are
+where a holder's loss may go on after the last bar: on the 500 such names are named
+by hand as failures and written off. A top-1,000 bench has 7 past a fall of half, a
+top-3,000 bench 199: the first can be named by hand, the second needs a rule.
+
+**8. Adjusted moves the close as traded does not show.** By the line the 500's
+leave-out list was drawn by (the adjusted close moves 8% or more, 10 points or more
+from the move as traded; a split with a real move that day is on the line too):
+1,521 days in 1,058 securities over everything; 22 days in 21 of the securities that
+hold the 500's bars, which is the size of the list made by hand there. In the
+securities ever in a bench of rule C: 163 days in 129 of the top 1,000, 479 in 341
+of the top 2,000, 1,042 in 714 of the top 3,000. Which are false is not looked at.
+
+**Decided.**
+
+- *Who counts: US-style companies* (the user's, 2026-12-06, asked once with the
+  tables above: "US-style companies"). A company filing by the day and not once a
+  year (rule C), and no commodity fund. So foreign companies, stray index funds and
+  commodity funds are out, and property trusts are in, as they were on the 500. It
+  is a setting of the builder: another bench can be cut.
+- Mine, said to the user: a member has a bar on the rank day; a margin of 20%; each
+  security a name of its own. A company too new to tell counts.
+- Mine, to be built so: every day on the line of point 8 is left out by rule for the
+  security it is in, a real split among them, so that no day is judged by hand. It
+  costs a few true days and cannot leave a false one in.
+
+**Open, for the build.**
+
+- *What a holder gets when a member's bars end after a deep fall* (point 7): named
+  by hand for a small bench, or a rule. It changes what a test measures, so it is
+  put to the user with the names in hand.
+- *How a bench's members reach a test.* `history_screen_source` reads the S&P 500's
+  member file and refuses a history of another index. A bench's history has to name
+  itself and bring its member days.
+- *Which N.* The builder takes it. Which benches are cut is what a run could see
+  (piece 4) and what fits B's memory.
+- *That code 6221 marks commodity funds and little else*, by the list of names.
+
+**What it does not say.**
+
+- Nothing is built and no bench is cut.
+- The kinds are rough: once a year is a proxy for foreign, told from how often
+  reports were filed under a ticker's file names; a real company whose files are not
+  named by its ticker is not seen (`QRVO`).
+- The payers and the held are my rough counts, not a test's, and not what a run
+  could see.
+- Which of the days of point 8 are false, and which ends of point 7 are failures.
+- Whether a test fits B's memory on a bench of any size.
+- Nothing about the earnings dates on the wider history.
+- Nothing about any idea: no return was worked out for one, and no price or amount
+  printed. The falls of point 7 and the days of point 8 are printed as counts.
+- Box A has none of this data, and nothing ran there.
+
+**Next.** The bench's build (step 2d): the rule that cuts a bench from the ranks
+(who counts, the bar on the day, the margin, the names), then the tables it writes
+(a daily history, its member days, its dividend dates) and the way a test reads
+them; tried on B read-only before anything is stored. After it the earnings dates on
+the wider history, and what a run could see (piece 4).
