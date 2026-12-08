@@ -763,3 +763,59 @@ def read_security_dividends(
         ],
     }
     return columns, report
+
+
+def owner_steps(
+    security: Any, day: Any, part: Any, allowance: Any, owner: Any, false: Any
+) -> tuple[np.ndarray, np.ndarray]:
+    """The payer's own step of the day, and the most rounding can leave there, for each
+    row of the security dividends that is another security's step.
+
+    The rows are a version's, in its order: security, then day, no security and day
+    twice. ``owner`` is the security that paid (anything on the other rows), and
+    ``false`` marks the rows that are another security's step. On every other row both
+    are not a number, and so they are where the payer has no row of its own that day:
+    none at all, or one that is another security's step too.
+
+    Raises ValueError when a security and day is there twice or the rows are out of
+    order.
+    """
+    ids, days = _number(security, np.int64), _number(day, np.int64)
+    parts, allowances = _number(part, np.float64), _number(allowance, np.float64)
+    owners, carried = _number(owner, np.int64), _number(false, bool)
+    keys = (ids << DAY_BITS) | days
+    if len(keys) > 1 and not bool((np.diff(keys) > 0).all()):
+        raise ValueError("the rows are not one a security and day, in that order")
+    owner_part = np.full(len(keys), np.nan)
+    owner_allowance = np.full(len(keys), np.nan)
+    rows = np.flatnonzero(carried)
+    if len(rows):
+        wanted = (owners[rows] << DAY_BITS) | days[rows]
+        theirs = np.minimum(np.searchsorted(keys, wanted), len(keys) - 1)
+        has = (keys[theirs] == wanted) & ~carried[theirs]
+        owner_part[rows[has]] = parts[theirs[has]]
+        owner_allowance[rows[has]] = allowances[theirs[has]]
+    return owner_part, owner_allowance
+
+
+def leaves_a_step(part: Any, allowance: Any, owner_part: Any, owner_allowance: Any) -> Any:
+    """Whether another security's step is more than its payer's own step of that day, by
+    more than rounding can leave in the two.
+
+    Then the security went ex-dividend the same day: the payer's ratio is another's and
+    the rest of the step is its own. One test for both readers of it: what the adjusted
+    prices lose (``adjusted_pair.py``) and what is a dividend date
+    (``security_dividend_dates.py``), so a price and a date cannot part. Never true
+    where the payer's step is not a number.
+    """
+    with np.errstate(invalid="ignore"):
+        return (
+            (owner_part > 0.0)
+            & (owner_part < part)
+            & (part - owner_part > allowance + owner_allowance)
+        )
+
+
+def rest_of_a_step(part: Any, owner_part: Any) -> Any:
+    """The part of the price a step takes once the payer's ratio is out of it."""
+    return 1.0 - (1.0 - part) / (1.0 - owner_part)

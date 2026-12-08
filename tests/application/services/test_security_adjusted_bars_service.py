@@ -16,7 +16,7 @@ What the world holds for this build:
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -287,6 +287,27 @@ def test_the_report_counts_what_was_read_and_what_was_done(
     assert (report.first_day, report.last_day) == (date(2019, 6, 3), END)
     assert any("3 steps that are another security's, in 1 securities" in line for line in said)
     assert any("worked out 1 of 1 parts: 413 bars" in line for line in said)
+
+
+def test_each_false_step_is_handed_over_with_its_payers_own_step_of_the_day(
+    db_session: Session, base_path: Path, made: tuple[str, str, str]
+) -> None:
+    service = SecurityAdjustedBarsService(db_session, base_path=base_path)
+    read = service._read(service._versions(made[0]), lambda message: None)
+    rows = ParquetSecurityDividendsRepository(base_path=base_path).read_table(made[0]).to_pylist()
+    of = {(row["security_id"], row["session"]): row for row in rows}
+
+    assert sorted(read.false_steps) == [2]
+    steps = read.false_steps[2]
+    assert [date(1970, 1, 1) + timedelta(days=step.day) for step in steps] == CARRIED
+    for step, on in zip(steps, CARRIED, strict=True):
+        mine = of[2, on]
+        payer = of[mine["owner_id"], on]
+        assert mine["verdict"] == "another_security" and payer["verdict"] == "confirmed"
+        assert (step.part, step.allowance) == (mine["part"], mine["allowance"])
+        # The payer's row of that day, and not the security's own or the allowance.
+        assert (step.owner_part, step.owner_allowance) == (payer["part"], payer["allowance"])
+        assert payer["part"] != payer["allowance"] and payer["allowance"] != mine["allowance"]
 
 
 def test_every_count_the_rule_reports_is_a_field_of_the_report() -> None:
