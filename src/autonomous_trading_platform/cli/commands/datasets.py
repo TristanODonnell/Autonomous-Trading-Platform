@@ -443,6 +443,48 @@ def register(subparsers) -> None:
     pair.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
     pair.set_defaults(func=handle_build_security_adjusted_bars)
 
+    bench = sub.add_parser(
+        "build-bench",
+        help=(
+            "Cut a bench: each month's most traded securities among those who count (a "
+            "company filing by the day, not once a year, no commodity fund), written as a "
+            "daily history and its dividend dates, in the shape the tests read, with the "
+            "member days, the ends written off and the days left out beside the bars. "
+            "Asks nothing of anyone: it reads the security adjusted bars, the ranks, and "
+            "the dividends and the company list those were made from."
+        ),
+    )
+    bench.add_argument(
+        "--adjusted-bars",
+        required=True,
+        help="The bars: a dataset version id (build-security-adjusted-bars).",
+    )
+    bench.add_argument(
+        "--ranks",
+        required=True,
+        help="The ranks of the same securities: a dataset version id (build-security-ranks).",
+    )
+    bench.add_argument(
+        "--top",
+        type=int,
+        required=True,
+        help="How many securities the bench takes in on a rank day.",
+    )
+    bench_mode = bench.add_mutually_exclusive_group(required=True)
+    bench_mode.add_argument(
+        "--plan",
+        action="store_true",
+        help="Work the bench out and count it; write nothing.",
+    )
+    bench_mode.add_argument(
+        "--enforce", action="store_true", help="Write the two versions and register them."
+    )
+    bench.add_argument(
+        "--output", type=Path, default=None, help="Also write the result, report included, here."
+    )
+    bench.add_argument("--data-root", type=Path, default=None, help="Override DATA_ROOT.")
+    bench.set_defaults(func=handle_build_bench)
+
     remote = sub.add_parser("list-remote", help="List dataset versions published to the bucket.")
     remote.add_argument(
         "--as-of",
@@ -894,6 +936,46 @@ def handle_build_security_adjusted_bars(args: argparse.Namespace) -> int:
     print_json(payload)
     if result.status == "refused":
         print_error("Security adjusted bars not built: " + "; ".join(result.errors))
+        return 1
+    return 0
+
+
+def handle_build_bench(args: argparse.Namespace) -> int:
+    import sys
+
+    from autonomous_trading_platform.application.services.bench_service import (
+        BenchService,
+        bench_settings,
+    )
+
+    def say(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    print_header(f"A bench of the top {args.top} of {args.adjusted_bars}")
+    try:
+        with session_scope() as session:
+            result = BenchService(session, base_path=args.data_root).build(
+                adjusted_bars=args.adjusted_bars,
+                ranks=args.ranks,
+                settings=bench_settings(args.top),
+                now_utc=datetime.now(UTC),
+                plan_only=args.plan,
+                progress=say,
+            )
+    except ValueError as exc:
+        # A version's files do not hold what it was registered with, or what was
+        # written does not read back: the build has removed its own folder.
+        print_error(f"Bench not built: {exc}")
+        return 1
+    payload = result.model_dump(mode="json")
+    if args.output is not None:
+        import json
+
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print_json(payload)
+    if result.status == "refused":
+        print_error("Bench not built: " + "; ".join(result.errors))
         return 1
     return 0
 

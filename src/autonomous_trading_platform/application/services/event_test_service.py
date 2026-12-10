@@ -84,8 +84,6 @@ from autonomous_trading_platform.research.event_test.predicted_month import (
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
 from autonomous_trading_platform.research.signal_screen.bars import NameBars
 from autonomous_trading_platform.research.signal_screen.history import (
-    FAILURES,
-    LEFT_OUT,
     HistoryBarsError,
     LeftOut,
     LeftOutSpan,
@@ -364,16 +362,18 @@ def run_event_reach(
     flips: int | None = None,
     seed: int | None = None,
     progress: Callable[[str], None] | None = None,
-    failures: Mapping[str, date] = FAILURES,
-    left_out: Sequence[LeftOut] = LEFT_OUT,
+    failures: Mapping[str, date] | None = None,
+    left_out: Sequence[LeftOut] | None = None,
 ) -> dict[str, Any]:
     """What a run of ``idea`` could see on the history and its dates; with
     ``plants``, a known drift planted on that many placebos and how often it is found.
     No edge and no p-value of the idea is in what comes back, nor worked out
     (``month_reach.py``). ``flips`` and ``seed`` other than the idea's own make it a
-    rehearsal."""
+    rehearsal. ``failures`` and ``left_out``: the prices' own unless given."""
     if plants < 0:
         raise EventTestError("the number of placebos to plant on is not negative")
+    failures = source.prices.failures if failures is None else failures
+    left_out = source.prices.left_out if left_out is None else left_out
     laid = _lay_out(source, idea=idea, progress=progress, failures=failures, left_out=left_out)
     report = run_month_reach(
         laid.found,
@@ -397,15 +397,18 @@ def run_event_idea(
     flips: int | None = None,
     seed: int | None = None,
     progress: Callable[[str], None] | None = None,
-    failures: Mapping[str, date] = FAILURES,
-    left_out: Sequence[LeftOut] = LEFT_OUT,
+    failures: Mapping[str, date] | None = None,
+    left_out: Sequence[LeftOut] | None = None,
 ) -> dict[str, Any]:
     """The run of ``idea`` on the history and its dates, and its reading by
     the adopted rule (``month_run.py``).
 
     Without ``placebo`` it is the idea's one run, refused before anything is loaded
     unless the card is the one confirmed and ``flips`` and ``seed`` are the card's own.
-    With ``placebo`` it rehearses the run on a placebo and reads no result of the idea."""
+    With ``placebo`` it rehearses the run on a placebo and reads no result of the idea.
+    ``failures`` and ``left_out``: the prices' own unless given."""
+    failures = source.prices.failures if failures is None else failures
+    left_out = source.prices.left_out if left_out is None else left_out
     if not placebo:
         refused = why_not_run(idea)
         if refused is not None:

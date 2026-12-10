@@ -228,7 +228,10 @@ class DailyHistoryService:
     def latest_build(self) -> tuple[str, str | None] | None:
         """The newest registered version's id and content hash, if any."""
         row = DatasetVersionsRepository(self._session).get_latest_validated(
-            dataset_name=DAILY_HISTORY_DATASET.dataset_key, price_basis=PriceBasis.RAW
+            dataset_name=DAILY_HISTORY_DATASET.dataset_key,
+            price_basis=PriceBasis.RAW,
+            # A bench is a daily history too (``bench_service.py``): not this build's.
+            source=DAILY_HISTORY_SOURCE,
         )
         if row is None:
             return None

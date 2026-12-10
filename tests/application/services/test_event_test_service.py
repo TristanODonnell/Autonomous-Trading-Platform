@@ -44,7 +44,11 @@ from autonomous_trading_platform.research.event_test.month_run import (
 )
 from autonomous_trading_platform.research.event_test.reading import PUBLISHED
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
-from autonomous_trading_platform.research.signal_screen.history import LeftOut
+from autonomous_trading_platform.research.signal_screen.history import (
+    FAILURES,
+    LEFT_OUT,
+    LeftOut,
+)
 from autonomous_trading_platform.research.signal_screen.sensitivity import WINDOW
 from tests.research.event_test.world import (
     A_CYCLE,
@@ -534,3 +538,50 @@ def test_one_dates_table_is_named_to_load_and_not_both():
     for given in ({}, {"dividend_dates": "a", "earnings_dates": "b"}):
         with pytest.raises(EventTestError, match="reads one dates table"):
             service.event_test_source(nothing, daily_history=HISTORY, **given)
+
+
+# --------------------------------------------------------------------- the two lists
+
+
+def _with_its_own() -> tuple[EventTestSource, int, int]:
+    """A source that brings an end written off and a day left out, as a bench does."""
+    last = first_session(25) + 6
+    frame = price_frame()
+    failed = frame[~((frame["symbol"] == "C1N03") & (frame["session"] > SESSIONS[last]))]
+    at = first_session(22) + 4
+    entry = LeftOut("C0N00", SESSIONS[at], SESSIONS[at], "by the bench's rule")
+    source = _source(failed)
+    prices = replace(source.prices, failures={"C1N03": SESSIONS[last]}, left_out=(entry,))
+    return replace(source, prices=prices), last, at
+
+
+def test_a_source_made_without_them_reads_the_two_lists_made_by_hand():
+    prices = _source().prices
+    assert prices.failures is FAILURES and prices.left_out is LEFT_OUT
+
+
+def test_a_reach_reads_the_ends_and_the_days_left_out_its_prices_bring():
+    source, last, at = _with_its_own()
+    report = run_event_reach(source, idea=DIVIDEND_MONTH, flips=1000)
+    assert report["source"]["failures"] == {"C1N03": SESSIONS[last].isoformat()}
+    entries = report["source"]["left_out"]["entries"]
+    assert [(entry["symbol"], entry["first"]) for entry in entries] == [
+        ("C0N00", SESSIONS[at].isoformat())
+    ]
+    # Given, they stand in place of the prices' own.
+    given = _reach(source)
+    assert given["source"]["failures"] == {}
+    assert given["source"]["left_out"]["entries"] == []
+
+
+def test_a_run_reads_the_ends_and_the_days_left_out_its_prices_bring():
+    source, last, at = _with_its_own()
+    report = run_event_idea(source, idea=DIVIDEND_MONTH, placebo=True, flips=200)
+    assert report["source"]["failures"] == {"C1N03": SESSIONS[last].isoformat()}
+    entries = report["source"]["left_out"]["entries"]
+    assert [(entry["symbol"], entry["first"]) for entry in entries] == [
+        ("C0N00", SESSIONS[at].isoformat())
+    ]
+    given = _run(source, placebo=True, flips=200)
+    assert given["source"]["failures"] == {}
+    assert given["source"]["left_out"]["entries"] == []

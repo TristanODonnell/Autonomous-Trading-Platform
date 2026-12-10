@@ -12,6 +12,7 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.dataset as ds
 
+from autonomous_trading_platform.storage.parquet import staged
 from autonomous_trading_platform.storage.parquet.datasets import DAILY_HISTORY_DATASET
 from autonomous_trading_platform.storage.parquet.paths import dataset_version_root, get_data_root
 
@@ -24,6 +25,17 @@ class ParquetDailyHistoryRepository:
 
     def version_root(self, dataset_version: str) -> Path:
         return dataset_version_root(self._base_path, DAILY_HISTORY_DATASET, dataset_version)
+
+    def read_manifest(self, dataset_version: str) -> str:
+        """The text of the manifest written beside a bench's bars. Raises
+        FileNotFoundError when the version has none (the 500's history has none)."""
+        text = staged.read_plan(DAILY_HISTORY_DATASET, self._base_path, dataset_version)
+        if text is None:
+            raise FileNotFoundError(
+                f"daily history version {dataset_version} has no manifest under "
+                f"{self.version_root(dataset_version)}"
+            )
+        return text
 
     def read_table(self, dataset_version: str) -> pa.Table:
         """The version's rows, with the dataset's columns in its order.
