@@ -218,7 +218,10 @@ class DividendDatesService:
     def latest_build(self) -> tuple[str, str | None] | None:
         """The newest registered version's id and content hash, if any."""
         row = DatasetVersionsRepository(self._session).get_latest_validated(
-            dataset_name=DIVIDEND_DATES_DATASET.dataset_key, price_basis=PriceBasis.RAW
+            dataset_name=DIVIDEND_DATES_DATASET.dataset_key,
+            price_basis=PriceBasis.RAW,
+            # A bench has dividend dates too (``bench_service.py``): not this build's.
+            source=DIVIDEND_DATES_SOURCE,
         )
         if row is None:
             return None

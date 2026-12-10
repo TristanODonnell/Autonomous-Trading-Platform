@@ -1542,3 +1542,148 @@ class TestBuildSecurityAdjustedBarsCli:
         args = build_parser().parse_args([*self._BASE, "--enforce"])
         assert args.func(args) == 1
         assert "Security adjusted bars not built: securities x" in capsys.readouterr().out
+
+
+class TestBuildBenchCli:
+    """``atp datasets build-bench``: options, the result file, the exit codes."""
+
+    _BASE = [
+        "datasets",
+        "build-bench",
+        "--adjusted-bars",
+        "security_adjusted_bars_x",
+        "--ranks",
+        "security_ranks_x",
+        "--top",
+        "1000",
+    ]
+    result: Any
+
+    @pytest.fixture()
+    def built(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """Replaces the service: records each call and returns ``self.result``."""
+        from autonomous_trading_platform.application.services import bench_service
+
+        calls: list[dict[str, Any]] = []
+        test = self
+
+        class _Service:
+            def __init__(self, session: Any, *, base_path: Any = None) -> None:
+                calls.append({"base_path": base_path})
+
+            def build(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs)
+                kwargs["progress"]("read part 3 of 36: 400000 bars")
+                if isinstance(test.result, Exception):
+                    raise test.result
+                return test.result
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(bench_service, "BenchService", _Service)
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        return calls
+
+    def _result(self, status: str, **fields: Any) -> Any:
+        from autonomous_trading_platform.contracts.runtime.bench import (
+            BenchBuildResult,
+            BenchReport,
+        )
+
+        return BenchBuildResult(
+            status=status,  # type: ignore[arg-type]
+            name="bench_top1000",
+            adjusted_bars="security_adjusted_bars_x",
+            ranks="security_ranks_x",
+            report=BenchReport(members_ever=2283, bars=4600000),
+            **fields,
+        )
+
+    def test_registered_and_needs_the_bars_the_ranks_the_top_and_one_mode(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([*self._BASE, "--plan"])
+        assert args.func is datasets_cmd.handle_build_bench
+        assert (args.adjusted_bars, args.ranks) == ("security_adjusted_bars_x", "security_ranks_x")
+        assert args.top == 1000
+        assert (args.plan, args.enforce, args.output, args.data_root) == (True, False, None, None)
+        for incomplete in (
+            self._BASE,
+            [*self._BASE, "--plan", "--enforce"],
+            [*self._BASE[:6], "--plan"],
+            [*self._BASE[:4], *self._BASE[6:], "--plan"],
+            [*self._BASE[:2], *self._BASE[4:], "--plan"],
+            [*self._BASE[:7], "many", "--plan"],
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args(incomplete)
+
+    def test_a_plan_writes_nothing_and_exits_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from autonomous_trading_platform.application.services.bench_service import bench_settings
+
+        self.result = self._result("planned")
+        args = build_parser().parse_args([*self._BASE, "--plan", "--data-root", "data"])
+        assert args.func(args) == 0
+        assert built[0]["base_path"] == Path("data") and built[0]["plan_only"] is True
+        assert (built[0]["adjusted_bars"], built[0]["ranks"]) == (
+            "security_adjusted_bars_x",
+            "security_ranks_x",
+        )
+        # The top asked for, and every other number the rules' own.
+        assert built[0]["settings"] == bench_settings(1000)
+        assert built[0]["now_utc"].tzinfo is UTC and isinstance(built[0]["now_utc"], datetime)
+        captured = capsys.readouterr()
+        assert "A bench of the top 1000 of security_adjusted_bars_x" in captured.out
+        assert '"status": "planned"' in captured.out and '"members_ever": 2283' in captured.out
+        # How far the build is goes to the other stream: the result stays JSON alone.
+        assert "read part 3 of 36" in captured.err and "read part 3 of 36" not in captured.out
+
+    def test_a_build_writes_its_result_to_the_output_file(
+        self, built: list[dict[str, Any]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
+        self.result = self._result(
+            "created", daily_history="daily_history_x", dividend_dates="dividend_dates_x"
+        )
+        output = tmp_path / "bench" / "result.json"
+        args = build_parser().parse_args([*self._BASE, "--enforce", "--output", str(output)])
+        assert args.func(args) == 0
+        assert built[0]["plan_only"] is False and built[0]["base_path"] is None
+        written = json.loads(output.read_text(encoding="utf-8"))
+        assert (written["status"], written["daily_history"], written["dividend_dates"]) == (
+            "created",
+            "daily_history_x",
+            "dividend_dates_x",
+        )
+        assert written["report"]["bars"] == 4600000
+        assert '"daily_history": "daily_history_x"' in capsys.readouterr().out
+
+    def test_a_bench_already_built_exits_zero(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("up_to_date", daily_history="daily_history_x")
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 0
+        assert '"status": "up_to_date"' in capsys.readouterr().out
+
+    def test_a_refusal_exits_one_and_says_why(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("refused", errors=["security ranks x are of other securities"])
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        out = capsys.readouterr().out
+        assert '"status": "refused"' in out
+        assert "Bench not built: security ranks x are of other securities" in out
+
+    def test_a_build_that_stops_on_what_it_read_or_wrote_exits_one(
+        self, built: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = ValueError("security ranks x: the file does not hold the ranks")
+        args = build_parser().parse_args([*self._BASE, "--enforce"])
+        assert args.func(args) == 1
+        assert "Bench not built: security ranks x: the file" in capsys.readouterr().out

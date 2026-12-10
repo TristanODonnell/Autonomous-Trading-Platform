@@ -9,7 +9,9 @@ nothing through the whole of v2.
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from datetime import date, timedelta
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -25,6 +27,7 @@ from autonomous_trading_platform.application.services.history_screen_service imp
 )
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
 from autonomous_trading_platform.research.signal_screen.history import (
+    FAILURES,
     HALVES,
     HISTORY_HORIZONS,
     LEFT_OUT,
@@ -1150,3 +1153,56 @@ def test_a_slip_in_the_list_stops_the_run():
             library=_rows("d.above_sma20"),
             left_out=[LeftOut("N03", saturday, saturday, "not a session")],
         )
+
+
+# ------------------------------------------------------------ the two lists
+
+
+def _with_its_own() -> tuple[HistoryScreenSource, date, date]:
+    """A source that brings an end written off and a day left out, as a bench does."""
+    days = _weekdays(300)
+    frame = _frame(days, _closes(300, 30, seed=5))
+    # N03 trades for the last time on session 150.
+    frame = frame[~((frame["symbol"] == "N03") & (frame["session"] > days[150]))]
+    source = replace(
+        _source(days, frame),
+        failures={"N03": days[150]},
+        left_out=(LeftOut("N07", days[200], days[200], "by the bench's rule"),),
+    )
+    return source, days[150], days[200]
+
+
+def test_a_source_made_without_them_reads_the_two_lists_made_by_hand():
+    days = _weekdays(30)
+    source = _source(days, _frame(days, _closes(30, 5, seed=1)))
+    assert source.failures is FAILURES and source.left_out is LEFT_OUT
+
+
+def test_a_screen_reads_the_ends_and_the_days_left_out_its_source_brings():
+    source, failed_on, out_on = _with_its_own()
+    settings = ScreenSettings(flips=100)
+    run = run_history_screen(source, library=_rows("d.above_sma20"), settings=settings)
+    assert run["source"]["failures"] == {"N03": failed_on.isoformat()}
+    entries = run["source"]["left_out"]["entries"]
+    assert [(entry["symbol"], entry["first"]) for entry in entries] == [("N07", out_on.isoformat())]
+    # Given, they stand in place of the source's own.
+    given = run_history_screen(
+        source, library=_rows("d.above_sma20"), settings=settings, failures={}, left_out=()
+    )
+    assert given["source"]["failures"] == {} and given["source"]["left_out"]["entries"] == []
+
+
+def test_a_reach_reads_the_ends_and_the_days_left_out_its_source_brings():
+    source, failed_on, out_on = _with_its_own()
+    asked: dict[str, Any] = {
+        "library": _rows("d.above_sma20"),
+        "kinds": ("excess",),
+        "cells_tried": (8,),
+        "settings": ScreenSettings(flips=100),
+    }
+    could = run_history_reach(source, **asked)
+    assert could["source"]["failures"] == {"N03": failed_on.isoformat()}
+    entries = could["source"]["left_out"]["entries"]
+    assert [(entry["symbol"], entry["first"]) for entry in entries] == [("N07", out_on.isoformat())]
+    given = run_history_reach(source, failures={}, left_out=(), **asked)
+    assert given["source"]["failures"] == {} and given["source"]["left_out"]["entries"] == []

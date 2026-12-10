@@ -82,17 +82,40 @@ class DatasetVersionsRepository(BaseRepository):
         *,
         dataset_name: str,
         price_basis: PriceBasis,
+        source: str | None = None,
     ) -> DatasetVersions | None:
+        """The newest validated version of the dataset; with ``source``, the newest one
+        that builder made. Two builders can write one kind of dataset (a bench writes a
+        daily history, as the 500's build does): each finds its own by its source."""
+        stmt = select(DatasetVersions).where(
+            DatasetVersions.dataset_name == dataset_name,
+            DatasetVersions.price_basis == price_basis,
+            DatasetVersions.validation_status == "validated",
+        )
+        if source is not None:
+            stmt = stmt.where(DatasetVersions.source == source)
+        stmt = stmt.order_by(DatasetVersions.created_at.desc())
+        return cast(DatasetVersions | None, self.session.scalars(stmt).first())
+
+    def list_validated_by_source(
+        self,
+        *,
+        dataset_name: str,
+        price_basis: PriceBasis,
+        source: str,
+    ) -> list[DatasetVersions]:
+        """Every validated version of the dataset that ``source`` made, newest first."""
         stmt = (
             select(DatasetVersions)
             .where(
                 DatasetVersions.dataset_name == dataset_name,
                 DatasetVersions.price_basis == price_basis,
                 DatasetVersions.validation_status == "validated",
+                DatasetVersions.source == source,
             )
             .order_by(DatasetVersions.created_at.desc())
         )
-        return cast(DatasetVersions | None, self.session.scalars(stmt).first())
+        return list(self.session.scalars(stmt).all())
 
     def list_validated_by_coverage_and_price_basis(
         self,

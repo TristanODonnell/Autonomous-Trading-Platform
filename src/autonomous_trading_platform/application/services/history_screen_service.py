@@ -32,7 +32,7 @@ day are not measured: there is no bar to measure them to.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from functools import partial
 from pathlib import Path
@@ -41,6 +41,10 @@ from typing import Any
 import numpy as np
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.application.services.bench_loader import (
+    BenchLoadError,
+    load_bench,
+)
 from autonomous_trading_platform.application.services.daily_history_loader import (
     DailyHistory,
     load_daily_history,
@@ -107,6 +111,11 @@ class HistoryScreenSource:
     # (the screen-only exception to the one-feed rule, plan decision D1), a finding on
     # a row that reads volume waits for the feed (``reading_history.py``).
     traded_feed: str | None = None
+    # The ends written off and the bars not counted. The 500's are two lists made by
+    # hand (``history.FAILURES`` and ``history.LEFT_OUT``); a bench brings its own, by
+    # rule, in its manifest (``bench_loader.py``).
+    failures: Mapping[str, date] = field(default_factory=lambda: FAILURES)
+    left_out: Sequence[LeftOut] = LEFT_OUT
 
 
 def _traded_feed() -> str:
@@ -127,6 +136,20 @@ def history_screen_source(
     )
 
     history = load_daily_history(session, daily_history, base_path=base_path)
+    try:
+        bench = load_bench(session, history, base_path=base_path)
+    except BenchLoadError as exc:
+        raise HistoryScreenError(str(exc)) from exc
+    if bench is not None:
+        # A bench's history: its members, its ends and its days left out are its own.
+        return HistoryScreenSource(
+            history=history,
+            spells=bench.spells,
+            sessions_between=RealMarketCalendar().trading_days,
+            traded_feed=_traded_feed(),
+            failures=bench.failures,
+            left_out=bench.left_out,
+        )
     constituents = load_sp500_constituents()
     if history.index_name != constituents.index_name:
         raise HistoryScreenError(
@@ -409,9 +432,10 @@ def run_history_screen(
     library: Library,
     settings: ScreenSettings | None = None,
     progress: Callable[[str], None] | None = None,
-    failures: Mapping[str, date] = FAILURES,
-    left_out: Sequence[LeftOut] = LEFT_OUT,
+    failures: Mapping[str, date] | None = None,
+    left_out: Sequence[LeftOut] | None = None,
 ) -> dict[str, Any]:
+    """``failures`` and ``left_out``: the source's own unless given."""
     if library.name in MEASURED_ONLY:
         # Held here as well as at the command line: this is the function that reads
         # the rows' results out.
@@ -419,6 +443,8 @@ def run_history_screen(
             f"library {library.name} is declared to be measured, not yet to be run: "
             "run_history_reach works out what a run could see"
         )
+    failures = source.failures if failures is None else failures
+    left_out = source.left_out if left_out is None else left_out
     loaded = _load(source, library=library, progress=progress, failures=failures, left_out=left_out)
     # The kinds of return the library is declared to be read on: the screen's own two,
     # unless it names others.
@@ -493,13 +519,16 @@ def run_history_reach(
     plants: int = 0,
     settings: ScreenSettings | None = None,
     progress: Callable[[str], None] | None = None,
-    failures: Mapping[str, date] = FAILURES,
-    left_out: Sequence[LeftOut] = LEFT_OUT,
+    failures: Mapping[str, date] | None = None,
+    left_out: Sequence[LeftOut] | None = None,
 ) -> dict[str, Any]:
     """What ``library`` could see on the history, on each of ``kinds`` of return, if the
     run tested each of ``cells_tried`` cells in all; with ``plants`` placebos planted
     on. No edge and no p-value of any row is in what comes back (``reach.py``). The
-    same history, sessions, names and halves as :func:`run_history_screen` reads."""
+    same history, sessions, names and halves as :func:`run_history_screen` reads.
+    ``failures`` and ``left_out``: the source's own unless given."""
+    failures = source.failures if failures is None else failures
+    left_out = source.left_out if left_out is None else left_out
     loaded = _load(source, library=library, progress=progress, failures=failures, left_out=left_out)
     sensitivity: dict[Scale, np.ndarray] | None = None
     known: dict[str, Any] | None = None
