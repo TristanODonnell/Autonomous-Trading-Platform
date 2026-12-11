@@ -6,6 +6,11 @@ traded on. The dates are read from the SEC's public filing lists: an announcemen
 form 8-K that reports under item 2.02, "Results of Operations and Financial Condition".
 A version is one Parquet file, registered under the lifecycle below, and what the build
 found is kept beside it as a report a person reads before any test is run on it.
+
+A history's names get their companies one of two ways. The 500's names are tickers: the
+SEC's list of current tickers says whose each is. A bench's names are securities, and
+each carries the companies that filed reports under its letters (its owners): the list
+of today is not asked, and ``EarningsDatesOwners`` says how the owners were read.
 """
 
 from __future__ import annotations
@@ -55,11 +60,44 @@ class EarningsDatesYear(BaseModel):
     names: int = 0
 
 
+class EarningsDatesOwners(BaseModel):
+    """How the names of a bench's history got their companies: the cases of the rule
+    (``research/event_test/earnings_dates.py``, "Whose filings, for a bench")."""
+
+    # Names with one owner: its filings on the days the name has bars.
+    one_owner: int = 0
+    # Names with two owners or more, one of them named for the security by the SEC's
+    # list of today. The named one is read on all the name's days, and
+    # - it was filing already when the name's bars begin: no other owner is read;
+    named_was_filing: int = 0
+    # - it began to file later: the others are read up to its first announcement;
+    named_took_over: int = 0
+    # - it has announced nothing on the name's days: the others are read between their
+    #   own reports.
+    named_announces_nothing: int = 0
+    # Names with two owners or more and none named (a security that no longer trades):
+    # each owner between its own first and last report under the security's letters.
+    none_named: int = 0
+    # Of those, the names two owners or more are read for. Whose dates they are is not
+    # told apart: every one is in the table.
+    not_told_apart: int = 0
+    not_told_apart_names: list[str] = Field(default_factory=list)
+    # Filings of the kind an owner made on a name's days that are not read for the name.
+    filings_not_read: int = 0
+    # Names with an owner and no row: no owner that is read filed one on their days (a
+    # company that reports to the SEC as a foreign one files none).
+    without_dates: int = 0
+    without_dates_names: list[str] = Field(default_factory=list)
+    # The days at each end of an owner's reports that still count as its own.
+    grace_days: int = 0
+
+
 class EarningsDatesReport(BaseModel):
-    # Tickers of the history.
+    # Names of the history: the 500's tickers, a bench's securities.
     tickers: int
-    # Tickers given a company by the SEC's list of current tickers, and the companies
-    # they are (two share classes are one company).
+    # Names given a company, and the companies they are (two share classes are one
+    # company). The 500's: by the SEC's list of current tickers. A bench's: the names
+    # with an owner, and every owner.
     matched: int
     companies: int
     # Tickers the list does not hold: a ticker a company no longer has, or a company
@@ -88,6 +126,8 @@ class EarningsDatesReport(BaseModel):
     # Matched tickers by announcements in a whole calendar year of the history: "0" to
     # "6", and "7+". Four is a company that announces each quarter and nothing else.
     name_years: dict[str, int] = Field(default_factory=dict)
+    # A bench's history only: how its names' owners were read.
+    owners: EarningsDatesOwners | None = None
 
 
 class EarningsDatesBuildResult(BaseModel):
@@ -99,8 +139,13 @@ class EarningsDatesBuildResult(BaseModel):
     first_day: date | None = None
     last_day: date | None = None
     tickers: int = 0
-    # Requests made of the SEC: its list of tickers, each company's list, and the older
-    # parts of the lists that do not reach back to the history's first day.
+    # A bench's history only: the companies whose filing lists are asked for (its
+    # names' owners), known before any request. The 500's are known once the SEC's list
+    # of tickers is read.
+    companies_to_ask: int = 0
+    # Requests made of the SEC: its list of tickers (the 500's only), each company's
+    # list, and the older parts of the lists that do not reach back to the history's
+    # first day.
     requests: int = 0
     content_hash: str | None = None
     report: EarningsDatesReport | None = None

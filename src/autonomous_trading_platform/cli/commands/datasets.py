@@ -163,7 +163,9 @@ def register(subparsers) -> None:
         help=(
             "Read the results announcements of a daily history's tickers from the SEC's "
             "public filing lists into one versioned dataset, with a report of what was "
-            "matched. Needs SEC_USER_AGENT. Nothing from the holdout is read."
+            "matched. A bench's history takes each name's company from its securities' "
+            "owners; another history from the SEC's list of current tickers. Needs "
+            "SEC_USER_AGENT. Nothing from the holdout is read."
         ),
     )
     earnings.add_argument(
@@ -171,7 +173,9 @@ def register(subparsers) -> None:
     )
     earnings_mode = earnings.add_mutually_exclusive_group(required=True)
     earnings_mode.add_argument(
-        "--plan", action="store_true", help="Count the tickers; ask the SEC nothing."
+        "--plan",
+        action="store_true",
+        help="Count the tickers, and a bench's companies to ask; ask the SEC nothing.",
     )
     earnings_mode.add_argument(
         "--enforce", action="store_true", help="Ask for the filing lists, read the dates, register."
