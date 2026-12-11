@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from autonomous_trading_platform.application.services import earnings_dates_service as module
+from autonomous_trading_platform.application.services.bench_loader import load_bench
 from autonomous_trading_platform.application.services.daily_history_loader import (
     load_daily_history,
 )
@@ -33,6 +34,9 @@ from autonomous_trading_platform.application.services.earnings_dates_service imp
     EarningsDatesService,
     earnings_dates_content_hash,
     earnings_dates_table,
+)
+from autonomous_trading_platform.application.services.securities_loader import (
+    SecuritiesLoadError,
 )
 from autonomous_trading_platform.application.services.worker_state_reset_service import (
     BUILT_RESEARCH_LIFECYCLES,
@@ -56,6 +60,7 @@ from autonomous_trading_platform.storage.sor.repositories.core.dataset_versions_
 from autonomous_trading_platform.universe.services.index_constituents_service import (
     parse_membership_csv,
 )
+from tests.application.services import test_bench_service as bench_world
 
 _NEW_YORK = ZoneInfo("America/New_York")
 START = date(2023, 3, 1)
@@ -294,8 +299,10 @@ def test_a_build_writes_one_file_and_registers_it(
         == load_daily_history(db_session, history, base_path=base_path).content_hash
     )
     assert metadata["rule"] == {"form": "8-K", "item": "2.02"}
+    assert metadata["companies_from"] == module.FROM_THE_LIST
     assert metadata["registry_stand_ins"] == ["price_basis"]
     assert row.source_manifest["daily_history"] == history
+    assert "securities" not in row.source_manifest
     service = EarningsDatesService(db_session, base_path=base_path)
     assert service.latest_build() == (version_id, result.content_hash)
 
@@ -533,3 +540,239 @@ def test_a_table_whose_file_was_changed_or_removed_is_refused(
     path.unlink()
     with pytest.raises(EarningsDatesLoadError, match="has no file under"):
         load_earnings_dates(db_session, version_id, base_path=base_path)
+
+
+# ------------------------------------------------------------------ a bench's history
+
+# The bench tests' world of 2019: three names, each a security of one company.
+#   KKK#2  company 11, bars from 2019-07-01 to 2019-11-29
+#   PPP#4  company 13, bars from 2019-10-01 to the end of the year
+#   SSS    company 14, bars from 2019-06-03 to the end of the year
+OWNER = {"KKK#2": 11, "PPP#4": 13, "SSS": 14}
+LATER = NOW + timedelta(minutes=1)
+
+
+def _owners_filings() -> dict[int, CompanyFilings]:
+    return {
+        11: CompanyFilings(
+            cik=11,
+            first_filed=date(2019, 7, 15),
+            filings=[
+                _filing(date(2019, 8, 6), "07:00"),
+                _filing(date(2019, 11, 5), "07:00"),
+                # After the name's last bar.
+                _filing(date(2019, 12, 10), "07:00"),
+            ],
+        ),
+        13: CompanyFilings(
+            cik=13,
+            first_filed=date(2019, 11, 5),
+            filings=[
+                # Before the name's first bar.
+                _filing(date(2019, 8, 6), "07:00"),
+                _filing(date(2019, 11, 5), "16:30"),
+            ],
+        ),
+        14: CompanyFilings(
+            cik=14,
+            first_filed=date(2019, 6, 12),
+            filings=[
+                _filing(date(2019, 7, 30), "07:00"),
+                _filing(date(2019, 10, 29), "07:00"),
+                _filing(date(2019, 9, 3), "07:00", items="5.02"),
+            ],
+        ),
+    }
+
+
+def _owners_sec(**options: Any) -> _Sec:
+    # The list of today would give every name another company: it is not to be asked.
+    return _Sec(_owners_filings(), listed={"KKK": 99, "PPP": 99, "SSS": 99}, **options)
+
+
+@pytest.fixture
+def bench(db_session: Session, base_path: Path) -> tuple[str, str]:
+    """A bench built as the command builds one: its history, and the securities it was
+    cut from."""
+    made = bench_world._make(db_session, base_path)
+    built = bench_world._build(db_session, base_path, made)
+    assert built.status == "created" and built.daily_history is not None, built.errors
+    return built.daily_history, made[2]
+
+
+def _build_bench(session: Session, base_path: Path, history: str, sec: _Sec | None = None):
+    return EarningsDatesService(session, base_path=base_path, source=sec or _owners_sec()).build(
+        daily_history=history, now_utc=LATER
+    )
+
+
+def test_a_plan_of_a_bench_counts_its_names_and_their_companies_and_asks_nothing(
+    db_session: Session, base_path: Path, bench: tuple[str, str], history: str
+):
+    sec = _owners_sec()
+    service = EarningsDatesService(db_session, base_path=base_path, source=sec)
+    result = service.build(daily_history=bench[0], now_utc=LATER, plan_only=True)
+    assert result.status == "planned" and result.errors == []
+    assert (result.tickers, result.companies_to_ask, result.requests) == (3, 3, 0)
+    assert sec.calls == [] and _files(base_path) == []
+    # The 500's companies are known only once the SEC's list is read.
+    planned = service.build(daily_history=history, now_utc=NOW, plan_only=True)
+    assert (planned.status, planned.tickers, planned.companies_to_ask) == ("planned", 4, 0)
+
+
+def test_a_benchs_dates_are_its_securities_owners_and_the_list_is_not_asked_for(
+    db_session: Session, base_path: Path, bench: tuple[str, str]
+):
+    history, _ = bench
+    sec = _owners_sec()
+    result = _build_bench(db_session, base_path, history, sec)
+    assert result.status == "created" and result.errors == []
+    first_day = load_daily_history(db_session, history, base_path=base_path).first_day
+    # Each owner's list once, from the history's first day on; the list of today never.
+    assert sec.calls == [(cik, first_day, ("8-K",)) for cik in (11, 13, 14)]
+    assert (result.requests, result.companies_to_ask, result.tickers) == (3, 3, 3)
+
+    assert result.dataset_version_id is not None
+    table = ParquetEarningsDatesRepository(base_path=base_path).read_table(
+        result.dataset_version_id
+    )
+    assert [
+        (row["symbol"], row["session"], row["cik"], row["filings"]) for row in table.to_pylist()
+    ] == [
+        ("KKK#2", date(2019, 8, 6), 11, 1),
+        ("KKK#2", date(2019, 11, 5), 11, 1),
+        # Accepted after the close: the next session's.
+        ("PPP#4", date(2019, 11, 6), 13, 1),
+        ("SSS", date(2019, 7, 30), 14, 1),
+        ("SSS", date(2019, 10, 29), 14, 1),
+    ]
+    report = result.report
+    assert report is not None and report.owners is not None
+    assert (report.tickers, report.matched, report.companies) == (3, 3, 3)
+    assert (report.filings, report.filings_in_window, report.announcements) == (7, 5, 5)
+    assert (report.not_on_the_list, report.later_company) == (0, 0)
+    assert (report.owners.one_owner, report.owners.none_named) == (3, 0)
+    assert (report.owners.filings_not_read, report.owners.without_dates) == (0, 0)
+
+
+def test_a_benchs_table_names_its_history_and_the_securities_it_was_read_off(
+    db_session: Session, base_path: Path, bench: tuple[str, str]
+):
+    history, securities = bench
+    result = _build_bench(db_session, base_path, history)
+    assert result.dataset_version_id is not None
+    row = _row(db_session, result.dataset_version_id)
+    assert (row.dataset_name, row.source) == ("earnings_dates", EARNINGS_DATES_SOURCE)
+    assert (row.validation_status, row.symbol_coverage) == ("validated", 3)
+    metadata = row.metadata_json
+    assert metadata["dataset_lifecycle"] == EARNINGS_DATES_LIFECYCLE
+    assert metadata["daily_history"] == history and metadata["rows"] == 5
+    # A worker reset that keeps the table keeps both.
+    assert metadata["source_versions"] == [history, securities]
+    assert metadata["companies_from"] == module.FROM_THE_OWNERS
+    assert metadata["rule"] == {"form": "8-K", "item": "2.02", "grace_days": 100}
+    assert metadata["report"]["owners"]["one_owner"] == 3
+    assert row.source_manifest["securities"] == securities
+
+    # A test takes the pair: the dates name this history by id and by content.
+    held = load_daily_history(db_session, history, base_path=base_path)
+    dates = load_earnings_dates(db_session, result.dataset_version_id, base_path=base_path)
+    assert (dates.daily_history, dates.daily_history_content_hash) == (history, held.content_hash)
+    assert set(dates.frame["symbol"]) == set(OWNER) == set(held.symbols)
+
+
+def test_each_history_has_its_own_newest_table(
+    db_session: Session, base_path: Path, bench: tuple[str, str], history: str
+):
+    of_the_500 = _build(db_session, base_path, history)
+    of_the_bench = _build_bench(db_session, base_path, bench[0])
+    assert (of_the_500.status, of_the_bench.status) == ("created", "created")
+    assert of_the_500.dataset_version_id != of_the_bench.dataset_version_id
+
+    service = EarningsDatesService(db_session, base_path=base_path)
+    assert service.latest_build(history) == (
+        of_the_500.dataset_version_id,
+        of_the_500.content_hash,
+    )
+    assert service.latest_build(bench[0]) == (
+        of_the_bench.dataset_version_id,
+        of_the_bench.content_hash,
+    )
+    # The newest of any history is the bench's, built a minute later; none for a
+    # history no table is laid on.
+    assert service.latest_build() == service.latest_build(bench[0])
+    assert service.latest_build("daily_history_of_no_table") is None
+
+    # Each build again finds its own, though the other's is as new or newer.
+    again = _build(db_session, base_path, history)
+    assert (again.status, again.dataset_version_id) == (
+        "up_to_date",
+        of_the_500.dataset_version_id,
+    )
+    again = _build_bench(db_session, base_path, bench[0])
+    assert (again.status, again.dataset_version_id) == (
+        "up_to_date",
+        of_the_bench.dataset_version_id,
+    )
+    assert len(_files(base_path)) == 2
+
+
+def test_a_bench_whose_manifest_or_securities_cannot_be_used_is_refused_before_any_request(
+    db_session: Session,
+    base_path: Path,
+    bench: tuple[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    history, securities = bench
+
+    def refused(match: str) -> None:
+        sec = _owners_sec()
+        result = _build_bench(db_session, base_path, history, sec)
+        assert result.status == "refused" and match in result.errors[0], result.errors
+        assert sec.calls == [] and _files(base_path) == []
+        assert (result.daily_history, result.tickers) == (history, 3)
+
+    held = module.load_securities(db_session, securities, base_path=base_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            module,
+            "load_securities",
+            lambda *_, **__: dataclasses.replace(held, content_hash="0" * 64),
+        )
+        refused("are not the ones the bench was cut from")
+    with monkeypatch.context() as patch:
+
+        def gone(*_: Any, **__: Any) -> Any:
+            raise SecuritiesLoadError(f"securities {securities} are not whole on disk")
+
+        patch.setattr(module, "load_securities", gone)
+        refused("are not whole on disk")
+    with monkeypatch.context() as patch:
+
+        def stranger(*_: Any, **__: Any) -> Any:
+            raise ValueError("the history holds bars of 'ZZZ', no member of its bench")
+
+        patch.setattr(module, "owned_names", stranger)
+        refused("no member of its bench")
+
+    # The securities asked for are the ones the bench's manifest names.
+    bench_of_it = load_bench(
+        db_session,
+        load_daily_history(db_session, history, base_path=base_path),
+        base_path=base_path,
+    )
+    assert bench_of_it is not None and bench_of_it.manifest.securities == securities
+    manifest = base_path / "daily_history" / f"dataset_version={history}" / "_plan.json"
+    assert manifest.is_file()
+    manifest.unlink()
+    refused(history)
+
+
+def test_a_refusal_by_the_sec_stops_a_benchs_build_and_writes_nothing(
+    db_session: Session, base_path: Path, bench: tuple[str, str]
+):
+    sec = _owners_sec(refuses=13)
+    result = _build_bench(db_session, base_path, bench[0], sec)
+    assert result.status == "refused" and "the SEC refused company 13" in result.errors[0]
+    assert [call[0] for call in sec.calls] == [11, 13] and _files(base_path) == []
+    assert EarningsDatesService(db_session, base_path=base_path).latest_build(bench[0]) is None

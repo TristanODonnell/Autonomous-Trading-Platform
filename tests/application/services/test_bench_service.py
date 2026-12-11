@@ -676,6 +676,10 @@ def base_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def made(db_session: Session, base_path: Path) -> Made:
+    return _make(db_session, base_path)
+
+
+def _make(db_session: Session, base_path: Path) -> Made:
     """The 2019 world on disk and registered: its adjusted bars, its ranks, and the
     securities and the dividends those were made from."""
     lookups = world._lookups(

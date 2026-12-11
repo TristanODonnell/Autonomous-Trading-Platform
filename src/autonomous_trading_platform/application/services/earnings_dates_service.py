@@ -10,6 +10,11 @@ so a test names the dates it ran on by version id.
 - **The tickers** are the daily history's, as it names them. A ticker the SEC's list
   does not hold, or gives to a company that had filed nothing when the history looked
   the ticker up, gets no dates: counted and named in the report.
+- **A bench's history** names securities, and each carries the companies that filed
+  reports under its letters (its owners, in the securities the bench was cut from).
+  The SEC's list of tickers is not asked for: each owner's filing list is, and the
+  reader's rule says which owner is read on which of a name's days. The build tells a
+  bench's history by its manifest; nothing is chosen by the caller.
 - **The window** is the history's own. A filing first traded outside its sessions is
   dropped.
 - **The sessions** are the days the history holds a bar on: with hundreds of names, a
@@ -39,9 +44,18 @@ import pandas as pd
 import pyarrow as pa
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.application.services.bench_loader import (
+    BenchLoadError,
+    load_bench,
+)
 from autonomous_trading_platform.application.services.daily_history_loader import (
+    DailyHistory,
     DailyHistoryLoadError,
     load_daily_history,
+)
+from autonomous_trading_platform.application.services.securities_loader import (
+    SecuritiesLoadError,
+    load_securities,
 )
 from autonomous_trading_platform.contracts.common.enums import BarInterval, PriceBasis
 from autonomous_trading_platform.contracts.runtime.dataset_version import DatasetVersion
@@ -57,9 +71,13 @@ from autonomous_trading_platform.research.event_test.earnings_dates import (
     ANNOUNCEMENT_FORM,
     ANNOUNCEMENT_ITEM,
     COLUMNS,
+    GRACE_DAYS,
+    OwnedName,
     history_tickers,
     match_companies,
+    owned_names,
     read_earnings_dates,
+    read_owned_earnings_dates,
 )
 from autonomous_trading_platform.research.pipeline.holdout import HOLDOUT_START
 from autonomous_trading_platform.runtime.services.dataset_registration_service import (
@@ -82,6 +100,13 @@ logger = get_logger(__name__)
 REGISTRY_STAND_INS = ["price_basis"]
 # Companies between two words on how far the asking is.
 SAID_EVERY = 100
+# ``metadata_json.companies_from`` of the row: where the names' companies came from.
+FROM_THE_LIST = "the SEC's list of current tickers"
+FROM_THE_OWNERS = "the owners of the bench's securities"
+
+
+class _Refused(Exception):
+    """The history's bench cannot be used; the message says why."""
 
 
 class FilingsSource(Protocol):
@@ -149,19 +174,30 @@ class EarningsDatesService:
             return EarningsDatesBuildResult(
                 status="refused", errors=["the daily history holds no bar"], **found
             )
+        # A bench's names with their owners; None for a history that is not a bench's.
+        try:
+            names, securities = self._owned_names(history, tickers)
+        except _Refused as exc:
+            return EarningsDatesBuildResult(status="refused", errors=[str(exc)], **found)
+        if names is not None:
+            found["companies_to_ask"] = len({owner.cik for name in names for owner in name.owners})
         if plan_only:
             return EarningsDatesBuildResult(status="planned", **found)
 
         sessions = sorted(set(history.frame["session"]))
         source: FilingsSource | None = self._source
+        listed: dict[str, int] = {}
         try:
             # Made here and not before: a build that is refused asks nothing, and needs
             # no contact to say so.
             if source is None:
                 source = _edgar()
-            listed = dict(source.companies())
-            matched, _ = match_companies(tickers, listed)
-            wanted = sorted(set(matched.values()))
+            if names is None:
+                listed = dict(source.companies())
+                matched, _ = match_companies(tickers, listed)
+                wanted = sorted(set(matched.values()))
+            else:
+                wanted = sorted({owner.cik for name in names for owner in name.owners})
             companies: dict[int, CompanyFilings] = {}
             for at, cik in enumerate(wanted):
                 if progress is not None and at % SAID_EVERY == 0:
@@ -178,7 +214,10 @@ class EarningsDatesService:
                 close()
         found["requests"] = int(source.requests)
 
-        dates, report_fields = read_earnings_dates(tickers, listed, companies, sessions)
+        if names is None:
+            dates, report_fields = read_earnings_dates(tickers, listed, companies, sessions)
+        else:
+            dates, report_fields = read_owned_earnings_dates(names, companies, sessions)
         if dates.empty:
             return EarningsDatesBuildResult(
                 status="refused",
@@ -190,7 +229,7 @@ class EarningsDatesService:
         content_hash = earnings_dates_content_hash(table)
         found.update(content_hash=content_hash, report=report)
 
-        existing = self.latest_build()
+        existing = self.latest_build(daily_history)
         if existing is not None and existing[1] == content_hash:
             return EarningsDatesBuildResult(
                 status="up_to_date", dataset_version_id=existing[0], **found
@@ -203,6 +242,7 @@ class EarningsDatesService:
             report=report,
             found=found,
             history_content_hash=history.content_hash,
+            securities=securities,
         )
         logger.info(
             "earnings_dates.created",
@@ -215,17 +255,53 @@ class EarningsDatesService:
         )
         return EarningsDatesBuildResult(status="created", dataset_version_id=version_id, **found)
 
-    def latest_build(self) -> tuple[str, str | None] | None:
-        """The newest registered version's id and content hash, if any."""
-        row = DatasetVersionsRepository(self._session).get_latest_validated(
-            dataset_name=EARNINGS_DATES_DATASET.dataset_key, price_basis=PriceBasis.RAW
+    def latest_build(self, daily_history: str | None = None) -> tuple[str, str | None] | None:
+        """The newest registered version's id and content hash, if any. With
+        ``daily_history``: the newest laid on that history. A table is paired with one
+        history, and two histories (the 500's, a bench's) each have their own."""
+        rows = DatasetVersionsRepository(self._session).list_validated_by_source(
+            dataset_name=EARNINGS_DATES_DATASET.dataset_key,
+            price_basis=PriceBasis.RAW,
+            source=EARNINGS_DATES_SOURCE,
         )
-        if row is None:
-            return None
-        found = (row.metadata_json or {}).get("content_hash")
-        return row.dataset_version_id, str(found) if found is not None else None
+        for row in rows:
+            metadata = row.metadata_json or {}
+            if daily_history is None or metadata.get("daily_history") == daily_history:
+                found = metadata.get("content_hash")
+                return row.dataset_version_id, str(found) if found is not None else None
+        return None
 
     # ----------------------------------------------------------------- private
+
+    def _owned_names(
+        self, history: DailyHistory, tickers: pd.DataFrame
+    ) -> tuple[list[OwnedName] | None, str | None]:
+        """The names of a bench's history with their owners, and the securities they
+        were read from; ``(None, None)`` for a history that is not a bench's."""
+        try:
+            bench = load_bench(self._session, history, base_path=self._base_path)
+        except BenchLoadError as exc:
+            raise _Refused(str(exc)) from exc
+        if bench is None:
+            return None, None
+        manifest = bench.manifest
+        try:
+            securities = load_securities(
+                self._session, manifest.securities, base_path=self._base_path
+            )
+        except SecuritiesLoadError as exc:
+            raise _Refused(str(exc)) from exc
+        if securities.content_hash != manifest.securities_content_hash:
+            raise _Refused(
+                f"securities {manifest.securities} are not the ones the bench was cut from "
+                f"(content hash {securities.content_hash[:12]}, the bench's "
+                f"{manifest.securities_content_hash[:12]})"
+            )
+        try:
+            names = owned_names(tickers, manifest.members, securities.manifest.securities)
+        except ValueError as exc:
+            raise _Refused(str(exc)) from exc
+        return names, manifest.securities
 
     def _write_and_register(
         self,
@@ -236,7 +312,14 @@ class EarningsDatesService:
         report: EarningsDatesReport,
         found: dict[str, Any],
         history_content_hash: str,
+        securities: str | None,
     ) -> str:
+        # A bench's table is read off its securities' owners: the row names them, and a
+        # worker reset that keeps the table keeps them.
+        of_a_bench = securities is not None
+        rule: dict[str, Any] = {"form": ANNOUNCEMENT_FORM, "item": ANNOUNCEMENT_ITEM}
+        if of_a_bench:
+            rule["grace_days"] = GRACE_DAYS
         version_id = generate_dataset_version(EARNINGS_DATES_DATASET.dataset_key)
         root = dataset_version_root(self._base_path, EARNINGS_DATES_DATASET, version_id)
         write_table(table, EARNINGS_DATES_DATASET, self._base_path, version_id)
@@ -264,6 +347,7 @@ class EarningsDatesService:
                         "pipeline": EARNINGS_DATES_SOURCE,
                         "daily_history": found["daily_history"],
                         "records": "the SEC's filing lists, by company",
+                        **({"securities": securities} if of_a_bench else {}),
                     },
                     metadata_json={
                         "dataset_lifecycle": EARNINGS_DATES_LIFECYCLE,
@@ -271,9 +355,13 @@ class EarningsDatesService:
                         "daily_history": found["daily_history"],
                         "daily_history_content_hash": history_content_hash,
                         # A worker reset keeps a built dataset and the versions it names here.
-                        "source_versions": [found["daily_history"]],
+                        "source_versions": [
+                            found["daily_history"],
+                            *([securities] if securities is not None else []),
+                        ],
                         "rows": table.num_rows,
-                        "rule": {"form": ANNOUNCEMENT_FORM, "item": ANNOUNCEMENT_ITEM},
+                        "rule": rule,
+                        "companies_from": FROM_THE_OWNERS if of_a_bench else FROM_THE_LIST,
                         "report": report.model_dump(mode="json"),
                         "registry_stand_ins": REGISTRY_STAND_INS,
                     },
