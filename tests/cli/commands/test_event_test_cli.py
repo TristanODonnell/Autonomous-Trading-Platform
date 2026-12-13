@@ -10,7 +10,11 @@ import pytest
 from autonomous_trading_platform.cli.commands import research as research_cmd
 from autonomous_trading_platform.cli.main import build_parser
 from autonomous_trading_platform.research.event_test import ideas
-from autonomous_trading_platform.research.event_test.ideas import DIVIDEND_MONTH, EARNINGS_MONTH
+from autonomous_trading_platform.research.event_test.ideas import (
+    DIVIDEND_MONTH,
+    DIVIDEND_MONTH_OFF_INDEX,
+    EARNINGS_MONTH,
+)
 
 _BASE = ["research", "event-test"]
 _DATA = [*_BASE, "--daily-history", "daily_history_x", "--dividend-dates", "dividend_dates_y"]
@@ -153,8 +157,9 @@ def test_a_run_hands_the_service_its_options_and_prints_the_reading(monkeypatch,
     session = _Session()
     seen: dict = {}
 
-    def source(given, *, daily_history, dividend_dates, earnings_dates):
+    def source(given, *, daily_history, dividend_dates, earnings_dates, index_names):
         seen["source"] = (given, daily_history, dividend_dates, earnings_dates)
+        seen["index_names"] = index_names
         return "the source"
 
     def run(given, *, idea, placebo, flips, seed, progress):
@@ -172,6 +177,8 @@ def test_a_run_hands_the_service_its_options_and_prints_the_reading(monkeypatch,
 
     assert research_cmd.handle_event_test(build_parser().parse_args(_RUN)) == 0
     assert seen["source"] == (session, "daily_history_x", "dividend_dates_y", None)
+    # The dividend month counts every member: which are the index's is not loaded.
+    assert seen["index_names"] is False
     assert seen["run"] == ("the source", DIVIDEND_MONTH, False, None, None)
     assert session.closed
     captured = capsys.readouterr()
@@ -221,8 +228,9 @@ def test_a_reach_hands_the_service_its_options_and_writes_the_result(monkeypatch
     seen: dict = {}
     report = _report()
 
-    def source(given, *, daily_history, dividend_dates, earnings_dates):
+    def source(given, *, daily_history, dividend_dates, earnings_dates, index_names):
         seen["source"] = (given, daily_history, dividend_dates, earnings_dates)
+        seen["index_names"] = index_names
         return "the source"
 
     def reach(given, *, idea, plants, flips, seed, progress):
@@ -259,7 +267,7 @@ def test_data_that_cannot_be_loaded_says_why_and_exits_one(monkeypatch, capsys):
 
     session = _Session()
 
-    def source(given, *, daily_history, dividend_dates, earnings_dates):
+    def source(given, *, daily_history, dividend_dates, earnings_dates, index_names):
         raise RuntimeError("dataset version dividend_dates_y is not registered in this database")
 
     monkeypatch.setattr(research_cmd, "get_session", lambda: session)
@@ -329,8 +337,9 @@ def test_the_earnings_month_is_described_measured_and_run_on_its_card(monkeypatc
     session = _Session()
     seen: dict = {}
 
-    def source(given, *, daily_history, dividend_dates, earnings_dates):
+    def source(given, *, daily_history, dividend_dates, earnings_dates, index_names):
         seen["source"] = (given, daily_history, dividend_dates, earnings_dates)
+        seen["index_names"] = index_names
         return "the source"
 
     def reach(given, *, idea, plants, flips, seed, progress):
@@ -342,6 +351,7 @@ def test_the_earnings_month_is_described_measured_and_run_on_its_card(monkeypatc
     monkeypatch.setattr(service, "run_event_reach", reach)
     assert research_cmd.handle_event_test(parse([*_EARNINGS_DATA, "--reach"])) == 0
     assert seen["source"] == (session, "daily_history_x", None, "earnings_dates_z")
+    assert seen["index_names"] is False
     assert seen["reach"] == ("the source", EARNINGS_MONTH, 0)
     assert capsys.readouterr().out.startswith("What a run of earnings_month could see")
     assert session.closed
@@ -356,3 +366,73 @@ def test_the_earnings_month_is_described_measured_and_run_on_its_card(monkeypatc
     assert seen["source"] == (session, "daily_history_x", None, "earnings_dates_z")
     assert seen["run"] == ("the source", EARNINGS_MONTH, False, None, None)
     assert capsys.readouterr().out.startswith("The one run of earnings_month (card fe43123ced6a)")
+
+
+# ------------------------------------------------------- the index's members left out
+
+
+def test_an_idea_that_leaves_the_indexs_members_out_has_them_loaded(monkeypatch, capsys):
+    from autonomous_trading_platform.application.services import event_test_service as service
+
+    parse = build_parser().parse_args
+    off_index = [*_DATA[:2], "--idea", "dividend_month_off_index", *_DATA[2:]]
+    monkeypatch.setattr(research_cmd, "get_session", lambda: pytest.fail("no session expected"))
+    describe = [*_BASE, "--idea", "dividend_month_off_index", "--describe"]
+    assert research_cmd.handle_event_test(parse(describe)) == 0
+    text = capsys.readouterr().out
+    assert text.splitlines()[0] == "Idea dividend_month_off_index"
+    assert "  A name that is the index's is not counted (" in text
+    assert text.splitlines()[-1] == (
+        "  Confirmed by the user: declared to be run once, on this card."
+    )
+    # Declared to be measured again, its run is refused before a session is opened.
+    with monkeypatch.context() as patch:
+        patch.setattr(ideas, "MEASURED_ONLY", frozenset({"dividend_month_off_index"}))
+        assert research_cmd.handle_event_test(parse([*off_index, "--run"])) == 2
+        assert "idea dividend_month_off_index is declared to be measured" in (
+            capsys.readouterr().out
+        )
+
+    # What a run could see is worked out, with the bench's index names asked for.
+    session = _Session()
+    seen: dict = {}
+
+    def source(given, *, daily_history, dividend_dates, earnings_dates, index_names):
+        seen["source"] = (given, daily_history, dividend_dates, earnings_dates, index_names)
+        return "the source"
+
+    def reach(given, *, idea, plants, flips, seed, progress):
+        seen["reach"] = (given, idea, plants)
+        return {**_report(), "idea": DIVIDEND_MONTH_OFF_INDEX.describe()}
+
+    monkeypatch.setattr(research_cmd, "get_session", lambda: session)
+    monkeypatch.setattr(service, "event_test_source", source)
+    monkeypatch.setattr(service, "run_event_reach", reach)
+    assert research_cmd.handle_event_test(parse([*off_index, "--reach", "--plants", "40"])) == 0
+    assert seen["source"] == (session, "daily_history_x", "dividend_dates_y", None, True)
+    assert seen["reach"] == ("the source", DIVIDEND_MONTH_OFF_INDEX, 40)
+    assert capsys.readouterr().out.startswith("What a run of dividend_month_off_index could see")
+    assert session.closed
+
+    # Its one run asks for them too, and is handed the confirmed card.
+    def run(given, *, idea, placebo, flips, seed, progress):
+        seen["run"] = (given, idea, placebo, flips, seed)
+        return {**_run_report(), "idea": DIVIDEND_MONTH_OFF_INDEX.describe()}
+
+    seen.pop("source")
+    monkeypatch.setattr(service, "run_event_idea", run)
+    assert research_cmd.handle_event_test(parse([*off_index, "--run"])) == 0
+    assert seen["source"] == (session, "daily_history_x", "dividend_dates_y", None, True)
+    assert seen["run"] == ("the source", DIVIDEND_MONTH_OFF_INDEX, False, None, None)
+    assert capsys.readouterr().out.startswith("The one run of dividend_month_off_index (card 54c3")
+
+    # A history that is no bench's cannot say which they are: said, and nothing read out.
+    def not_a_bench(given, **asked):
+        raise service.EventTestError(
+            "daily history daily_history_x is not a bench's: which of its names are an "
+            "index's is not known"
+        )
+
+    monkeypatch.setattr(service, "event_test_source", not_a_bench)
+    assert research_cmd.handle_event_test(parse([*off_index, "--reach"])) == 1
+    assert "event test: daily history daily_history_x is not a bench's" in capsys.readouterr().out

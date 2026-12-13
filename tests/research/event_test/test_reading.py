@@ -208,3 +208,29 @@ def test_the_earnings_papers_size_is_said_by_its_own_two_figures():
     ) in text
     # The dividend paper's lines are as they were: its first figure is the nearer.
     assert "the first is the nearer." in "\n".join(reading_lines(_read()))
+
+
+def test_the_dividend_month_off_the_index_is_read_beside_the_same_paper():
+    """Its names are the ones never in the index, each at the same weight: the paper's
+    figure with every stock at the same weight is the nearer, and the lines say why."""
+    from autonomous_trading_platform.research.event_test.ideas import IDEAS
+
+    # Every idea is read beside a paper.
+    assert set(PUBLISHED) == set(IDEAS)
+    paper = PUBLISHED["dividend_month_off_index"]
+    assert paper["where"] == PAPER["where"] and paper["pct_a_month"] == PAPER["pct_a_month"]
+    assert PAPER["nearer_ours"] == "weighted_by_size" and paper["nearer_ours"] == "same_weight"
+    reading = _read(published=paper)
+    assert reading["beside_the_paper"]["why_nearer"] == paper["why_nearer"]
+    assert reading["beside_the_paper"]["nearer_ours"] == "same_weight"
+    text = "\n".join(reading_lines(reading))
+    assert (
+        "The names never in the index are smaller companies, each held at the same "
+        "weight: the second is the nearer."
+    ) in text
+    assert "Index members are large companies" not in text
+    # A paper that does not say why is read as before, and carries no reason.
+    assert "why_nearer" not in _read()["beside_the_paper"]
+    assert "Index members are large companies: the first is the nearer." in "\n".join(
+        reading_lines(_read())
+    )

@@ -6,11 +6,19 @@ What the 500 takes from a member file and two lists made by hand, a bench brings
 its manifest: who is a member and when, the ends written off, the days left out. A
 test asks here whether the history it was handed is a bench's, and takes the three
 from it when it is.
+
+**Which names are an index's** (``index_names``; the wider bench, piece 4). A test of an
+idea already run on the 500 reads a bench without the 500's names. The manifest does
+not say which they are: they are read from the securities the bench was cut from and
+the index's member file, by two rules that each find what the other misses. Held on
+the top 3,000 against the bars the 500's tests read (2026-12-11): the two together left
+out every one of the 693 names those tests read, and nine more.
 """
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -20,7 +28,12 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.application.services.daily_history_loader import DailyHistory
+from autonomous_trading_platform.application.services.securities_loader import (
+    SecuritiesLoadError,
+    load_securities,
+)
 from autonomous_trading_platform.contracts.runtime.bench import BENCH_SOURCE, BenchManifest
+from autonomous_trading_platform.contracts.runtime.securities import Security
 from autonomous_trading_platform.research.signal_screen.history import LeftOut
 from autonomous_trading_platform.storage.parquet.repositories.parquet_daily_history_repository import (
     ParquetDailyHistoryRepository,
@@ -28,6 +41,13 @@ from autonomous_trading_platform.storage.parquet.repositories.parquet_daily_hist
 from autonomous_trading_platform.storage.sor.repositories.core.dataset_versions_repository import (
     DatasetVersionsRepository,
 )
+from autonomous_trading_platform.universe.services.index_constituents_service import (
+    IndexConstituents,
+    load_sp500_constituents,
+)
+
+# A ticker's stays in an index: the first day, and the day it left (None: still in).
+Stays = Mapping[str, Sequence[tuple[date, date | None]]]
 
 
 class BenchLoadError(RuntimeError):
@@ -135,3 +155,81 @@ def load_bench(
         return bench_of(manifest)
     except ValueError as exc:
         raise BenchLoadError(f"bench history {version}: {exc}") from exc
+
+
+def index_names(
+    manifest: BenchManifest, securities: Iterable[Security], stays: Stays
+) -> frozenset[str]:
+    """The names of a bench that are an index's.
+
+    A name is the index's when either holds:
+
+    - its security is one the index's member days own, by the securities' own word
+      (``Security.in_index``). That is read off the bars, so it finds a company that has
+      changed its ticker since;
+    - one of the lookups its bars come from carries an index ticker's letters over days
+      that overlap a stay of that ticker in the index. The index asks each ticker once,
+      so of two members that used the same letters one after the other the first rule
+      finds the later one only; this finds the earlier.
+
+    Both err towards calling a name the index's: the second also takes a company that
+    took a member's letters while the member's stay was still running.
+
+    Raises ValueError when a member's security is not among ``securities``."""
+    by_id = {security.security_id: security for security in securities}
+    found: set[str] = set()
+    for member in manifest.members:
+        security = by_id.get(member.security_id)
+        if security is None:
+            raise ValueError(
+                f"member {member.name} is security {member.security_id}, which the "
+                "securities do not hold"
+            )
+        if security.in_index or any(
+            piece.first_session < (left or date.max) and piece.last_session >= first
+            for piece in security.pieces
+            for first, left in stays.get(piece.symbol, ())
+        ):
+            found.add(member.name)
+    return frozenset(found)
+
+
+def load_index_names(
+    session: Session,
+    bench: Bench,
+    *,
+    constituents: IndexConstituents | None = None,
+    base_path: str | Path | None = None,
+) -> frozenset[str]:
+    """``index_names`` of a loaded bench: from the securities its manifest names and the
+    index's member file (``constituents``; the S&P 500's unless given).
+
+    Raises BenchLoadError when those securities cannot be read, are not the ones the
+    bench was cut from, were made for another index than the member file's, or do not
+    hold a member's security."""
+    manifest = bench.manifest
+    try:
+        securities = load_securities(session, manifest.securities, base_path=base_path)
+    except SecuritiesLoadError as exc:
+        raise BenchLoadError(f"bench {manifest.name}: {exc}") from exc
+    if securities.content_hash != manifest.securities_content_hash:
+        raise BenchLoadError(
+            f"bench {manifest.name} was cut from securities {manifest.securities} "
+            f"({manifest.securities_content_hash[:12]}); they are now "
+            f"{securities.content_hash[:12]}"
+        )
+    members = constituents or load_sp500_constituents()
+    if members.index_name != securities.manifest.index_name:
+        raise BenchLoadError(
+            f"securities {manifest.securities} were made for the index "
+            f"{securities.manifest.index_name!r}, and the member file here is of "
+            f"{members.index_name!r}"
+        )
+    stays = {
+        symbol: [(spell.start, spell.end) for spell in spells]
+        for symbol, spells in members.spells_between(manifest.first_day, manifest.last_day).items()
+    }
+    try:
+        return index_names(manifest, securities.manifest.securities, stays)
+    except ValueError as exc:
+        raise BenchLoadError(f"bench {manifest.name}: {exc}") from exc

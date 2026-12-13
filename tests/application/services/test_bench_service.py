@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,9 @@ from autonomous_trading_platform.application.services.bar_lookups_service import
 from autonomous_trading_platform.application.services.bench_loader import (
     BenchLoadError,
     bench_of,
+    index_names,
     load_bench,
+    load_index_names,
     why_left_out,
 )
 from autonomous_trading_platform.application.services.bench_service import (
@@ -1509,3 +1512,182 @@ def test_the_dividend_dates_of_a_cut_are_those_of_its_members_alone() -> None:
         "dividend_dates_too_small": 0,
         "names_with_dividend_dates": 1,
     }
+
+
+# ====================================================================== the index's names
+
+
+def _lettered(number: int, *pieces: tuple[str, int, int], in_index: bool = False) -> Security:
+    """A security whose bars come from these lookups: the letters, the first day, the last."""
+    first, last = min(piece[1] for piece in pieces), max(piece[2] for piece in pieces)
+    one = _security(number, pieces[0][0], 10 * number, first, last)
+    made: Security = one.model_copy(
+        update={
+            "in_index": in_index,
+            "pieces": [
+                SecurityPiece(
+                    symbol=letters,
+                    asof=D(last),
+                    first_session=D(first),
+                    last_session=D(last),
+                    bars=last - first + 1,
+                )
+                for letters, first, last in pieces
+            ],
+        }
+    )
+    return made
+
+
+def test_a_name_is_the_indexs_by_the_securities_word_or_by_its_letters_in_a_stay() -> None:
+    manifest = _manifest()  # AAA is security 1, BBB security 2
+    plain = [_lettered(1, ("AAA", 100, 200)), _lettered(2, ("BBB", 100, 200))]
+    assert index_names(manifest, plain, {}) == frozenset()
+    # The securities' own word, whatever letters the index knew it by.
+    owned = [_lettered(1, ("AAA", 100, 200), in_index=True), plain[1]]
+    assert index_names(manifest, owned, {}) == {"AAA"}
+    assert index_names(manifest, owned, {"OLD": [(D(0), None)]}) == {"AAA"}
+    # Its letters, over days that overlap a stay of those letters in the index.
+    assert index_names(manifest, plain, {"BBB": [(D(150), D(160))]}) == {"BBB"}
+    assert index_names(manifest, plain, {"BBB": [(D(0), None)]}) == {"BBB"}
+    assert index_names(manifest, owned, {"BBB": [(D(150), D(160))]}) == {"AAA", "BBB"}
+    # A security of the table that is no member of the bench is nobody's name.
+    more = [*plain, _lettered(3, ("CCC", 100, 200), in_index=True)]
+    assert index_names(manifest, more, {"CCC": [(D(0), None)]}) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("stay", "the_indexs"),
+    [
+        # The ticker left on the bars' first day: it was no member on any of them.
+        ((D(0), D(100)), False),
+        ((D(0), D(101)), True),
+        # It came in on the bars' last day, and the day after.
+        ((D(200), None), True),
+        ((D(201), None), False),
+        ((D(201), D(300)), False),
+        ((D(120), D(121)), True),
+    ],
+)
+def test_a_stay_overlaps_the_bars_from_its_first_day_to_the_day_before_it_left(
+    stay: tuple[date, date | None], the_indexs: bool
+) -> None:
+    plain = [_lettered(1, ("AAA", 100, 200)), _lettered(2, ("BBB", 100, 200))]
+    found = index_names(_manifest(), plain, {"BBB": [(D(300), D(310)), stay]})
+    assert found == ({"BBB"} if the_indexs else frozenset())
+
+
+def test_every_lookup_a_securitys_bars_come_from_is_read_and_under_its_own_letters() -> None:
+    manifest = _manifest()
+    # Security 2 traded as OLD to day 149 and as BBB from day 150.
+    changed = [_lettered(1, ("AAA", 100, 200)), _lettered(2, ("BBB", 150, 200), ("OLD", 100, 149))]
+    assert index_names(manifest, changed, {"OLD": [(D(0), D(120))]}) == {"BBB"}
+    # A stay of OLD after it stopped trading as OLD is another company's.
+    assert index_names(manifest, changed, {"OLD": [(D(150), None)]}) == frozenset()
+    # And a stay of BBB before it took those letters.
+    assert index_names(manifest, changed, {"BBB": [(D(0), D(150))]}) == frozenset()
+    assert index_names(manifest, changed, {"BBB": [(D(0), D(151))]}) == {"BBB"}
+    # Letters no lookup of its carries say nothing of it.
+    assert index_names(manifest, changed, {"XXX": [(D(0), None)]}) == frozenset()
+
+
+def test_a_member_whose_security_the_table_does_not_hold_is_refused() -> None:
+    with pytest.raises(ValueError, match="member BBB is security 2, which the\\s+securities"):
+        index_names(_manifest(), [_lettered(1, ("AAA", 100, 200))], {})
+
+
+def _stays(*lines: str, index_name: str = "test500") -> Any:
+    return world.parse_membership_csv(["ticker,start_date,end_date", *lines], index_name=index_name)
+
+
+def test_the_index_names_of_a_stored_bench_are_read_from_its_securities_and_the_member_file(
+    db_session: Session, base_path: Path, made: Made
+) -> None:
+    result = _build(db_session, base_path, made)
+    history = load_daily_history(db_session, result.daily_history, base_path=base_path)
+    bench = load_bench(db_session, history, base_path=base_path)
+    assert bench is not None and set(bench.spells) == {"KKK#2", "PPP#4", "SSS"}
+
+    def names(constituents: Any) -> frozenset[str]:
+        return load_index_names(db_session, bench, constituents=constituents, base_path=base_path)
+
+    # The world's own index names AAA and ZZZ: no member of this bench.
+    assert names(world.INDEX) == frozenset()
+    # KKK#2 has bars from 2019-07-01: a stay of KKK to August overlaps them. Another
+    # security traded as KKK too, and is no member of the bench. PPP#4's bars begin on
+    # 2019-10-01, the day PPP left.
+    given = _stays("KKK,2019-01-01,2019-08-01", "PPP,2019-01-01,2019-10-01")
+    assert names(given) == {"KKK#2"}
+    assert names(_stays("PPP,2019-01-01,2019-10-02", "SSS,2019-12-31,")) == {"PPP#4", "SSS"}
+    # A stay that ended before its bars begin is another company's.
+    assert names(_stays("SSS,2000-01-03,2016-01-04")) == frozenset()
+    # And one that began after its last bar: KKK#2's is on 2019-11-29.
+    assert names(_stays("KKK,2019-12-02,")) == frozenset()
+    assert names(_stays("KKK,2019-11-29,")) == {"KKK#2"}
+
+
+def test_index_names_are_not_read_from_securities_that_cannot_be_trusted(
+    db_session: Session, base_path: Path, made: Made
+) -> None:
+    result = _build(db_session, base_path, made)
+    history = load_daily_history(db_session, result.daily_history, base_path=base_path)
+    bench = load_bench(db_session, history, base_path=base_path)
+    assert bench is not None
+
+    def changed(**update: Any) -> Any:
+        return replace(bench, manifest=bench.manifest.model_copy(update=update))
+
+    def names(given: Any, constituents: Any = world.INDEX) -> frozenset[str]:
+        return load_index_names(db_session, given, constituents=constituents, base_path=base_path)
+
+    with pytest.raises(BenchLoadError, match="bench bench_top2: dataset version nowhere is not"):
+        names(changed(securities="nowhere"))
+    with pytest.raises(BenchLoadError, match="was cut from securities .* they are now"):
+        names(changed(securities_content_hash="0" * 64))
+    with pytest.raises(BenchLoadError, match="made for the index\\s+'test500', and the member"):
+        names(bench, _stays("KKK,2019-01-01,", index_name="another"))
+    stranger = BenchMember(name="XXX", security_id=99, spells=[(date(2019, 9, 2), None)])
+    with pytest.raises(BenchLoadError, match="member XXX is security 99"):
+        names(changed(members=[*bench.manifest.members, stranger]))
+
+
+def test_the_event_tests_source_brings_the_index_names_only_when_asked(
+    db_session: Session, base_path: Path, made: Made, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from autonomous_trading_platform.application.services import event_test_service
+    from autonomous_trading_platform.application.services.event_test_service import (
+        EventTestError,
+        event_test_source,
+    )
+
+    result = _build(db_session, base_path, made)
+    asked = {
+        "daily_history": result.daily_history,
+        "dividend_dates": result.dividend_dates,
+        "base_path": base_path,
+    }
+    assert event_test_source(db_session, **asked).of_index is None
+    given = _stays("SSS,2019-06-03,")
+    source = event_test_source(db_session, index_names=True, constituents=given, **asked)
+    assert source.of_index == frozenset({"SSS"})
+    assert set(source.prices.spells) == {"KKK#2", "PPP#4", "SSS"}
+    # Securities made for another index than the member file's: the test's own refusal.
+    other = _stays("SSS,2019-06-03,", index_name="another")
+    with pytest.raises(EventTestError, match="and the member file here is of 'another'"):
+        event_test_source(db_session, index_names=True, constituents=other, **asked)
+    # An earnings dates table is handed on with them as a dividend dates table is (a
+    # stand-in for the table: this world has none).
+    monkeypatch.setattr(
+        event_test_service, "load_earnings_dates", lambda session, version, base_path: version
+    )
+    of_earnings = event_test_source(
+        db_session,
+        daily_history=result.daily_history,
+        earnings_dates="earnings_dates_x",
+        index_names=True,
+        constituents=given,
+        base_path=base_path,
+    )
+    handed: Any = of_earnings.dates
+    assert handed == "earnings_dates_x" and of_earnings.events == "earnings"
+    assert of_earnings.of_index == frozenset({"SSS"})
