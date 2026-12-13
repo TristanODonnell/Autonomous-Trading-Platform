@@ -4,6 +4,7 @@ market."""
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
@@ -186,6 +187,8 @@ def test_the_report_says_what_was_read(report):
         "held": HELD_MONTHS * PAYERS,
     }
     assert source["left_out"]["entries"] == []
+    # The dividend month counts every member: nothing is said of an index's.
+    assert "index_members_out" not in source
 
 
 def test_no_result_of_the_idea_is_in_the_report(report):
@@ -585,3 +588,163 @@ def test_a_run_reads_the_ends_and_the_days_left_out_its_prices_bring():
     given = _run(source, placebo=True, flips=200)
     assert given["source"]["failures"] == {}
     assert given["source"]["left_out"]["entries"] == []
+
+
+# ------------------------------------------------------- an index's members left out
+
+OFF_INDEX = replace(DIVIDEND_MONTH, index_members_out=True)
+# Five payers of each cycle, a name that never pays, and one that is no member here.
+THE_INDEXS = frozenset(
+    [f"C{cycle}N{index:02d}" for cycle in range(3) for index in range(5)] + ["Q00", "STRANGER"]
+)
+OUT = sorted(THE_INDEXS - {"STRANGER"})
+LEFT = [symbol for symbol in SYMBOLS if symbol not in THE_INDEXS]
+
+
+def _off_index(**given: Any) -> EventTestSource:
+    return replace(_source(**given), of_index=THE_INDEXS)
+
+
+def test_an_idea_that_leaves_the_indexs_members_out_counts_none_of_them():
+    laid = _lay_out(_off_index(), idea=OFF_INDEX)
+    # The members among them, in order: a stranger is nobody's member.
+    assert laid.index_out == OUT and len(OUT) == 16
+    out = np.array([name.symbol in THE_INDEXS for name in laid.names])
+    assert out.sum() == 16
+    assert not laid.members[:, out].any() and not laid.returns.in_force[:, out].any()
+    assert laid.members[:, ~out].all() and laid.returns.in_force[:, ~out].all()
+    books = month_books(laid.found, laid.returns)
+    assert not (books.on | books.off)[:, out].any()
+    assert set(books.on_names) == {A_CYCLE - 5} and set(books.off_names) == {2 * (A_CYCLE - 5)}
+    # The list is in order, whatever order the history's members come in.
+    backwards = _off_index(spells={symbol: ALWAYS for symbol in reversed(SYMBOLS)})
+    assert _lay_out(backwards, idea=OFF_INDEX).index_out == OUT
+
+
+def test_it_is_laid_out_to_the_digit_as_a_history_they_were_never_members_of():
+    laid = _lay_out(_off_index(), idea=OFF_INDEX)
+    without = _lay_out(_source(spells={symbol: ALWAYS for symbol in LEFT}))
+    assert without.index_out is None
+    for name in ("moves", "market", "sensitivity", "in_force", "has_bar"):
+        assert np.array_equal(
+            getattr(laid.returns, name), getattr(without.returns, name), equal_nan=True
+        ), name
+    assert np.array_equal(laid.members, without.members)
+    # Their moves are not in the market's move: it is the mean move of the names left,
+    # and not that of every member.
+    out = np.array([name.symbol in THE_INDEXS for name in laid.names])
+    assert np.allclose(laid.returns.market[1:], laid.returns.moves[1:][:, ~out].mean(axis=1))
+    whole = _lay_out()
+    assert np.allclose(whole.returns.market[1:], whole.returns.moves[1:].mean(axis=1))
+    assert not np.allclose(laid.returns.market[1:], whole.returns.market[1:])
+
+
+def test_the_report_says_how_many_members_are_left_out_and_which():
+    found = _reach(_off_index(), idea=OFF_INDEX)
+    assert found["source"]["index_members_out"] == {
+        "names": 16,
+        "sha256": hashlib.sha256("\n".join(OUT).encode("utf-8")).hexdigest(),
+        "members_left": len(SYMBOLS) - 16,
+    }
+    assert found["idea"]["index_members_out"] is True
+    assert found["baskets"]["names_ever_held"] == PAYERS - 15
+    assert found["baskets"]["predicted"]["middle"] == float(A_CYCLE - 5)
+    assert found["source"]["holdings"]["payers"] == HELD_MONTHS * (PAYERS - 15)
+    assert found["source"]["holdings"]["held"] == HELD_MONTHS * (PAYERS - 15)
+    # A rehearsal of the run says it as the reach does.
+    rehearsed = _run(_off_index(), idea=OFF_INDEX, placebo=True, flips=200)
+    assert rehearsed["source"]["index_members_out"] == found["source"]["index_members_out"]
+    assert rehearsed["baskets"] == found["baskets"]
+    # And in words, in the lines of the reach and of the run.
+    line = (
+        "Members that are the index's, not counted: 16 (the hash of their names "
+        f"{found['source']['index_members_out']['sha256'][:12]}); members left: "
+        f"{len(SYMBOLS) - 16}"
+    )
+    for text in (render_month_reach(found), render_month_run(rehearsed)):
+        lines = text.splitlines()
+        assert line in lines
+        # Before the names a month, which are of the members left.
+        assert lines[lines.index(line) + 1].startswith("Names a month: ")
+    # Which they are is in the hash: another name out is another hash.
+    other = replace(_source(), of_index=(THE_INDEXS - {"Q00"}) | {"Q01"})
+    said = _reach(other, idea=OFF_INDEX)["source"]["index_members_out"]
+    assert said["names"] == 16 and said["sha256"] != found["source"]["index_members_out"]["sha256"]
+
+
+def test_an_idea_that_counts_every_member_does_not_read_which_are_the_indexs():
+    plain, told = _reach(), _reach(_off_index())
+    assert "index_members_out" not in told["source"]
+    assert told["baskets"] == plain["baskets"] and told["reach"] == plain["reach"]
+    assert told["source"] == plain["source"]
+    assert told["baskets"]["names_ever_held"] == PAYERS
+    assert "not counted" not in render_month_reach(told)
+
+
+def test_leaving_them_out_is_refused_when_which_they_are_was_not_loaded():
+    said = (
+        "idea dividend_month leaves the index's members out; which names of daily "
+        "history daily_history_test they are was not loaded"
+    )
+    with pytest.raises(EventTestError, match=said):
+        _lay_out(idea=OFF_INDEX)
+    with pytest.raises(EventTestError, match="was not loaded"):
+        _reach(idea=OFF_INDEX)
+    with pytest.raises(EventTestError, match="was not loaded"):
+        _run(idea=OFF_INDEX, placebo=True, flips=200)
+    # Loaded, and none of them a member: nothing is left out, and that is said.
+    nobody = _reach(replace(_source(), of_index=frozenset({"STRANGER"})), idea=OFF_INDEX)
+    assert nobody["source"]["index_members_out"]["names"] == 0
+    assert nobody["source"]["index_members_out"]["members_left"] == len(SYMBOLS)
+    assert nobody["baskets"] == _reach()["baskets"]
+    assert "Members that are the index's, not counted: 0 (" in render_month_reach(nobody)
+    # Loaded and empty, as of a bench that holds no member of the index, is not "not
+    # loaded".
+    assert _lay_out(replace(_source(), of_index=frozenset()), idea=OFF_INDEX).index_out == []
+
+
+def test_the_dividend_month_off_the_index_is_run_on_its_confirmed_card_alone(monkeypatch):
+    idea = ideas.DIVIDEND_MONTH_OFF_INDEX
+    assert _reach(_off_index(), idea=idea)["source"]["index_members_out"]["names"] == 16
+    # The one run, on the made-up market: the confirmed card at its own settings.
+    report = _run(_off_index(frame=price_frame(seed=3, drift=0.0005)), idea=idea)
+    assert report["idea"]["name"] == "dividend_month_off_index"
+    assert report["idea"]["confirmed"] is True and report["settings"]["placebo"] is False
+    assert report["source"]["index_members_out"]["names"] == 16
+    assert report["baskets"]["names_ever_held"] == PAYERS - 15
+    # Read beside the dividend paper, its figure for every stock at the same weight the
+    # nearer: these are the names never in the index.
+    beside = report["reading"]["beside_the_paper"]
+    assert beside["pct_a_month"] == PUBLISHED["dividend_month"]["pct_a_month"]
+    assert beside["nearer_ours"] == "same_weight"
+    text = render_month_run(report)
+    assert text.startswith("The one run of dividend_month_off_index (card 54c38df1a7d7)")
+    assert "Members that are the index's, not counted: 16 (" in text
+    assert "each held at the same weight: the second is the nearer." in text
+    # A card changed after it was confirmed is another card: refused before anything is
+    # loaded. So is the card itself while it is declared to be measured.
+    nothing: Any = object()
+    for changed in (replace(idea, lags=(3, 6)), replace(idea, index_members_out=False)):
+        with pytest.raises(EventTestError, match="is not the card that was confirmed"):
+            _run(nothing, idea=changed)
+    monkeypatch.setattr(ideas, "MEASURED_ONLY", frozenset({idea.name}))
+    with pytest.raises(EventTestError, match="is declared to be measured, not yet to be run"):
+        _run(nothing, idea=idea)
+
+
+def test_a_history_that_is_no_benchs_cannot_say_which_names_are_an_indexs(monkeypatch):
+    history = _source().prices.history
+    monkeypatch.setattr(service, "load_bench", lambda session, given, base_path=None: None)
+    with pytest.raises(
+        EventTestError, match="daily history daily_history_test is not a bench's: which of its"
+    ):
+        service._index_names(object(), history, None, None)  # type: ignore[arg-type]
+
+    # A bench whose securities cannot be trusted stops the test: said as the test's own.
+    def refuse(session, bench, *, constituents, base_path):
+        raise service.BenchLoadError("bench bench_top2 was cut from securities x")
+
+    monkeypatch.setattr(service, "load_bench", lambda session, given, base_path=None: "a bench")
+    monkeypatch.setattr(service, "load_index_names", refuse)
+    with pytest.raises(EventTestError, match="bench bench_top2 was cut from securities x"):
+        service._index_names(object(), history, None, None)  # type: ignore[arg-type]

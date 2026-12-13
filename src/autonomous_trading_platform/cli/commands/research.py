@@ -1292,6 +1292,7 @@ def handle_event_test(args: argparse.Namespace) -> int:
             daily_history=args.daily_history,
             dividend_dates=None if idea.events == EARNINGS else dates,
             earnings_dates=dates if idea.events == EARNINGS else None,
+            index_names=idea.index_members_out,
         )
         if args.run:
             report = run_event_idea(

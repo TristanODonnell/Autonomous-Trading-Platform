@@ -241,6 +241,13 @@ def held_lines(report: Mapping[str, Any]) -> list[str]:
             f"{report['idea']['min_basket']} names, or the market's move not known): a size "
             f"a month is of the {a_held_month:.2f} sessions a month holds"
         )
+    out = (report.get("source") or {}).get("index_members_out")
+    if out is not None:
+        # Said only for an idea that leaves them out (``Idea.index_members_out``).
+        lines.append(
+            f"Members that are the index's, not counted: {out['names']} (the hash of their "
+            f"names {out['sha256'][:12]}); members left: {out['members_left']}"
+        )
     if baskets["predicted"] is not None and baskets["others"] is not None:
         lines.append(
             f"Names a month: {words.predicted} {baskets['predicted']['middle']:.0f} "

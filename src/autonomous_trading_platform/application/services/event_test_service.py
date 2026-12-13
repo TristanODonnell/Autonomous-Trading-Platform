@@ -35,10 +35,16 @@ of the idea (``month_run.py``).
 
 **The holdout is not read.** A history that reaches ``HOLDOUT_START`` stops the run, and
 so does a dates table holding a date there.
+
+**An idea that leaves an index's members out** (``Idea.index_members_out``) is laid out
+on a bench alone, with the bench's index names loaded (``bench_loader.index_names``).
+Those names are taken out of who is a member, before anything else is read off the
+members: they are not held, and their moves are not in the market's move.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -48,6 +54,12 @@ from typing import Any
 import numpy as np
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.application.services.bench_loader import (
+    BenchLoadError,
+    load_bench,
+    load_index_names,
+)
+from autonomous_trading_platform.application.services.daily_history_loader import DailyHistory
 from autonomous_trading_platform.application.services.dividend_dates_loader import (
     DividendDates,
     load_dividend_dates,
@@ -97,6 +109,9 @@ from autonomous_trading_platform.research.signal_screen.sensitivity import (
     market_moves,
     market_sensitivity,
 )
+from autonomous_trading_platform.universe.services.index_constituents_service import (
+    IndexConstituents,
+)
 
 # The kind of return an idea is measured on here: the name's move less the market's
 # move times the name's own sensitivity to it.
@@ -121,6 +136,9 @@ class EventTestSource:
     # The kind of dates (``ideas.DIVIDENDS`` or ``ideas.EARNINGS``): an idea is laid
     # out on the kind its card names.
     events: str = DIVIDENDS
+    # The names of the history that are an index's (``bench_loader.index_names``). None:
+    # not loaded. An idea that leaves the index's members out is laid out only with it.
+    of_index: frozenset[str] | None = None
 
 
 def event_test_source(
@@ -129,24 +147,51 @@ def event_test_source(
     daily_history: str,
     dividend_dates: str | None = None,
     earnings_dates: str | None = None,
+    index_names: bool = False,
+    constituents: IndexConstituents | None = None,
     base_path: str | Path | None = None,
 ) -> EventTestSource:
-    """The prices and one dates table: ``dividend_dates`` or ``earnings_dates``."""
+    """The prices and one dates table: ``dividend_dates`` or ``earnings_dates``. With
+    ``index_names``, the history's names that are an index's too (``constituents``: the
+    index's member file, the S&P 500's unless given): the history has to be a bench's."""
     if (dividend_dates is None) == (earnings_dates is None):
         raise EventTestError("an event test reads one dates table: dividend or earnings")
     prices = history_screen_source(session, daily_history=daily_history, base_path=base_path)
+    of_index = (
+        _index_names(session, prices.history, constituents, base_path) if index_names else None
+    )
     if earnings_dates is not None:
         return EventTestSource(
             prices=prices,
             dates=load_earnings_dates(session, earnings_dates, base_path=base_path),
             events=EARNINGS,
+            of_index=of_index,
         )
     assert dividend_dates is not None
     return EventTestSource(
         prices=prices,
         dates=load_dividend_dates(session, dividend_dates, base_path=base_path),
         events=DIVIDENDS,
+        of_index=of_index,
     )
+
+
+def _index_names(
+    session: Session,
+    history: DailyHistory,
+    constituents: IndexConstituents | None,
+    base_path: str | Path | None,
+) -> frozenset[str]:
+    try:
+        bench = load_bench(session, history, base_path=base_path)
+        if bench is None:
+            raise EventTestError(
+                f"daily history {history.dataset_version_id} is not a bench's: which of its "
+                "names are an index's is not known"
+            )
+        return load_index_names(session, bench, constituents=constituents, base_path=base_path)
+    except BenchLoadError as exc:
+        raise EventTestError(str(exc)) from exc
 
 
 @dataclass(frozen=True)
@@ -165,6 +210,8 @@ class _Laid:
     out_after: int
     without_bars: list[str]
     bars_not_read: int
+    # The members left out as an index's, by name; None when the idea leaves none out.
+    index_out: list[str] | None = None
 
 
 def _lay_out(
@@ -233,7 +280,18 @@ def _lay_out(
             dates.frame, symbols, sessions, lags=idea.lags, payer_months=idea.payer_months
         )
 
-    members = members_in_force(source.prices.spells, symbols, sessions)
+    spells = source.prices.spells
+    index_out: list[str] | None = None
+    if idea.index_members_out:
+        if source.of_index is None:
+            raise EventTestError(
+                f"idea {idea.name} leaves the index's members out; which names of daily "
+                f"history {history.dataset_version_id} they are was not loaded"
+            )
+        # Out of who is a member: of who can be entered, and of the market's move.
+        index_out = sorted(name for name in spells if name in source.of_index)
+        spells = {name: stays for name, stays in spells.items() if name not in source.of_index}
+    members = members_in_force(spells, symbols, sessions)
     longest_month = int(np.bincount(found.session_month).max())
     # The furthest whole month a prediction reads (``predicted_month.py``, and the same
     # in ``earnings_month.py``).
@@ -281,6 +339,7 @@ def _lay_out(
         out_after=out_after + 1,
         without_bars=without_bars + sorted(never_seen),
         bars_not_read=bars_not_read,
+        index_out=index_out,
     )
 
 
@@ -289,7 +348,7 @@ def _source_facts(
 ) -> dict[str, Any]:
     """What was read, for the report of what a run could see."""
     history, dates, sessions = source.prices.history, source.dates, laid.sessions
-    return {
+    facts: dict[str, Any] = {
         "daily_history": {
             "dataset_version": history.dataset_version_id,
             "content_hash": history.content_hash,
@@ -352,6 +411,15 @@ def _source_facts(
             ],
         },
     }
+    if laid.index_out is not None:
+        # Said only for an idea that leaves them out: how many members, which (the hash
+        # of their names in order, one a line), and how many are left to be counted.
+        facts["index_members_out"] = {
+            "names": len(laid.index_out),
+            "sha256": hashlib.sha256("\n".join(laid.index_out).encode("utf-8")).hexdigest(),
+            "members_left": len(source.prices.spells) - len(laid.index_out),
+        }
+    return facts
 
 
 def run_event_reach(

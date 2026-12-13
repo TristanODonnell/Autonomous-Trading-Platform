@@ -56,10 +56,21 @@ go"):
   event test: two looks at 10% each make it 19% that one passes by luck alone.
 - **Read by the dividend month's rule** ("Pass + both halves"): ``reading.py``.
 
+**The dividend month off the index** (direction board, P5, piece 4; the user's choice
+2026-12-11, "Build the top 3,000"). The dividend month's rule to the letter, on a bench,
+with every name left out that is the S&P 500's: a name whose security the index's member
+days own, or that traded under an index ticker's letters while that ticker was in the
+index (``bench_loader.index_names``). The dividend month's one run read the 500's names;
+it read none of these. A name left out is not held, and its moves are not in the
+market's move: the market here is the names counted. The card was measured first, on
+the stored bench of the top 3,000 (found four times in five at 2.51% a year), and then
+confirmed by the user with that in hand (2026-12-13, "Confirm, run after merge").
+
 **A card grows, and an old card keeps its hash.** The fields the earnings month needed
 (``events``, ``exactly``, ``not_month_before``) came after the dividend month's card was
-confirmed. A field added later is hashed only on a card that sets it to something other
-than its default, so the confirmed card has the hash it was confirmed under.
+confirmed, and ``index_members_out`` after the earnings month's. A field added later is
+hashed only on a card that sets it to something other than its default, so a confirmed
+card has the hash it was confirmed under.
 """
 
 from __future__ import annotations
@@ -67,7 +78,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from . import earnings_month
@@ -79,7 +90,12 @@ DIVIDENDS = "dividends"
 EARNINGS = "earnings"
 # The fields added after the first card was confirmed, and the value each has on a card
 # that does not use it (module docstring).
-_ADDED_LATER: dict[str, Any] = {"events": DIVIDENDS, "exactly": None, "not_month_before": False}
+_ADDED_LATER: dict[str, Any] = {
+    "events": DIVIDENDS,
+    "exactly": None,
+    "not_month_before": False,
+    "index_members_out": False,
+}
 
 
 @dataclass(frozen=True)
@@ -113,6 +129,9 @@ class Idea:
     exactly: int | None = None
     # An event of the month before that the decision can see takes the prediction away.
     not_month_before: bool = False
+    # The names of the history that are an index's are not counted: not held, and not in
+    # the market's move. Only a bench says which they are (``bench_loader.index_names``).
+    index_members_out: bool = False
 
     def content_hash(self) -> str:
         card = asdict(self)
@@ -171,22 +190,38 @@ EARNINGS_MONTH = Idea(
     not_month_before=True,
 )
 
+# The dividend month's card to the letter but for who is counted (module docstring).
+DIVIDEND_MONTH_OFF_INDEX = replace(
+    DIVIDEND_MONTH,
+    name="dividend_month_off_index",
+    said=(
+        "In a calendar month a dividend is predicted for it, a stock that was never in "
+        "the S&P 500 earns more than the other such dividend payers do that month."
+    ),
+    index_members_out=True,
+)
+
 IDEAS: dict[str, Idea] = {
     DIVIDEND_MONTH.name: DIVIDEND_MONTH,
     EARNINGS_MONTH.name: EARNINGS_MONTH,
+    DIVIDEND_MONTH_OFF_INDEX.name: DIVIDEND_MONTH_OFF_INDEX,
 }
 
 # Ideas whose reach is worked out and whose run is refused (module docstring). None
 # now: the dividend month's card and reading rule were confirmed on 2026-12-01, the
-# earnings month's card on 2026-12-02. A new idea starts here.
+# earnings month's card on 2026-12-02, the card of the dividend month off the index on
+# 2026-12-13. A new idea starts here.
 MEASURED_ONLY: frozenset[str] = frozenset()
 
 # The hash of each card as the user confirmed it (module docstring): the card its reach
-# was worked out for, the dividend month's on 2026-12-01 and the earnings month's on
-# 2026-12-02.
+# was worked out for, the dividend month's on 2026-12-01, the earnings month's on
+# 2026-12-02, the dividend month off the index's on 2026-12-13.
 CONFIRMED: dict[str, str] = {
     DIVIDEND_MONTH.name: "5570627e393906dfabbbc4ebd6eadcf818e70caab3722d621d34cfeb1be523ac",
     EARNINGS_MONTH.name: "fe43123ced6ae5b394a320c8ac979b1d2d58446dffe97ca62bb947c266af16e5",
+    DIVIDEND_MONTH_OFF_INDEX.name: (
+        "54c38df1a7d740c3916d9a035595bf3802fb0ddb3bd7c7384de9bd0826a48863"
+    ),
 }
 
 
@@ -269,6 +304,16 @@ def render_idea(described: Mapping[str, Any]) -> str:
         f"  Published: {described['published']}",
         f"  Why it should hold: {described['reason']}",
         *_rule_lines(described),
+        *(
+            [
+                "  A name that is the index's is not counted (its security the index's "
+                "member days own, or it traded under an index ticker's letters while that "
+                "ticker was in the index): it is not held, and its moves are not in the "
+                "market's move."
+            ]
+            if described.get("index_members_out")
+            else []
+        ),
         f"  Measured on the {described['returns']} return; a day is counted with at least "
         f"{described['min_basket']} names in each basket.",
         f"  Counted as {described['cells']} cell(s), {described['q']:.0%} of passes allowed "

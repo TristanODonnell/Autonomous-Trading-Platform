@@ -102,6 +102,17 @@ PUBLISHED: dict[str, dict[str, Any]] = {
         "nearer_ours": "largest_tenth",
     },
 }
+# Why one figure is the nearer, where a paper's entry does not say.
+INDEX_MEMBERS_ARE_LARGE = "Index members are large companies"
+# The dividend month off the index is read beside the same paper. Its names are the
+# ones never in the index, each at the same weight: the other figure is the nearer.
+PUBLISHED["dividend_month_off_index"] = {
+    **PUBLISHED["dividend_month"],
+    "nearer_ours": "same_weight",
+    "why_nearer": (
+        "The names never in the index are smaller companies, each held at the same weight"
+    ),
+}
 
 # How each figure of a paper is said.
 FIGURES: dict[str, str] = {
@@ -159,6 +170,8 @@ def _beside(
         "where": published["where"],
         "pct_a_month": dict(published["pct_a_month"]),
         "nearer_ours": published["nearer_ours"],
+        # Carried only where the paper's entry says why (``INDEX_MEMBERS_ARE_LARGE``).
+        **({"why_nearer": published["why_nearer"]} if "why_nearer" in published else {}),
         "size": size,
         "size_pct_a_month": round(size_pct_a_month, 3),
         "share_of_it": {
@@ -287,6 +300,7 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
             f"  {beside['size'][0].upper()}{beside['size'][1:]}, "
             f"{beside['size_pct_a_month']:.3f}% a month, is "
             f"{share[first]:.0%} of the first and {share[second]:.0%} "
-            f"of the second. Index members are large companies: the {nearer} is the nearer.",
+            f"of the second. {beside.get('why_nearer', INDEX_MEMBERS_ARE_LARGE)}: the "
+            f"{nearer} is the nearer.",
         ]
     return lines
