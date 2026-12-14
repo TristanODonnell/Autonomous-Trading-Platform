@@ -229,6 +229,15 @@ def test_the_dividend_month_off_the_index_is_read_beside_the_same_paper():
         "weight: the second is the nearer."
     ) in text
     assert "Index members are large companies" not in text
+    # The earnings month off the index: the earnings paper's figures, the one over
+    # companies of every size the nearer, and the lines say why.
+    earnings = PUBLISHED["earnings_month_off_index"]
+    assert {k: earnings[k] for k in ("where", "pct_a_month")} == {
+        k: PUBLISHED["earnings_month"][k] for k in ("where", "pct_a_month")
+    }
+    assert earnings["nearer_ours"] == "all_sizes"
+    text = "\n".join(reading_lines(_read(published=earnings)))
+    assert ("The names never in the index are smaller companies: the first is the nearer.") in text
     # A paper that does not say why is read as before, and carries no reason.
     assert "why_nearer" not in _read()["beside_the_paper"]
     assert "Index members are large companies: the first is the nearer." in "\n".join(
