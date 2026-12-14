@@ -117,6 +117,52 @@ daily strategy on a few funds does run into:
 Smaller: the volatility scalar reads the last 20 five-minute closes; one or two orders a
 tick. Not checked: order timing at the close, sector limits for funds, what is on disk.
 
+### 3a. Lane 1: the rule, written down before it is tested (2026-12-14)
+
+Lane 1 (direction page) puts a published rule on Box A that does not wait for research
+to find an edge. Its rule, its names, its comparison and what "working" means were fixed
+with the user on 2026-12-14, before any test of it read a bar. Read from the paper
+itself: Faber, *A Quantitative Approach to Tactical Asset Allocation* (2006; Journal of
+Wealth Management, 2007; the February 2013 update read, pages 21 to 52; the copy is in
+the laptop's `Claude outputs/papers/faber_taa/`).
+
+**The paper's rule** (pp. 21, 22 and 29): hold an asset when its monthly price is above
+its 10-month simple moving average, and move its slice to cash (90-day Treasury bills)
+when it is below. The model is read once a month, on the last trading day, at the close;
+"price fluctuations during the rest of the month are ignored". Total-return series. Five
+asset classes, 20% each, each in or out on its own; on average 70% is invested. The
+comparison ("Buy & Hold") is the same five, equally weighted. Costs, taxes and slippage
+are left out of the results; the paper counts three to four round trips a year for the
+portfolio and fewer than one an asset (pp. 35 and 36).
+
+**What it reports.** 1973 to 2012 (p. 32): buy and hold 9.92% a year, volatility 10.28%,
+Sharpe 0.44, deepest fall 46.00%; the timing 10.48%, 6.99%, 0.73 and 9.54%. After the
+paper was first published, 2006 to 2012 (p. 34): buy and hold 3.94%, Sharpe 0.16, deepest
+fall 46.00%; the timing 6.01%, 0.61 and 9.42%. Moving averages of 3, 6, 9 and 12 months
+give much the same (p. 33). The paper's other weightings (pp. 47 to 52) are fixed
+allocations: **it does not size by risk**, which the direction page's first sketch of
+Lane 1 ("sizing that balances risk") had assumed.
+
+**Lane 1 as decided (the user, 2026-12-14):**
+
+| Part | Decided | Reason |
+|---|---|---|
+| What "working" means (L1.1) | Beats its own static mix on unseen data, after costs: a higher Sharpe **and** a smaller deepest fall | The rule is built to lose less in falls and to lag in strong rises; beating the S&P 500 on return is not its aim. The static mix isolates what the timing adds |
+| The names (L1.2) | The paper's five as funds: SPY (US large stocks), EFA (developed markets outside the US), IEF (US Treasuries 7 to 10 years), DBC (a broad commodity basket), VNQ (US property trusts) | Chosen by the paper, not by our data |
+| The history (L1.2) | The provider's SIP daily bars, 2016-01-04 to 2026-05-15; no second source | The provider serves nothing before 2016 (look 57: every candidate fund whole from 2016-01-04, 2,607 bars, no day without volume). The span holds the falls of late 2018, 2020 and 2022, not 2008. The evidence for the rule is the paper's decades; our test checks that our build behaves as the paper's does |
+| The signal (L1.3) | The paper's: month-end adjusted close against its 10-month simple moving average of month-end adjusted closes | As published |
+| The sizing (L1.3) | The paper's: 20% each, in or out | As published; a risk-balanced variant would be ours, another card |
+| The slice that is out (L1.3) | Held in a Treasury-bill fund, BIL (1 to 3 month bills), as the paper's 90-day bills | Cash at the broker earns nothing; the paper's out slice earns the bill rate. BIL is whole from 2016-01-04 (look 58) |
+| When it trades (L1.3) | The month's last close is read; the trades are made at the next session's close | The paper trades at the close it reads, which cannot be done; reading a close and trading at the next is the convention of every test here |
+| The static mix | The same five at 20% each, held throughout, rebalanced to 20% at the same monthly turns | The paper's comparison |
+
+**Open, for L1.4.** The strategy test reads 24 months of 5-minute bars (point 5 above): a
+10-month average on 24 months leaves about 14 monthly decisions, too few to read. How the
+test reads ten years of daily bars for a rule that decides monthly, without switching on
+daily-bar simulation (research plan, section 4), is the first design question of L1.4.
+Also open: the costs it is held to, and how the live loop reads month-end closes for
+funds whose 5-minute bars are thin on IEX (N1: TLT keeps 39%, DIA 17%).
+
 ## 4. Phase B: the improvement loop
 
 Once one strategy works, improvement is a loop run through the same gates, not a list.

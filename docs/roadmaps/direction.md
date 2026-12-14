@@ -55,11 +55,12 @@ a research process that says honestly what it found.
   hold on unseen data (pre-launch 7.1b), and research looked for one in price-only data.
   Go-live itself is not gated on it.
 
-## The direction: two lanes (proposed 2026-11-30, not yet decided)
+## The direction: two lanes (proposed 2026-11-30; Lane 1 started 2026-12-14)
 
 - **Lane 1, a real portfolio for Box A** that does not wait for research to find an edge.
-  Funds across kinds of asset (stocks, bonds, gold), a simple trend rule, sizing that
-  balances risk. It rests on decades of published evidence, not on our nine years. Its aim
+  Funds across kinds of asset, a simple trend rule. Since 2026-12-14 it is Faber's
+  published rule as written (strategy roadmap, section 3a): five funds at 20% each, each
+  held only above its 10-month average; the paper does not size by risk. It rests on decades of published evidence, not on our nine years. Its aim
   is to hold up better than buy and hold in bad markets; it lags in strong bull runs.
   **Sized by N2: medium to large, not the "small to medium" first said.** Five changes,
   two of them in live code (sizing, the universe).
@@ -87,9 +88,9 @@ Easiest first. A row moves when its state changes, and each change gets a line i
 
 | # | Step | Needs | State |
 |---|---|---|---|
-| L1.1 | Decide what "working" means for a diversified portfolio. The roadmap's definition (beats buy and hold of its own names, on unseen data) is written for stock picking | The user's decision | ⚪ |
-| L1.2 | Choose the funds; find their daily history and how far back it goes | Read-only scouting, then a decision | ⚪ |
-| L1.3 | Write the rule down before it is tested: the trend rule, the sizing, the reason for each | With the user | ⚪ |
+| L1.1 | Decide what "working" means for a diversified portfolio. The roadmap's definition (beats buy and hold of its own names, on unseen data) is written for stock picking | The user's decision | ✅ 2026-12-14: beats its own static mix (the same funds held at fixed weights) on unseen data, after costs: a higher Sharpe **and** a smaller deepest fall. Strategy roadmap, section 3a |
+| L1.2 | Choose the funds; find their daily history and how far back it goes | Read-only scouting, then a decision | ✅ 2026-12-14: Faber's five as funds (SPY, EFA, IEF, DBC, VNQ); the provider's SIP daily bars from 2016-01-04 only, no second source (look 57 on B: 12 candidate funds whole from 2016-01-04, nothing before). Strategy roadmap, section 3a |
+| L1.3 | Write the rule down before it is tested: the trend rule, the sizing, the reason for each | With the user | ✅ 2026-12-14, from the paper itself (read, pp. 21 to 52): the month-end close against its 10-month average; 20% each, in or out; the slice that is out held in BIL (look 58: whole from 2016-01-04); the month's last close read and traded at the next session's close. Strategy roadmap, section 3a |
 | L1.4 | A kind of strategy that decides once a day inside the 5-minute loop, reading a daily view of the bars (N4: a year of 5-minute bars costs about 15 seconds a tick). Not daily-bar simulation: that stays switched off (research plan, section 4), and N2 found it is not needed | A medium build | ⚪ |
 | L1.5 | N2's other obstacles, each its own change: a fixed list of funds in the live and the research universe; a sleeve sized over the strategy's own names; admission filters for a rule that trades seldom; enough history of the funds. The look-back window is done (N4) | Medium to large in all | ⚪ |
 | L1.6 | Through the pipeline and the bench, then onto Box A in place of the placeholders | L1.1 to L1.5 | ⚪ |
@@ -404,3 +405,4 @@ column is a judgement, not a measurement.
 | 2026-12-13 | The wider bench, piece 4: the dividend month off the index, run once. PR #241 merged as `3c0810cca`, on B; under the job lock with the deployed code: the reach again (2.51% a year, look 54's to the digit), a rehearsal on a placebo, then the one run. **No finding: no edge above 2.51% a year (0.207% a month); measured 0.44% a year (0.036% a month), p = 0.36**; the first half -0.19% a year, the second 1.07%. The third look on the event test, the third with no finding (three at 10% each: 27% that one passes by luck). Nothing is built on it, and it is not run again. Research plan, section 5, "piece 4: the dividend month off the index, its one run" |
 | 2026-12-14 | The user: the earnings month on the same fresh names next. The top-3,000 bench's earnings dates are built on B with the deployed command (the plan: 6,111 names, 6,417 companies to ask the SEC about); no read-only try first, as the code is the one already deployed. The card `earnings_month_off_index` (the earnings month's card to the letter but for who is counted) is declared measured only on `research/wider-bench-earnings-off-index` |
 | 2026-12-14 | The earnings month off the index, measured: the top-3,000 earnings dates built on B (`earnings_dates_20261214T055522Z_d804d39e`, 161,959 dates in 5,677 names, 36 minutes); look 56: a run of the card finds an edge four times in five only at 6.36% a year (0.527% a month, 86% of the paper's size), the planted check holding. A days-around-the-announcement card was dropped on the paper's own pages (a three-day window "misses much of the premium"). **The user: not run, no look spent; Lane 1 next.** Research plan, section 5, "piece 4: the earnings month off the index, measured and not run" |
+| 2026-12-14 | **Lane 1 started** (the user). L1.1: "working" is beating its own static mix (same funds, fixed weights) on unseen data after costs, by Sharpe and by deepest fall. L1.2: Faber's five as funds (SPY, EFA, IEF, DBC, VNQ) on the provider's SIP daily bars 2016 to 2026 (looks 57 and 58 on B, read-only: whole from 2016-01-04, nothing before). L1.3: Faber's rule read in the paper itself (the 2013 update): the 10-month average, 20% each, the out slice in BIL, traded at the next session's close. The paper does not size by risk, as Lane 1's first sketch assumed. Open for L1.4: how the strategy test reads ten years of daily bars for a monthly rule. Strategy roadmap, section 3a |
