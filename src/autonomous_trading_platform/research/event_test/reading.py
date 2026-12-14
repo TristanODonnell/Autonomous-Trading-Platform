@@ -113,6 +113,14 @@ PUBLISHED["dividend_month_off_index"] = {
         "The names never in the index are smaller companies, each held at the same weight"
     ),
 }
+# The earnings month off the index is read beside the earnings paper. The paper gives
+# no figure at the same weight; its names are smaller companies, so the figure over
+# companies of every size is the nearer.
+PUBLISHED["earnings_month_off_index"] = {
+    **PUBLISHED["earnings_month"],
+    "nearer_ours": "all_sizes",
+    "why_nearer": "The names never in the index are smaller companies",
+}
 
 # How each figure of a paper is said.
 FIGURES: dict[str, str] = {

@@ -15,6 +15,7 @@ from autonomous_trading_platform.research.event_test.ideas import (
     DIVIDEND_MONTH,
     DIVIDEND_MONTH_OFF_INDEX,
     EARNINGS_MONTH,
+    EARNINGS_MONTH_OFF_INDEX,
     IDEAS,
     MEASURED_ONLY,
     idea_named,
@@ -30,6 +31,7 @@ def test_the_dividend_month_is_declared_as_the_published_rule():
         "dividend_month": idea,
         "earnings_month": EARNINGS_MONTH,
         "dividend_month_off_index": DIVIDEND_MONTH_OFF_INDEX,
+        "earnings_month_off_index": EARNINGS_MONTH_OFF_INDEX,
     } == IDEAS
     assert (idea.lags, idea.payer_months, idea.min_basket) == ((3, 6, 9, 12), 12, MIN_BASKET)
     # It reads the dividend dates, and uses neither of the rule's later options.
@@ -44,7 +46,7 @@ def test_the_dividend_month_is_declared_as_the_published_rule():
 def test_the_card_is_the_one_the_user_confirmed_and_is_declared_to_be_run():
     """Confirmed on 2026-12-01 with the rule its result is read by: the card what a run
     could see was worked out for, to the letter."""
-    assert frozenset() == MEASURED_ONLY
+    assert frozenset({"earnings_month_off_index"}) == MEASURED_ONLY
     assert CONFIRMED == {
         "dividend_month": "5570627e393906dfabbbc4ebd6eadcf818e70caab3722d621d34cfeb1be523ac",
         "earnings_month": "fe43123ced6ae5b394a320c8ac979b1d2d58446dffe97ca62bb947c266af16e5",
@@ -165,6 +167,32 @@ def test_the_dividend_month_off_the_index_is_the_same_card_but_for_who_is_counte
     )
 
 
+def test_the_earnings_month_off_the_index_is_the_same_card_but_for_who_is_counted():
+    idea = idea_named("earnings_month_off_index")
+    assert idea is EARNINGS_MONTH_OFF_INDEX and idea.index_members_out is True
+    # The earnings month's rule to the letter: its name, its sentence and who is counted
+    # differ.
+    same = replace(
+        idea, name=EARNINGS_MONTH.name, said=EARNINGS_MONTH.said, index_members_out=False
+    )
+    assert same == EARNINGS_MONTH
+    assert "never in the S&P 500" in idea.said
+    assert idea.content_hash() not in {
+        EARNINGS_MONTH.content_hash(),
+        DIVIDEND_MONTH_OFF_INDEX.content_hash(),
+    }
+    # Measured first: no card of it is confirmed, and a run is refused as measured only.
+    assert idea.name in MEASURED_ONLY and idea.name not in CONFIRMED
+    assert why_not_run(idea) == (
+        "idea earnings_month_off_index is declared to be measured, not yet to be run"
+    )
+    described = idea.describe()
+    assert described["measured_only"] is True and described["confirmed"] is False
+    text = render_idea(described)
+    assert "  A name that is the index's is not counted (" in text
+    assert text.splitlines()[-1] == "  Declared to be measured, not yet to be run."
+
+
 def test_the_earnings_month_is_declared_as_the_papers_rule_and_confirmed_as_measured(monkeypatch):
     idea = idea_named("earnings_month")
     assert idea is EARNINGS_MONTH and "Lamont and Frazzini" in idea.published
@@ -229,7 +257,7 @@ def test_an_idea_that_is_not_declared_is_not_found():
         ValueError,
         match=(
             "no idea is named 'momentum' .there is: dividend_month, "
-            "dividend_month_off_index, earnings_month."
+            "dividend_month_off_index, earnings_month, earnings_month_off_index."
         ),
     ):
         idea_named("momentum")

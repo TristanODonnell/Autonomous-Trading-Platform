@@ -65,6 +65,17 @@ it read none of these. A name left out is not held, and its moves are not in the
 market's move: the market here is the names counted. The card was measured first, on
 the stored bench of the top 3,000 (found four times in five at 2.51% a year), and then
 confirmed by the user with that in hand (2026-12-13, "Confirm, run after merge").
+Its one run (2026-12-13): no finding.
+
+**The earnings month off the index** (direction board, P5, piece 4; the user's choice
+2026-12-14, after the dividend month off the index read no finding). The earnings
+month's rule to the letter, on the bench of the top 3,000 with its own earnings dates,
+the index's names left out as the dividend month off the index leaves them. The earnings
+month's one run read the 500's names; it read none of these. Declared measured only:
+what a run could see is worked out first, and the user confirms the card with that in
+hand before any run. Measured 2026-12-14 on the top 3,000 with its own earnings dates
+(found four times in five only at 6.36% a year, 86% of the paper's size); the user
+chose not to run it, so it stays measured only and no look is spent.
 
 **A card grows, and an old card keeps its hash.** The fields the earnings month needed
 (``events``, ``exactly``, ``not_month_before``) came after the dividend month's card was
@@ -201,17 +212,29 @@ DIVIDEND_MONTH_OFF_INDEX = replace(
     index_members_out=True,
 )
 
+# The earnings month's card to the letter but for who is counted (module docstring).
+EARNINGS_MONTH_OFF_INDEX = replace(
+    EARNINGS_MONTH,
+    name="earnings_month_off_index",
+    said=(
+        "In a calendar month its results are expected in, a stock that was never in the "
+        "S&P 500 earns more than the other such regular announcers do that month."
+    ),
+    index_members_out=True,
+)
+
 IDEAS: dict[str, Idea] = {
     DIVIDEND_MONTH.name: DIVIDEND_MONTH,
     EARNINGS_MONTH.name: EARNINGS_MONTH,
     DIVIDEND_MONTH_OFF_INDEX.name: DIVIDEND_MONTH_OFF_INDEX,
+    EARNINGS_MONTH_OFF_INDEX.name: EARNINGS_MONTH_OFF_INDEX,
 }
 
-# Ideas whose reach is worked out and whose run is refused (module docstring). None
-# now: the dividend month's card and reading rule were confirmed on 2026-12-01, the
-# earnings month's card on 2026-12-02, the card of the dividend month off the index on
-# 2026-12-13. A new idea starts here.
-MEASURED_ONLY: frozenset[str] = frozenset()
+# Ideas whose reach is worked out and whose run is refused (module docstring). The
+# dividend month's card and reading rule were confirmed on 2026-12-01, the earnings
+# month's card on 2026-12-02, the card of the dividend month off the index on
+# 2026-12-13. The earnings month off the index is measured first (2026-12-14).
+MEASURED_ONLY: frozenset[str] = frozenset({EARNINGS_MONTH_OFF_INDEX.name})
 
 # The hash of each card as the user confirmed it (module docstring): the card its reach
 # was worked out for, the dividend month's on 2026-12-01, the earnings month's on
