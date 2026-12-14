@@ -73,7 +73,9 @@ month's rule to the letter, on the bench of the top 3,000 with its own earnings 
 the index's names left out as the dividend month off the index leaves them. The earnings
 month's one run read the 500's names; it read none of these. Declared measured only:
 what a run could see is worked out first, and the user confirms the card with that in
-hand before any run.
+hand before any run. Measured 2026-12-14 on the top 3,000 with its own earnings dates
+(found four times in five only at 6.36% a year, 86% of the paper's size); the user
+chose not to run it, so it stays measured only and no look is spent.
 
 **A card grows, and an old card keeps its hash.** The fields the earnings month needed
 (``events``, ``exactly``, ``not_month_before``) came after the dividend month's card was
