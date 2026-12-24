@@ -23,6 +23,11 @@ from autonomous_trading_platform.cli.formatters import print_error, print_header
 from autonomous_trading_platform.config.settings import Settings
 from autonomous_trading_platform.db import session_scope
 from autonomous_trading_platform.storage.parquet.object_store import ObjectStore, S3ObjectStore
+from autonomous_trading_platform.universe.services.name_lists import (
+    NAME_LISTS,
+    name_list,
+    name_list_constituents,
+)
 
 
 def register(subparsers) -> None:
@@ -126,6 +131,16 @@ def register(subparsers) -> None:
             "The provider feed to ask. Default: the feed the platform trades on. Another "
             "feed is the screen-only exception to the one-feed rule; the version is "
             "labelled with it."
+        ),
+    )
+    history.add_argument(
+        "--names",
+        choices=sorted(NAME_LISTS),
+        default=None,
+        help=(
+            "A fixed list of names in place of the index's members: every name on every "
+            "day of the window, registered under the list's name. Default: the index's "
+            "members."
         ),
     )
     history.add_argument(
@@ -577,11 +592,23 @@ def handle_build_daily_history(args: argparse.Namespace) -> int:
     )
 
     feed = f", feed {args.feed}" if args.feed else ""
-    print_header(f"Daily history {args.start} to {args.end}{feed}")
+    listed = f", the list {args.names}" if args.names else ""
+    print_header(f"Daily history {args.start} to {args.end}{feed}{listed}")
     try:
         with session_scope() as session:
-            # No feed named: the service asks the feed the platform trades on.
-            result = DailyHistoryService(session, base_path=args.data_root, feed=args.feed).build(
+            # No feed named: the service asks the feed the platform trades on. A list is
+            # handed over only when one is named: with none the service is built as it
+            # always was, and reads the index's members.
+            if args.names:
+                service = DailyHistoryService(
+                    session,
+                    base_path=args.data_root,
+                    feed=args.feed,
+                    constituents=name_list_constituents(name_list(args.names)),
+                )
+            else:
+                service = DailyHistoryService(session, base_path=args.data_root, feed=args.feed)
+            result = service.build(
                 start=args.start,
                 end=args.end,
                 now_utc=datetime.now(UTC),

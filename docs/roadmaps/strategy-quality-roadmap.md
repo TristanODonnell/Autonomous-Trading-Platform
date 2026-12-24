@@ -156,12 +156,141 @@ Lane 1 ("sizing that balances risk") had assumed.
 | When it trades (L1.3) | The month's last close is read; the trades are made at the next session's close | The paper trades at the close it reads, which cannot be done; reading a close and trading at the next is the convention of every test here |
 | The static mix | The same five at 20% each, held throughout, rebalanced to 20% at the same monthly turns | The paper's comparison |
 
-**Open, for L1.4.** The strategy test reads 24 months of 5-minute bars (point 5 above): a
-10-month average on 24 months leaves about 14 monthly decisions, too few to read. How the
-test reads ten years of daily bars for a rule that decides monthly, without switching on
-daily-bar simulation (research plan, section 4), is the first design question of L1.4.
-Also open: the costs it is held to, and how the live loop reads month-end closes for
-funds whose 5-minute bars are thin on IEX (N1: TLT keeps 39%, DIA 17%).
+**L1.4, the design look (2026-12-23, read-only).** The question it had to answer: the
+strategy test reads 24 months of 5-minute bars (point 5 above), and a 10-month average on
+24 months leaves about 14 monthly decisions, too few to read. How is a rule that decides
+monthly tested on ten years of daily bars, without switching on daily-bar simulation
+(research plan, section 4)? What the code says:
+
+- **The simulator's daily mode cannot do it, even repaired.** It makes its daily bars by
+  resampling the 5-minute window (`simulation_window_loader_service.py`), and only 24
+  months of 5-minute bars exist. That is apart from the two defects it is switched off
+  for.
+- **A strategy sees one name a call** (`BaseStrategy.evaluate_symbol`). The rule needs
+  all six funds at once: BIL holds whatever the other five are out of.
+- **The event test never uses the simulator.** It loads a versioned daily history by its
+  id, checks its hash and does arithmetic on arrays. A daily history holds adjusted
+  closes, so dividends are in the series: the total return the paper uses.
+- **Sharpe and the deepest fall already take the bars a year as a parameter**
+  (`risk_metrics`), so 252 can be handed in for daily bars.
+
+| Option | What it takes | |
+|---|---|---|
+| A. A test of its own on a daily history of the six funds, built as the event test is | A fund list for the history builder, the rule as one pure function, a test that compares the timing with the static mix | **Chosen by the user, 2026-12-23** ("option A and piece 1") |
+| B. Repair the simulator's daily mode and give it a daily dataset | Warm-up loading, the annualising threaded through about 25 call sites, a strategy over many names, new sizing, new admission filters | Not chosen: large, and it changes the code every earlier result came from |
+| C. Ten years of 5-minute bars for the six funds in the simulator as it is | About 1.2 million bars, and all of L1.5 before one result can be read | Not chosen: the only one that tests the live engine itself, and the slowest way to a first reading |
+
+A's weak point is that the test and the live strategy are two paths through the code.
+So the rule is written once, as a function from month-end closes to target weights, and
+both call it; a test holds the live strategy to the test's weights on the same closes.
+
+**L1.4 in pieces**, each with its end:
+
+| Piece | What | Ends when | State |
+|---|---|---|---|
+| 1 | The six funds as one versioned daily history (SIP, 2016-01-04 to 2026-05-15) | The history is registered on B | 🟡 the code built on the laptop 2026-12-23, committed and pushed on the user's word, not merged; the build on B is the user's word |
+| 2 | The rule as one function and the test of it against the static mix, checked on a made-up market whose answer is known by hand; what a run could tell from luck worked out before any result is read | The test passes on the laptop and what a run could see is written down | 🟡 the rule and the bookkeeping built on the laptop 2026-12-23, not committed yet (they come with piece 2's own pull request). The cost, Sharpe above cash and how luck is measured decided by the user the same day. Left: the card, the placebos, then the command that runs them |
+| 3 | The one run on B | The result is read once and written down | ⚪ the user's word |
+| 4 | The live strategy that decides once a day and calls the same rule | It gives the test's weights on the test's closes | ⚪ |
+
+**Piece 1 as built (2026-12-23).** A daily history took its names from an index's
+membership, day by day. It now also takes a fixed list:
+
+- `universe/services/name_lists.py` holds the lists. The first, `faber_funds`, is the
+  six: SPY, EFA, IEF, DBC, VNQ and BIL. A list is handed to the builder as a membership
+  in which every name is a member on every day, so nothing downstream has a second path:
+  each fund is looked up on the window's last day, and the builder's report counts every
+  session as a member session. A list says which names, not what each is for: the rule
+  names BIL as the fund that holds what is out.
+- `atp datasets build-daily-history --names faber_funds` builds it. With no `--names`
+  the command is as it was: the S&P 500's members.
+- **A history finds its own last build by its names.** The builder's check "is the
+  newest build the same as this one" took the newest version by builder alone. With two
+  kinds of names that would have compared the 500's history with the funds' and written
+  the 500's again as a duplicate version, and the other way round. It now compares with
+  the newest version registered under the same name (the list's, or the index's). Every
+  version built so far carries its name (stored since the builder's first version,
+  2026-11-28), so no earlier build reads differently.
+- Checked on the laptop: 17 new tests, and fourteen deliberate breaks of the new code on
+  a scratch copy, each turning the tests meant for it red. The whole suite and the code
+  review each found the one thing the change had broken: a stand-in for the 500's
+  history in the bench's tests, registered with no name, was no longer found as the
+  500's last build. The stand-in was the thing at fault (the name `sp500` is stored by
+  every version of the builder there has been), and it now carries it. No fund's bar was
+  asked for: the laptop has no data keys, and the build is B's.
+
+**Piece 2 so far (2026-12-23): the rule and the bookkeeping, built; how luck is measured,
+not yet.** Everything here follows from what was decided on 2026-12-14, so it was built
+without a new decision. No bar of a fund is read by any of it.
+
+- **The rule, written once** (`strategy/signal_logic/trend_allocation.py`): month-end
+  closes in, target weights out, no clock and no file. The test below calls it, and the
+  live strategy of piece 4 will call the same function. Three things the paper's sentence
+  ("Buy when monthly price > 10-month SMA. Sell and move to cash when monthly price <
+  10-month SMA", p. 21) leaves to the reader, and what the code does:
+
+  | Left open by the paper | What the code does | Why |
+  |---|---|---|
+  | A price exactly at its average | The fund stays as it was a month before; a fund never above its average was never bought. "Exactly" is of the prices as they are written, compared in exact fractions; there is no band of nearly equal | Neither of the paper's two rules fires, and a band would be a setting the paper does not have |
+  | Which ten months | The last ten month-end closes, the newest included | The usual reading of a moving average; the paper does not spell it out. **To be confirmed on the card** |
+  | What a month end is | The last session of a calendar month that is over | So that a live caller cannot take the newest close of a month still running for a month end |
+
+- **The bookkeeping** (`research/trend_test/`): the funds' adjusted closes as one table,
+  refused when a close is missing (how a hole is filled stays a decision made before a
+  result is read); a book traded to target weights at each turn and left to drift
+  between, paying the cost on every dollar traded; Sharpe, the deepest fall, the yearly
+  return and volatility; and the timing beside its static mix over the same sessions.
+- **When things happen, held by tests.** A decision reads the close of a month's last
+  session and is traded at the next session's close. What the book held into that close
+  earns that day; what it is traded to earns from the session after. One test changes
+  every close after each month end and finds the decision for that month unmoved: no
+  later price reaches a decision.
+- **A made-up market with a known answer.** One fund that steps once a month (100, 110,
+  121, 100, 90, 99) under a 2-month average: the rule is in for the two falls, sells at
+  90 and misses the rise to 99. It ends at 90/121 against 99/121 held. A test that read
+  a close one session early would show more than that.
+- **Checked on the laptop.** 215 tests on made-up markets, most with the arithmetic
+  worked out by hand in a comment, and 40 deliberate breaks of the code on a scratch
+  copy, each turning red the tests meant for it: among them three ways of reading or
+  trading a session too early. The whole suite after both pieces: 8,010 passed, none
+  failed. The tests found three faults before any real bar could: ten different prices
+  in cents that average exactly to the newest one were told apart from it by binary
+  rounding, so a fund would have been bought on a tie (hence the exact fractions
+  above); a target weight that is not a number passed the book's two checks; and the
+  Sharpe of returns that do not vary came out near 1e16, the mean over rounding, where
+  there is no ratio. The code review found a fourth, in the rule itself: each fund was
+  judged on the newest close of its own list, so a fund whose newest month-end bar was
+  late would have given weights of no single month end. Lists that stop at different
+  months are now refused, which matters for the live strategy of piece 4 and not for
+  the test, where every list is cut from one list of month ends.
+
+**A finding for the reading rule, before any result (2026-12-23).** "A smaller deepest
+fall than the static mix" is close to automatic for any rule that sits in cash part of
+the time: the paper's own rule is invested 70% of the time on average. Random timing with
+the same time in cash would mostly pass that half of L1.1's definition too. So the
+question a run can honestly answer is not only "did the timing beat its static mix" but
+"did it beat it by more than timing at random, with the same time in cash and the same
+number of trades, would have". **Decided by the user, 2026-12-23 ("Shifted placebo, both
+counts"):** the placebo is the rule's own in-and-out record moved in time (every fund by
+the same number of months, so that funds that left together still leave together). The
+run passes when the timing beats its static mix on both counts and does so better than
+about nine in ten of the placebos. What a run could then see is worked out on B's bars
+from the placebos alone, before the rule's own result is read. How "as well as the rule
+on both counts" is counted is written on the card before any result, not after.
+
+**Decided by the user, 2026-12-23.** The cost: 1 basis point of what is bought or sold,
+the event test's ("1 basis point a trade"), with the cost at which the timing's
+advantage is gone reported beside the result. Sharpe: of the return above cash, BIL's
+own return each day ("Above cash"), since rates ran from near nothing to 5% in these
+years and the timing holds BIL where the static mix never does.
+
+**Still open, the user's.** Which ten months the average is of (the newest included, as
+the code reads it; confirmed with the card). How the live loop reads a month-end close for funds whose 5-minute bars are
+thin on IEX (N1: TLT keeps 39%, DIA 17%; proposed: a delayed daily SIP bar, as the rule
+reads a close and trades a session later; that would be an exception to the one-feed
+rule, and the provider's terms for it are not checked). What L1.6's "through the
+pipeline" means when this test, not the 5-minute pipeline with its admission filters for
+rules that trade often, is the rule's evidence.
 
 ## 4. Phase B: the improvement loop
 

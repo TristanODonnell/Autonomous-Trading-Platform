@@ -26,6 +26,15 @@ How the bars are asked for:
   history or the screen's result, and it stays visible: the feed asked for is the feed
   stored with the version, and the screen copies it into what it writes.
 
+**A fixed list of names** is built the same way (``universe/services/name_lists.py``;
+Lane 1's six funds are the first). The list is handed in as a membership in which every
+name is a member on every day, so each name is looked up on the window's last day and the
+report counts every session as a member session. The version is registered under the
+list's name where an index's history carries the index's, and each finds its own last
+build by that name: a history of the funds and a history of the 500 never stand in for
+each other. Lane 1's test of its rule reads SIP daily bars too, by the user's decision of
+2026-12-14 (strategy roadmap, section 3a): research only, like the screen.
+
 **Nothing from the holdout is asked for.** A window that ends on or after
 ``HOLDOUT_START`` is refused, and so is a bar dated there in what comes back.
 
@@ -141,7 +150,7 @@ class DailyHistoryService:
     ) -> DailyHistoryBuildResult:
         if start > end:
             raise ValueError("start must be on or before end")
-        constituents = self._constituents or load_sp500_constituents()
+        constituents = self._names()
         found: dict[str, Any] = {
             "start": start,
             "end": end,
@@ -226,19 +235,27 @@ class DailyHistoryService:
         return DailyHistoryBuildResult(status="created", dataset_version_id=version_id, **found)
 
     def latest_build(self) -> tuple[str, str | None] | None:
-        """The newest registered version's id and content hash, if any."""
-        row = DatasetVersionsRepository(self._session).get_latest_validated(
+        """The newest registered version of these names' history, with its content hash,
+        if any. A history of other names (a fixed list beside an index's members) is a
+        build of its own: neither is the other's last build."""
+        names = self._names().index_name
+        for row in DatasetVersionsRepository(self._session).list_validated_by_source(
             dataset_name=DAILY_HISTORY_DATASET.dataset_key,
             price_basis=PriceBasis.RAW,
             # A bench is a daily history too (``bench_service.py``): not this build's.
             source=DAILY_HISTORY_SOURCE,
-        )
-        if row is None:
-            return None
-        found = (row.metadata_json or {}).get("content_hash")
-        return row.dataset_version_id, str(found) if found is not None else None
+        ):
+            metadata = row.metadata_json or {}
+            if metadata.get("index") == names:
+                found = metadata.get("content_hash")
+                return row.dataset_version_id, str(found) if found is not None else None
+        return None
 
     # ----------------------------------------------------------------- private
+
+    def _names(self) -> IndexConstituents:
+        """Whose history this is: the membership handed in, or the S&P 500's."""
+        return self._constituents or load_sp500_constituents()
 
     def _feed_name(self) -> str:
         if self._feed is not None:

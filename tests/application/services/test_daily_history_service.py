@@ -47,6 +47,10 @@ from autonomous_trading_platform.storage.sor.repositories.core.dataset_versions_
 from autonomous_trading_platform.universe.services.index_constituents_service import (
     parse_membership_csv,
 )
+from autonomous_trading_platform.universe.services.name_lists import (
+    NameList,
+    name_list_constituents,
+)
 
 _NEW_YORK = ZoneInfo("America/New_York")
 START = date(2023, 3, 1)
@@ -517,6 +521,108 @@ def test_the_content_hash_covers_every_value_and_not_the_order(
     renamed = frame.copy()
     renamed.loc[5, "symbol"] = "ZZZ"
     assert daily_history_content_hash(history_table(renamed)) != base
+
+
+# --------------------------------------------------------------------- a fixed list of names
+
+# Two tickers of the test world, each with a bar on all 23 sessions.
+TEST_LIST = NameList(name="testlist", symbols=("AAA", "NEW"), said="two names of the test world")
+
+
+def _list_service(session: Session, base_path: Path, source: _FakeSource | None = None):
+    return DailyHistoryService(
+        session,
+        base_path=base_path,
+        source=source or _FakeSource(_world()),
+        feed="iex",
+        constituents=name_list_constituents(TEST_LIST),
+        trading_days=_weekdays,
+    )
+
+
+def test_a_history_of_a_list_asks_for_its_names_once_and_is_registered_under_its_name(
+    db_session: Session, base_path: Path
+):
+    source = _FakeSource(_world())
+    result = _list_service(db_session, base_path, source).build(start=START, end=END, now_utc=NOW)
+
+    assert result.status == "created" and result.index_name == "testlist"
+    assert (result.tickers, result.lookup_days) == (2, 1)
+    assert source.calls == [
+        (("AAA", "NEW"), AS_TRADED, "2023-03-31"),
+        (("AAA", "NEW"), ADJUSTED, "2023-03-31"),
+    ]
+    version_id = result.dataset_version_id
+    assert version_id is not None
+    row = _row(db_session, version_id)
+    assert row.metadata_json["index"] == "testlist"
+    assert row.source_manifest["index"] == "testlist"
+    assert load_daily_history(db_session, version_id, base_path=base_path).index_name == "testlist"
+    report = result.report
+    assert report is not None
+    # 2 names, each a member on all 23 sessions of March 2023's weekdays.
+    assert (report.member_sessions, report.member_sessions_with_bar) == (46, 46)
+    assert report.failures == []
+
+
+def test_an_index_and_a_list_each_find_their_own_last_build(db_session: Session, base_path: Path):
+    """The list's version is newer than the index's. The index's history, built again from
+    the same bars, is compared with its own version and not with the list's."""
+    later = [NOW + timedelta(hours=hours) for hours in range(4)]
+    index = _service(db_session, base_path).build(start=START, end=END, now_utc=later[0])
+    listed = _list_service(db_session, base_path).build(start=START, end=END, now_utc=later[1])
+    assert (index.status, listed.status) == ("created", "created")
+
+    index_again = _service(db_session, base_path).build(start=START, end=END, now_utc=later[2])
+    assert index_again.status == "up_to_date"
+    assert index_again.dataset_version_id == index.dataset_version_id
+    listed_again = _list_service(db_session, base_path).build(
+        start=START, end=END, now_utc=later[3]
+    )
+    assert listed_again.status == "up_to_date"
+    assert listed_again.dataset_version_id == listed.dataset_version_id
+    assert len(list(base_path.rglob("*.parquet"))) == 2
+
+
+def test_the_last_build_is_the_newest_of_the_same_names(db_session: Session, base_path: Path):
+    _build(db_session, base_path)
+    world = _world()
+    world["AAA"][-1]["adjusted_close"] += 0.01
+    newer = _service(db_session, base_path, _FakeSource(world)).build(
+        start=START, end=END, now_utc=NOW + timedelta(hours=1)
+    )
+    _list_service(db_session, base_path).build(
+        start=START, end=END, now_utc=NOW + timedelta(hours=2)
+    )
+    assert _service(db_session, base_path).latest_build() == (
+        newer.dataset_version_id,
+        newer.content_hash,
+    )
+
+
+def test_a_list_with_no_build_has_none_though_an_index_has_one(
+    db_session: Session, base_path: Path
+):
+    _build(db_session, base_path)
+    assert _list_service(db_session, base_path).latest_build() is None
+
+
+def test_an_index_with_no_build_has_none_though_a_list_has_one(
+    db_session: Session, base_path: Path
+):
+    _list_service(db_session, base_path).build(start=START, end=END, now_utc=NOW)
+    assert _service(db_session, base_path).latest_build() is None
+
+
+def test_a_plan_for_a_list_reads_no_bar_and_writes_nothing(db_session: Session, base_path: Path):
+    source = _FakeSource(_world())
+    result = _list_service(db_session, base_path, source).build(
+        start=START, end=END, now_utc=NOW, plan_only=True
+    )
+    assert result.status == "planned" and result.dataset_version_id is None
+    assert (result.index_name, result.tickers, result.lookup_days) == ("testlist", 2, 1)
+    assert source.calls == [] and result.report is None
+    assert not base_path.exists()
 
 
 # --------------------------------------------------------------------- loading

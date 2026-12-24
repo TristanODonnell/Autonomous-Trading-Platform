@@ -4,6 +4,10 @@ The stage 2 signal screen reads it: years of daily bars, for every ticker that w
 index member at some time in the window, the ones that later left included. A version is
 one Parquet file, registered under the lifecycle below, and what the build found in the
 bars is kept beside it as a report a person reads before any screen is run on it.
+
+A fixed list of names is a daily history too (``--names``; Lane 1's funds are the
+first): the same file, registered under the list's name where an index's history
+carries the index's, with every name counted as a member on every day.
 """
 
 from __future__ import annotations

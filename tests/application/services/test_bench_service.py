@@ -1179,10 +1179,12 @@ def test_a_manifest_that_does_not_read_back_is_not_registered(
 
 
 def _register_as_the_500s(
-    session: Session, dataset: Any, source: str, lifecycle: str, version_id: str
+    session: Session, dataset: Any, source: str, lifecycle: str, version_id: str, **stored: Any
 ) -> None:
     """A version the 500's own build made, a day before ``NOW``. Its file is not needed:
-    a builder asks the registry which build was its last."""
+    a builder asks the registry which build was its last. ``stored``: what else that
+    build keeps with a version; a daily history keeps the index its names are of, and
+    finds its last build by it."""
     DatasetRegistrationService(session=session).register(
         DatasetVersion(
             dataset_version_id=version_id,
@@ -1198,7 +1200,7 @@ def _register_as_the_500s(
             validation_status="validated",
             checksum="0" * 64,
             source_manifest={"pipeline": source},
-            metadata_json={"dataset_lifecycle": lifecycle, "content_hash": "f" * 64},
+            metadata_json={"dataset_lifecycle": lifecycle, "content_hash": "f" * 64, **stored},
         )
     )
     session.flush()
@@ -1214,7 +1216,12 @@ def test_the_500s_builders_do_not_take_a_bench_for_their_own_last_build(
     assert history.latest_build() is None and dates.latest_build() is None
 
     _register_as_the_500s(
-        db_session, DAILY_HISTORY_DATASET, DAILY_HISTORY_SOURCE, DAILY_HISTORY_LIFECYCLE, "dh_500"
+        db_session,
+        DAILY_HISTORY_DATASET,
+        DAILY_HISTORY_SOURCE,
+        DAILY_HISTORY_LIFECYCLE,
+        "dh_500",
+        index="sp500",
     )
     _register_as_the_500s(
         db_session,
@@ -1237,7 +1244,12 @@ def test_the_registry_finds_the_newest_version_of_a_builder_and_all_of_them(
     two = _build(db_session, base_path, made)
     one = _build(db_session, base_path, made, top=1)
     _register_as_the_500s(
-        db_session, DAILY_HISTORY_DATASET, DAILY_HISTORY_SOURCE, DAILY_HISTORY_LIFECYCLE, "dh_500"
+        db_session,
+        DAILY_HISTORY_DATASET,
+        DAILY_HISTORY_SOURCE,
+        DAILY_HISTORY_LIFECYCLE,
+        "dh_500",
+        index="sp500",
     )
     registry = DatasetVersionsRepository(db_session)
     asked: dict[str, Any] = {

@@ -92,9 +92,19 @@ Easiest first. A row moves when its state changes, and each change gets a line i
 | L1.1 | Decide what "working" means for a diversified portfolio. The roadmap's definition (beats buy and hold of its own names, on unseen data) is written for stock picking | The user's decision | ✅ 2026-12-14: beats its own static mix (the same funds held at fixed weights) on unseen data, after costs: a higher Sharpe **and** a smaller deepest fall. Strategy roadmap, section 3a |
 | L1.2 | Choose the funds; find their daily history and how far back it goes | Read-only scouting, then a decision | ✅ 2026-12-14: Faber's five as funds (SPY, EFA, IEF, DBC, VNQ); the provider's SIP daily bars from 2016-01-04 only, no second source (look 57 on B: 12 candidate funds whole from 2016-01-04, nothing before). Strategy roadmap, section 3a |
 | L1.3 | Write the rule down before it is tested: the trend rule, the sizing, the reason for each | With the user | ✅ 2026-12-14, from the paper itself (read, pp. 21 to 52): the month-end close against its 10-month average; 20% each, in or out; the slice that is out held in BIL (look 58: whole from 2016-01-04); the month's last close read and traded at the next session's close. Strategy roadmap, section 3a |
-| L1.4 | A kind of strategy that decides once a day inside the 5-minute loop, reading a daily view of the bars (N4: a year of 5-minute bars costs about 15 seconds a tick). Not daily-bar simulation: that stays switched off (research plan, section 4), and N2 found it is not needed | A medium build | ⚪ |
-| L1.5 | N2's other obstacles, each its own change: a fixed list of funds in the live and the research universe; a sleeve sized over the strategy's own names; admission filters for a rule that trades seldom; enough history of the funds. The look-back window is done (N4) | Medium to large in all | ⚪ |
+| L1.4 | The test of the rule on ten years of daily bars, and a kind of strategy that decides once a day inside the 5-minute loop, reading a daily view of the bars (N4: a year of 5-minute bars costs about 15 seconds a tick). Not daily-bar simulation: that stays switched off (research plan, section 4), and N2 found it is not needed | A medium build, in four pieces (below) | 🟡 2026-12-23: the design look done. The user: a test of its own on a daily history of the six funds, built as the event test is, not the strategy simulator. Piece 1's code built, not merged. Strategy roadmap, section 3a |
+| L1.5 | N2's other obstacles, each its own change: a fixed list of funds in the live and the research universe; a sleeve sized over the strategy's own names; admission filters for a rule that trades seldom; enough history of the funds. The look-back window is done (N4) | Medium to large in all | ⚪ The list of the six funds and their daily history come with L1.4's piece 1; the rest is live code, after the rule is read |
 | L1.6 | Through the pipeline and the bench, then onto Box A in place of the placeholders | L1.1 to L1.5 | ⚪ |
+
+**L1.4 in pieces** (the current work; strategy roadmap, section 3a). Before the rule is
+first read: piece 1's merge and its build on B, then piece 2; the reading is piece 3.
+
+| Piece | What | Ends when | State |
+|---|---|---|---|
+| 1 | The six funds as one versioned daily history (SIP, 2016-01-04 to 2026-05-15) | The history is registered on B | 🟡 the code built on the laptop 2026-12-23 (the builder takes a fixed list of names: `atp datasets build-daily-history --names faber_funds`), committed and pushed on the user's word, not merged; the build on B is the user's word |
+| 2 | The rule as one function and the test of it against the static mix, checked on a made-up market whose answer is known by hand; what a run could tell from luck worked out before any result is read | The test passes on the laptop and what a run could see is written down | 🟡 the rule and the bookkeeping built on the laptop 2026-12-23, not committed yet (they come with piece 2's own pull request). The cost, Sharpe above cash and how luck is measured decided by the user the same day. Left: the card, the placebos, then the command that runs them |
+| 3 | The one run on B | The result is read once and written down | ⚪ the user's word |
+| 4 | The live strategy that decides once a day and calls the same rule | It gives the test's weights on the test's closes | ⚪ |
 
 **From N1: the direct test of the feed**
 
@@ -183,8 +193,9 @@ column is a judgement, not a measurement.
 - [ ] The two lanes as the direction, side by side or one first.
 - [x] N1: the go-ahead for the 5-minute feed check on B ("Yes, run it", 2026-11-30).
 - [ ] F1: whether the 5-minute screen is run again on SIP bars.
-- [ ] L1.1: what "working" means for a diversified portfolio; and whether Lane 1 is
-      still wanted at its new size.
+- [x] L1.1: what "working" means for a diversified portfolio: beating its own static
+      mix on unseen data after costs, by a higher Sharpe and a smaller deepest fall
+      (2026-12-14). Lane 1 at its new size: started by the user the same day.
 - [x] N3: the commit ("Commit only, no push", 2026-11-30).
 - [x] The first piece of implementation: the look-back fix, N4 ("Look-back fix first",
       2026-11-30); the feed test F1 after it.
@@ -335,6 +346,28 @@ column is a judgement, not a measurement.
       third look on the event test.
 - [x] The wider bench, piece 4: the commit and the push ("Commit and push",
       2026-12-13).
+- [x] L1.4, how the rule is tested: **a test of its own on a daily history of the six
+      funds** ("option A and piece 1", 2026-12-23). Not chosen: the strategy simulator's
+      daily mode repaired; ten years of 5-minute bars in the simulator as it is.
+      Strategy roadmap, section 3a.
+- [x] L1.4 piece 1: the commit and the push ("Commit and push piece 1", 2026-12-23).
+- [ ] L1.4 piece 1: the merge, and the one build of the funds' history on B.
+- [x] L1.4: the costs the test is held to: **1 basis point of what is bought or sold**,
+      the event test's ("1 basis point a trade", 2026-12-23), with the cost at which the
+      timing's advantage is gone beside the result.
+- [x] L1.4: Sharpe is **of the return above cash**, BIL's own return each day ("Above
+      cash", 2026-12-23).
+- [x] L1.4: how luck is measured: **the rule's own in-and-out record moved in time**,
+      the same number of months for every fund; the run passes when the timing beats its
+      static mix on both counts and does so better than about nine in ten of those
+      placebos ("Shifted placebo, both counts", 2026-12-23).
+- [ ] L1.4: the reading of "which ten months" (the newest month included, the usual
+      reading and the code's), confirmed with the card.
+- [ ] L1.4: how the live loop reads a month-end close for funds thin on IEX (proposed:
+      a delayed daily SIP bar; an exception to the one-feed rule; the provider's terms
+      not checked).
+- [ ] L1.6: what "through the pipeline" means for a rule whose evidence is this test and
+      not the 5-minute pipeline.
 
 ## Closed chapters
 
@@ -408,3 +441,4 @@ column is a judgement, not a measurement.
 | 2026-12-14 | The earnings month off the index, measured: the top-3,000 earnings dates built on B (`earnings_dates_20261214T055522Z_d804d39e`, 161,959 dates in 5,677 names, 36 minutes); look 56: a run of the card finds an edge four times in five only at 6.36% a year (0.527% a month, 86% of the paper's size), the planted check holding. A days-around-the-announcement card was dropped on the paper's own pages (a three-day window "misses much of the premium"). **The user: not run, no look spent; Lane 1 next.** Research plan, section 5, "piece 4: the earnings month off the index, measured and not run" |
 | 2026-12-14 | **Lane 1 started** (the user). L1.1: "working" is beating its own static mix (same funds, fixed weights) on unseen data after costs, by Sharpe and by deepest fall. L1.2: Faber's five as funds (SPY, EFA, IEF, DBC, VNQ) on the provider's SIP daily bars 2016 to 2026 (looks 57 and 58 on B, read-only: whole from 2016-01-04, nothing before). L1.3: Faber's rule read in the paper itself (the 2013 update): the 10-month average, 20% each, the out slice in BIL, traded at the next session's close. The paper does not size by risk, as Lane 1's first sketch assumed. Open for L1.4: how the strategy test reads ten years of daily bars for a monthly rule. Strategy roadmap, section 3a |
 | 2026-12-14 | The user: think like a quant firm and build the closest realistic recreation of one, wherever the obstacle is design rather than money; the current work (Lane 1) goes on first. Written as `firm-shape-plan.md`: the five models, the fundamental law, what a tiny version can copy, five steps (Lane 1; a fundamentals pipeline; a combined alpha score; a risk model and portfolio construction; the research process automated), and how they map to the strategy roadmap's levers |
+| 2026-12-23 | L1.4, the design look (read-only): the strategy simulator cannot test the rule on ten years (its daily bars are resampled from the 24 months of 5-minute bars; a strategy sees one name a call, and the rule needs all six funds at once). **The user: a test of its own on a daily history of the six funds, built as the event test is** (option A of three), in four pieces. Piece 1's code built on the laptop, committed and pushed on the user's word, not merged: the daily-history builder takes a fixed list of names (`atp datasets build-daily-history --names faber_funds`), and a history finds its own last build by its names, where the newest by builder was taken before. Piece 2's first half built the same day, not committed yet (it comes with piece 2's own pull request): the rule written once (`strategy/signal_logic/trend_allocation.py`: month-end closes in, target weights out) and the bookkeeping of the test (`research/trend_test/`: the closes table, a book traded monthly and left to drift, Sharpe and the deepest fall, the timing beside its static mix), checked on made-up markets with answers worked out by hand. A finding for the reading rule before any result: a smaller deepest fall than the static mix is close to automatic for any rule that sits in cash part of the time, so the run has to beat timing at random with the same time in cash, not only the static mix. **The user, the same day:** the cost is 1 basis point of what is bought or sold; Sharpe is of the return above cash (BIL's); luck is measured against the rule's own in-and-out record moved in time, every fund by the same number of months, and the run passes when the timing beats its static mix on both counts and does so better than about nine in ten of those placebos. No bar of a fund asked for, nothing read. Open, the user's: which ten months the average is of (confirmed with the card), the live month-end closes, what L1.6's "through the pipeline" means. Strategy roadmap, section 3a |

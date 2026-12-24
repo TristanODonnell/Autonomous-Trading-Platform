@@ -348,6 +348,88 @@ class TestBuildDailyHistoryCli:
         assert args.func(args) == 1
         assert "Daily history not built: start must be on or before end" in capsys.readouterr().out
 
+    @pytest.fixture()
+    def listed(self, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+        """As ``built``, with a stand-in that also takes the membership handed in."""
+        from autonomous_trading_platform.application.services import (
+            daily_history_service as history_service,
+        )
+
+        calls: list[dict[str, Any]] = []
+        test = self
+
+        class _Service:
+            def __init__(
+                self,
+                session: Any,
+                *,
+                base_path: Any = None,
+                feed: Any = None,
+                constituents: Any = None,
+            ) -> None:
+                calls.append({"base_path": base_path, "feed": feed, "constituents": constituents})
+
+            def build(self, **kwargs: Any) -> Any:
+                calls[-1].update(kwargs)
+                return test.result
+
+        @contextmanager
+        def _scope() -> Iterator[object]:
+            yield object()
+
+        monkeypatch.setattr(history_service, "DailyHistoryService", _Service)
+        monkeypatch.setattr(datasets_cmd, "session_scope", _scope)
+        return calls
+
+    def test_a_list_is_named_only_from_the_lists_there_are(self) -> None:
+        parser = build_parser()
+        named = parser.parse_args([*self._BASE, "--plan", "--names", "faber_funds"])
+        assert named.names == "faber_funds"
+        assert parser.parse_args([*self._BASE, "--plan"]).names is None
+        with pytest.raises(SystemExit):
+            parser.parse_args([*self._BASE, "--plan", "--names", "nope"])
+
+    def test_a_named_list_is_handed_to_the_service_as_its_membership(
+        self, listed: list[dict[str, Any]]
+    ) -> None:
+        self.result = self._result("planned", tickers=6, lookup_days=1)
+        args = build_parser().parse_args(
+            [
+                *self._BASE,
+                "--plan",
+                "--names",
+                "faber_funds",
+                "--feed",
+                "sip",
+                "--data-root",
+                "data",
+            ]
+        )
+        assert args.func(args) == 0
+        assert (listed[0]["base_path"], listed[0]["feed"]) == (Path("data"), "sip")
+        assert listed[0]["plan_only"] is True
+        constituents = listed[0]["constituents"]
+        assert constituents.index_name == "faber_funds"
+        assert constituents.members_as_of(date(2020, 7, 27)) == [
+            "BIL",
+            "DBC",
+            "EFA",
+            "IEF",
+            "SPY",
+            "VNQ",
+        ]
+
+    def test_the_header_names_the_list_only_when_one_is_named(
+        self, listed: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self.result = self._result("planned", tickers=6, lookup_days=1)
+        named = build_parser().parse_args([*self._BASE, "--plan", "--names", "faber_funds"])
+        assert named.func(named) == 0
+        assert "the list faber_funds" in capsys.readouterr().out
+        plain = build_parser().parse_args([*self._BASE, "--plan"])
+        assert plain.func(plain) == 0
+        assert "the list" not in capsys.readouterr().out
+
 
 class TestBuildDividendDatesCli:
     """``atp datasets build-dividend-dates``: options, the result file, the exit codes."""
