@@ -54,8 +54,13 @@ def build_dataset_artifact_metadata(
     file_count: int,
     total_file_size_bytes: int,
     partition_columns: Sequence[str],
+    checksum_algorithm: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    """The content of a version's ``_metadata.json``. ``checksum_algorithm`` names how
+    ``checksum`` was computed; a file without the key was written before the key existed
+    (a table checksum there is the legacy, layout-dependent one) or holds a value that
+    is the build's own (a staged build's seal)."""
+    metadata: dict[str, Any] = {
         "dataset_name": dataset.dataset_key,
         "schema_version": dataset.schema_version,
         "dataset_version": dataset_version,
@@ -66,6 +71,9 @@ def build_dataset_artifact_metadata(
         "total_file_size_bytes": total_file_size_bytes,
         "partition_columns": list(partition_columns),
     }
+    if checksum_algorithm is not None:
+        metadata["checksum_algorithm"] = checksum_algorithm
+    return metadata
 
 
 def build_metadata(
@@ -73,14 +81,20 @@ def build_metadata(
     dataset_version: str,
     ingestion_timestamp: str,
     checksum: str,
+    checksum_algorithm: str | None = None,
 ) -> dict[str, str]:
-    return {
+    """A Parquet file's footer metadata. ``checksum_algorithm`` as in
+    ``build_dataset_artifact_metadata``; left out when not given."""
+    metadata = {
         "dataset_name": dataset.dataset_key,
         "schema_version": dataset.schema_version,
         "dataset_version": dataset_version,
         "ingestion_timestamp": ingestion_timestamp,
         "checksum": checksum,
     }
+    if checksum_algorithm is not None:
+        metadata["checksum_algorithm"] = checksum_algorithm
+    return metadata
 
 
 def encode_metadata(metadata: Mapping[str, str]) -> dict[bytes, bytes]:

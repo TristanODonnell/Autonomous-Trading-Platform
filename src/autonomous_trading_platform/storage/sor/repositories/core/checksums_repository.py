@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import cast
 from uuid import NAMESPACE_URL, uuid5
@@ -49,6 +50,29 @@ class ChecksumsRepository(BaseRepository):
             Checksums.object_path == object_path,
         )
         return cast(Checksums | None, self.session.scalars(stmt).one_or_none())
+
+    def list_by_dataset_version(self, dataset_version: str) -> list[Checksums]:
+        stmt = (
+            select(Checksums)
+            .where(Checksums.dataset_version == dataset_version)
+            .order_by(Checksums.object_path)
+        )
+        return list(self.session.scalars(stmt).all())
+
+    def delete_by_dataset_version_and_object_paths(
+        self, *, dataset_version: str, object_paths: Sequence[str]
+    ) -> int:
+        """Removes the rows of ``dataset_version`` for exactly these paths. Returns how
+        many rows there were."""
+        wanted = set(object_paths)
+        if not wanted:
+            return 0
+        removed = 0
+        for row in self.list_by_dataset_version(dataset_version):
+            if row.object_path in wanted:
+                self.session.delete(row)
+                removed += 1
+        return removed
 
     def build_row(
         self,

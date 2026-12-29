@@ -32,6 +32,9 @@ from autonomous_trading_platform.application.services.portfolio_review_service i
 from autonomous_trading_platform.application.services.portfolio_scorecard_service import (
     PortfolioScorecardService,
 )
+from autonomous_trading_platform.application.services.raw_bars_maintenance_service import (
+    RawBarsMaintenanceService,
+)
 from autonomous_trading_platform.application.services.rolling_raw_bars_service import (
     RollingRawBarsService,
 )
@@ -776,11 +779,26 @@ class PaperTradingGoldenPathOrchestrator:
 
         settings = OperatorSettingsRepository(self.session).get_or_create_default()
         sessions = int(getattr(settings, "bench_resim_window_days", 63) or 63)
-        result = RollingRawBarsService(self.session).build(
-            as_of=ctx.trading_date, sessions=sessions, now_utc=ctx.now_utc
+        rolling = RollingRawBarsService(self.session)
+        maintenance = RawBarsMaintenanceService(self.session)
+        # Backlog [6.4]: the day's version is one small file per symbol per cycle;
+        # compact it before it is read here and published. Never raises.
+        compaction = maintenance.compact_daily_version(
+            ctx.values.get("dataset_version_id"), now_utc=ctx.now_utc
         )
+        # Backlog [6.5 #6]: the files the window is built from, and the rolling version
+        # in use, must still match their registered checksums. A file that changed on
+        # disk raises here, so the step fails and nothing is built from it.
+        verification = maintenance.verify_file_checksums(
+            rolling.window_version_ids(as_of=ctx.trading_date, sessions=sessions)
+        )
+        result = rolling.build(as_of=ctx.trading_date, sessions=sessions, now_utc=ctx.now_utc)
         self.session.flush()
-        return result.summary()
+        return {
+            **result.summary(),
+            "daily_compaction": compaction.summary(),
+            "checksum_verification": verification.summary(),
+        }
 
     def _step_operations_health(self, ctx: ChainContext) -> dict[str, Any]:
         result = snapshot_operations_at_timestamp(
