@@ -11,7 +11,7 @@ from opentelemetry._logs import set_logger_provider
 from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.metrics import Histogram, MeterProvider
 from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
@@ -19,6 +19,64 @@ from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, V
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+logger = logging.getLogger(__name__)
+
+
+def resolve_logging_handler() -> type[logging.Handler] | None:
+    """The handler that turns stdlib log records into OTLP logs, wherever this
+    OpenTelemetry keeps it.
+
+    Up to 1.45 it is ``opentelemetry.sdk._logs.LoggingHandler`` (the boxes run
+    the pinned 1.41.0). 1.46 removed it from the SDK and ships it in the
+    separate ``opentelemetry-instrumentation-logging`` package. Returns None
+    when neither is there: this module must still import, because nearly
+    everything imports it, and a missing handler only costs the log export.
+    """
+    handler: type[logging.Handler] | None = None
+    try:
+        from opentelemetry.sdk._logs import LoggingHandler as sdk_handler
+
+        handler = sdk_handler
+    except ImportError:
+        try:
+            from opentelemetry.instrumentation.logging.handler import (
+                LoggingHandler as instrumentation_handler,
+            )
+
+            handler = instrumentation_handler
+        except ImportError:
+            pass
+    return handler
+
+
+LoggingHandler = resolve_logging_handler()
+
+
+def attach_log_export(
+    logger_provider: object,
+    handler_class: type[logging.Handler] | None,
+    *,
+    target: logging.Logger | None = None,
+) -> bool:
+    """Send ``target``'s records (the root logger's by default) to ``logger_provider``.
+
+    Returns False, with a warning, when this OpenTelemetry has no logging
+    handler: traces and metrics still export, logs do not reach Loki.
+    """
+    target = target if target is not None else logging.getLogger()
+    if handler_class is None:
+        logger.warning(
+            "otel_log_export_disabled: no LoggingHandler in this OpenTelemetry install; "
+            "logs will not reach Loki. OpenTelemetry 1.46+ needs the "
+            "opentelemetry-instrumentation-logging package."
+        )
+        return False
+    if not any(isinstance(h, handler_class) for h in target.handlers):
+        # Both homes of the handler take (level, logger_provider).
+        target.addHandler(handler_class(level=logging.INFO, logger_provider=logger_provider))  # type: ignore[call-arg]
+    return True
+
 
 # Every duration in observability/metrics.py is recorded in seconds with unit="s".
 # The SDK's default histogram boundaries (0, 5, 10, 25 ... 10000) are sized for
@@ -116,9 +174,7 @@ def setup_telemetry(service_name: str) -> None:
     )
     set_logger_provider(logger_provider)
 
-    root_logger = logging.getLogger()
-    if not any(isinstance(h, LoggingHandler) for h in root_logger.handlers):
-        root_logger.addHandler(LoggingHandler(level=logging.INFO, logger_provider=logger_provider))
+    attach_log_export(logger_provider, LoggingHandler)
 
     # Short-lived CLI/backtest processes can exit before the batch processors'
     # background threads get a scheduled export cycle — flush explicitly on exit
