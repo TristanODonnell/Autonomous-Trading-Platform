@@ -346,6 +346,39 @@ class TestReconcileOpenOrders:
         assert payload["orders"][0]["broker_order_id"] == "broker-order-1"
 
 
+class TestReconcileOpenOrdersReportsUnappliedFills:
+    @pytest.mark.parametrize(
+        ("unapplied", "exit_code", "status"),
+        [(0, 0, "ok"), (2, 1, "fills_not_applied")],
+    )
+    def test_fills_that_could_not_be_applied_fail_the_command(
+        self, db_session: Session, monkeypatch, capsys, unapplied: int, exit_code: int, status: str
+    ) -> None:
+        run_id = "00000000-0000-0000-0000-000000000309"
+        monkeypatch.setattr(
+            execution,
+            "Settings",
+            lambda: SimpleNamespace(trading_environment=TradingEnvironment.PAPER),
+        )
+        monkeypatch.setattr(execution, "_assert_broker_cli_safety", lambda *_a, **_k: None)
+        monkeypatch.setattr(execution, "get_session", lambda: db_session)
+        monkeypatch.setattr(
+            execution, "_record_execution_cli_audit_event", lambda *_a, **_k: "audit-1"
+        )
+        monkeypatch.setattr(
+            execution,
+            "run_order_reconciliation_job",
+            lambda **_kwargs: SimpleNamespace(mismatch_count=0, unapplied_fill_count=unapplied),
+        )
+
+        result = execution.handle_reconcile_open_orders(_args(run_id=run_id, dry_run=False))
+
+        payload = _json_from_output(capsys.readouterr().out)
+        assert result == exit_code
+        assert payload["status"] == status
+        assert payload["unapplied_fill_count"] == unapplied
+
+
 class TestFillQualityInspection:
     def test_inspect_fill_quality_by_intent(
         self,

@@ -52,6 +52,11 @@ Current behavior:
 
 ---
 
+A fill is saved with an `unapplied_fills` row and applied to positions, cash and its
+sleeve in one transaction that removes the row: exactly once, or it stays marked and
+blocks orders until reconciliation applies it (see
+`docs/backend/runtime/failure-modes.md`, "A Fill That Cannot Be Applied To The Books").
+
 ## Reconciliation
 
 Reconciliation is intended to verify alignment between internal state and broker state.

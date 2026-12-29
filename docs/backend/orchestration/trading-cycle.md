@@ -114,6 +114,7 @@ Current limitations:
 - No carry-forward / degrade-safe evaluation path
 - No required scheduler event sequence is emitted
 - A freeze is stored and blocks every later tick until an operator clears it (`docs/backend/runtime/failure-modes.md`, Freeze Conditions); a frozen tick does not reconcile
+- A saved fill that could not be applied to positions and cash ends the tick as failed (`FillsNotAppliedError`): right before evaluation, and after the last reconciliation. No order is sent while one waits; the next reconciliation applies it and the block lifts by itself (`docs/backend/runtime/failure-modes.md`, A Fill That Cannot Be Applied To The Books)
 
 ---
 

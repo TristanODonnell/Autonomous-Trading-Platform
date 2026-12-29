@@ -619,6 +619,87 @@ def submit_answer_already_filled(sabotage: Sequence[Sabotage] = ()) -> ScenarioR
     return stage.result
 
 
+def fill_reported_without_a_price(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The first read of a filled order says ``filled``, the quantity, and no average
+    price. Without a price there is no fill to book; the order must stay open and be
+    booked when the price is there (it used to be closed as FILLED with the broker's
+    quantity recorded and nothing booked, for good)."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_reversion": [("QQQ", "buy")]},
+    }
+    name = "fill_reported_without_a_price"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(OrderScript(reads_without_price=1), symbol="SPY")
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["reads_without_price"] = stage.world.broker.fault_counts.get(
+            "read_without_price", 0
+        )
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
+def ledger_update_fails_once_in_reconciliation(
+    sabotage: Sequence[Sabotage] = (),
+) -> ScenarioResult:
+    """Reconciliation sees an order filled, saves the fill, and the ledger update for
+    it raises once (a database error, a ledger rule). The fill must still reach the
+    books, once (it used to be saved, logged as one warning and never applied: cash
+    and positions stayed wrong and the platform went on trading on them)."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_reversion": [("QQQ", "buy")]},
+    }
+    name = "ledger_update_fails_once_in_reconciliation"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.fail_ledger_updates(1)
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["ledger_faults"] = list(stage.world.ledger_faults)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
+def ledger_update_fails_once_at_submit(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The broker's answer to the submit carries the fill, and the ledger update for it
+    raises once. The fill must reach the books, once, and the order planned after it
+    must not go out while the books are short of it."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_reversion": [("QQQ", "buy")]},
+    }
+    name = "ledger_update_fails_once_at_submit"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(anchor=IN_SUBMIT_ANSWER),)), symbol="SPY"
+        )
+        stage.world.fail_ledger_updates(1)
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["ledger_faults"] = list(stage.world.ledger_faults)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
+def ledger_update_fails_after_writing(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The ledger update for a fill writes positions and cash inside its transaction
+    and then raises. Nothing half-written may be kept, and when the update is tried
+    again the fill must be in the books once, not twice."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_reversion": [("QQQ", "buy")]},
+    }
+    name = "ledger_update_fails_after_writing"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.fail_ledger_updates(1, where="after")
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["ledger_faults"] = list(stage.world.ledger_faults)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
 def open_two_runs_fill_in_one_tick(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """One tick books late fills of the previous bar's orders and fills of its own.
     The cash ledger must stay one chain (fixed: the tick writes two cash snapshots with
@@ -1157,6 +1238,58 @@ SCENARIOS: dict[str, Scenario] = {
                 "cash_ledger_differs_from_broker",
             ),
             submit_answer_already_filled,
+        ),
+        Scenario(
+            "fill_reported_without_a_price",
+            (),
+            "a filled quantity reported without a price is booked when the price comes",
+            (
+                "fill_never_booked",
+                "cash_ledger_differs_from_broker",
+                "position_ledger_differs_from_broker",
+                "sleeves_differ_from_broker",
+                "fill_booked_twice",
+            ),
+            fill_reported_without_a_price,
+        ),
+        Scenario(
+            "ledger_update_fails_once_in_reconciliation",
+            (),
+            "a fill whose ledger update failed once still reaches the books, once",
+            (
+                "cash_ledger_differs_from_broker",
+                "position_ledger_differs_from_broker",
+                "cash_ledger_does_not_sum_its_own_fills",
+                "sleeves_differ_from_broker",
+                "fill_booked_twice",
+            ),
+            ledger_update_fails_once_in_reconciliation,
+        ),
+        Scenario(
+            "ledger_update_fails_once_at_submit",
+            (),
+            "a fill in the submit answer whose ledger update failed still reaches the books",
+            (
+                "cash_ledger_differs_from_broker",
+                "position_ledger_differs_from_broker",
+                "cash_ledger_does_not_sum_its_own_fills",
+                "sleeves_differ_from_broker",
+                "fill_booked_twice",
+            ),
+            ledger_update_fails_once_at_submit,
+        ),
+        Scenario(
+            "ledger_update_fails_after_writing",
+            (),
+            "a ledger update that raised after writing is undone and applied once",
+            (
+                "cash_ledger_differs_from_broker",
+                "position_ledger_differs_from_broker",
+                "cash_ledger_does_not_sum_its_own_fills",
+                "sleeves_differ_from_broker",
+                "fill_booked_twice",
+            ),
+            ledger_update_fails_after_writing,
         ),
         Scenario(
             "open_kill_switch_between_orders",

@@ -229,3 +229,49 @@ class TestBrokerOrderNotFoundRuntimeUpdate:
         assert row.broker_order_id == "bo-001"
         assert row.previous_filled_qty == Decimal("50")
         assert row.previous_avg_fill_price == Decimal("100.00")
+
+
+class TestFilledQuantityWithoutPrice:
+    @pytest.mark.parametrize("broker_status", [OrderStatus.FILLED, OrderStatus.CANCELED])
+    def test_the_order_keeps_its_quantity_and_status_and_stays_open(
+        self, broker_status: OrderStatus
+    ) -> None:
+        svc = OrderRuntimeStateService()
+        tracked = _make_tracked_order(previous_filled_qty="30")
+        uow = FakeUnitOfWork(tracked)
+        result = ReconciliationResult(
+            order_id=_ORDER_ID,
+            broker_order=_make_broker_order(filled_qty="100", status=broker_status),
+            next_status=OrderStatus.PARTIALLY_FILLED,
+            event_applied=None,
+            fill=None,
+            unpriced_filled_qty=Decimal("70"),
+        )
+
+        svc.apply_reconciliation_result(uow=cast(SorUnitOfWork, uow), result=result, now_utc=_NOW)
+
+        row = uow.tracked_orders._row
+        assert row.previous_filled_qty == Decimal("30")
+        assert row.current_status == OrderStatus.PARTIALLY_FILLED
+        assert row.is_open is True
+
+    def test_the_callers_status_cannot_close_it_either(self) -> None:
+        """Even handed a result that says FILLED, an unbooked quantity keeps it open."""
+        svc = OrderRuntimeStateService()
+        tracked = _make_tracked_order(previous_filled_qty="0")
+        uow = FakeUnitOfWork(tracked)
+        result = ReconciliationResult(
+            order_id=_ORDER_ID,
+            broker_order=_make_broker_order(filled_qty="100", status=OrderStatus.FILLED),
+            next_status=OrderStatus.FILLED,
+            event_applied=None,
+            fill=None,
+            unpriced_filled_qty=Decimal("100"),
+        )
+
+        svc.apply_reconciliation_result(uow=cast(SorUnitOfWork, uow), result=result, now_utc=_NOW)
+
+        row = uow.tracked_orders._row
+        assert row.previous_filled_qty == Decimal("0")
+        assert row.current_status == OrderStatus.PARTIALLY_FILLED
+        assert row.is_open is True

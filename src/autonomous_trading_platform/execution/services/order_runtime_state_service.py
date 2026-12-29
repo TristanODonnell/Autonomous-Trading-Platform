@@ -225,6 +225,15 @@ class OrderRuntimeStateService:
 
         broker_order = result.broker_order
 
+        if result.unpriced_filled_qty > Decimal("0"):
+            # The broker's update could not be booked (a filled quantity, no price):
+            # the order keeps its status, its quantity and its place among the open
+            # orders, so the next reconciliation reads it again and books the fill.
+            existing.broker_order_id = broker_order.broker_order_id
+            existing.updated_at = now_utc
+            uow.tracked_orders.upsert(existing)
+            return
+
         existing.broker_order_id = broker_order.broker_order_id
         existing.current_status = result.next_status
 

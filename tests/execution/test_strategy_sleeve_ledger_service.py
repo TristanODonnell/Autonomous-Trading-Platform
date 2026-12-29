@@ -495,6 +495,32 @@ class TestResync:
         assert [(m.symbol, m.difference) for m in report.skipped] == [("AAPL", Decimal("-2"))]
         assert service.positions(uow, "A")["AAPL"].quantity == Decimal("10")
 
+    def test_a_symbol_with_a_saved_fill_that_is_not_applied_yet_is_skipped(
+        self, uow, service
+    ) -> None:
+        """The account has the 2-share sell already, the sleeve gets it when the fill is
+        applied. Writing the sleeve down to the account now would count the sell twice."""
+        from autonomous_trading_platform.execution.mappers.broker_order_mapper import (
+            BrokerOrderMapper,
+        )
+
+        service.apply_fill(uow, fill=_fill("f1", Side.BUY, "10", "100"), strategy_id="A")
+        waiting = _fill("f2", Side.SELL, "2", "101", minutes=5)
+        uow.fills.upsert(BrokerOrderMapper.to_fill_orm_row(waiting))
+        uow.unapplied_fills.record(
+            fill_id=waiting.fill_id,
+            strategy_id="A",
+            fill_timestamp=waiting.timestamp,
+            recorded_at=_T0,
+        )
+        uow.session.flush()
+
+        report = service.resync(uow, account_positions={"AAPL": Decimal("8")}, timestamp=_T0)
+
+        assert not report.changed
+        assert [(m.symbol, m.difference) for m in report.skipped] == [("AAPL", Decimal("-2"))]
+        assert service.positions(uow, "A")["AAPL"].quantity == Decimal("10")
+
     def test_short_at_the_broker_writes_sleeves_to_zero_and_stays_unresolved(
         self, uow, service
     ) -> None:

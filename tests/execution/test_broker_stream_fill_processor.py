@@ -67,7 +67,7 @@ def _make_fill_event(
     broker_order_id: str = _BROKER_ORDER_ID,
     status: str = "filled",
     filled_qty: str = "100",
-    avg_fill_price: str = "150.00",
+    avg_fill_price: str | None = "150.00",
     stream_received_at: str | None = None,
 ) -> dict:
     payload: dict = {
@@ -357,3 +357,18 @@ def test_process_event_defaults_received_at_to_now() -> None:
     # Should succeed (not raise) even when received_at is omitted
     assert result.fill is not None
     assert "stream_received_at" in (result.fill.metadata or {})
+
+
+def test_a_stream_event_with_a_quantity_and_no_price_changes_nothing() -> None:
+    processor = _make_processor()
+    tracked = _make_tracked(current_status=OrderStatus.SUBMITTED, previous_filled_qty="0")
+    event = _make_fill_event(
+        event_type="fill", status="filled", filled_qty="100", avg_fill_price=None
+    )
+
+    result = processor.process_event(event, tracked_order=tracked, stream_received_at=_NOW)
+
+    assert result.fill is None and result.fill_extracted is False
+    assert result.status_transitioned is False and result.new_status is None
+    assert result.skipped is True
+    assert result.skip_reason == "filled_quantity_without_price"

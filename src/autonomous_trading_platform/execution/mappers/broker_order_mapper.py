@@ -32,7 +32,13 @@ _FILL_PRICE_QUANTUM = Decimal("0.000001")
 @dataclass(frozen=True)
 class FillExtractionResult:
     fill: Fill | None
+    # The filled quantity that is booked once ``fill`` is: the broker's, or the previous
+    # one when the broker's update gives nothing to book.
     new_filled_qty: Decimal
+    # Quantity the broker reports as filled beyond ``new_filled_qty`` with no average
+    # price to book it at. Above zero the caller must leave the order as it is (not
+    # advance its quantity, not close it) and look again.
+    unpriced_qty: Decimal = Decimal("0")
 
 
 class BrokerOrderMapper:
@@ -99,6 +105,26 @@ class BrokerOrderMapper:
             liquidity=fill.liquidity,
             venue=fill.venue,
             meta=fill.metadata,
+        )
+
+    @staticmethod
+    def to_fill(row: FillRow) -> Fill:
+        """The saved fill as the contract the ledgers take (the reverse of
+        ``to_fill_orm_row``)."""
+        return Fill(
+            fill_id=row.fill_id,
+            broker_order_id=row.broker_order_id,
+            intent_id=row.intent_id,
+            run_id=row.run_id,
+            timestamp=row.timestamp,
+            symbol=row.symbol,
+            side=row.side,
+            quantity=row.quantity,
+            price=row.price,
+            fees=row.fees,
+            liquidity=row.liquidity,
+            venue=row.venue,
+            metadata=row.meta,
         )
 
     @staticmethod
@@ -199,9 +225,26 @@ class BrokerOrderMapper:
             )
 
         if broker_order.avg_fill_price is None:
+            # A quantity with no price cannot be booked. It is not taken as booked
+            # either: the caller keeps the order open and asks again. (It used to be
+            # recorded as the order's filled quantity, so it was never booked, and an
+            # order the broker called filled was closed with nothing in the books.)
+            logger.error(
+                "fill.quantity_reported_without_price",
+                extra={
+                    "broker_order_id": broker_order.broker_order_id,
+                    "intent_id": str(broker_order.intent_id),
+                    "symbol": broker_order.symbol,
+                    "previous_filled_qty": str(previous_filled_qty),
+                    "broker_filled_qty": str(current_filled_qty),
+                    "unpriced_qty": str(delta_qty),
+                    "broker_status": broker_order.status.value,
+                },
+            )
             return FillExtractionResult(
                 fill=None,
-                new_filled_qty=current_filled_qty,
+                new_filled_qty=previous_filled_qty,
+                unpriced_qty=delta_qty,
             )
 
         snapshot_meta: dict[str, Any] = {

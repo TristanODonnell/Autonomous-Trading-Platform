@@ -91,6 +91,60 @@ So full reconciliation failure handling is largely deferred.
 
 ---
 
+## A Filled Quantity Reported Without A Price
+
+A broker update can show a filled quantity and no average price. There is nothing to
+book a fill at, so none of that update is taken: the tracked order keeps its status and
+its booked quantity and stays open, the stored broker order is not overwritten, and the
+next reconciliation reads the order again and books the whole quantity when the price is
+there. Until 2026-12-29 the broker's quantity and status were stored anyway, so an order
+the broker called filled was closed with nothing in positions and cash, for good.
+
+It is loud each time: `fill.quantity_reported_without_price` and
+`reconciliation.filled_quantity_without_price` (ERROR, counted as a swallowed fault) per
+order, and `order_reconciliation_job.filled_quantity_without_price` (ERROR) plus a
+`FILLED_QUANTITY_WITHOUT_PRICE` audit event per reconciliation. The submit step and the
+stream processor follow the same rule. The tick is not failed and trading is not frozen;
+the order's symbol is held by its open order as usual. An order that keeps coming back
+without a price needs a person to look at it at the broker.
+
+---
+
+## A Fill That Cannot Be Applied To The Books
+
+A fill is saved (`fills`) and then applied to positions, cash and its sleeve. Until
+2026-12-29 a failed second step was one warning (`post_fill_accounting.failed`): the
+fill stayed saved and out of the books for good, and trading went on.
+
+### Current Behavior
+
+- The fill is saved together with a row in `unapplied_fills` (migration
+  `gg11hh33ii44`). The second step is one transaction that deletes that row and moves
+  the books, so a fill is in the books exactly when its row is gone, a failed or
+  interrupted application leaves nothing half-written, and a fill cannot be applied
+  twice (`execution/services/fill_application_service.py`).
+- A failed application is logged CRITICAL (`fill_application.failed`, counted as a
+  swallowed fault) and written on the row (`attempts`, `last_error`).
+- Every reconciliation applies what is waiting first, oldest fill first, tries once
+  more before it ends, and nothing is applied past a fill that fails. If fills are
+  still waiting when it ends: `order_reconciliation_job.fills_not_applied` (CRITICAL)
+  and a `FILLS_NOT_APPLIED` audit event.
+- While any fill waits no order is sent: the check before each order answers
+  `fill_not_applied`, and a tick that finds fills it cannot apply ends as a failed tick
+  (`FillsNotAppliedError`) before evaluating. This is **not** a trading freeze: it lifts
+  by itself as soon as the fills are in the books, and it stays for as long as they are
+  not. If the `unapplied_fills` table cannot be read, orders are blocked
+  (`control_state_unreadable`).
+- A ledger or sleeve resync leaves room for waiting fills (they count as pending fills),
+  so a fill the ledger refuses (for example a sell of shares the ledger does not hold)
+  is cleared the usual way: resync the ledgers from the broker, and the next
+  reconciliation applies the fill.
+- Fills saved before the table existed have no row and are taken as applied.
+
+To see what is waiting: `SELECT * FROM unapplied_fills ORDER BY fill_timestamp;`.
+
+---
+
 ## Freeze Conditions
 
 ### Intended Behavior

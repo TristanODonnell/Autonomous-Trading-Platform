@@ -546,10 +546,13 @@ class StrategySleeveLedgerService:
         book is cleared before a member's. A short at the broker writes the sleeves to
         zero and is reported as unresolved: sleeves never go negative. Symbols in
         ``skip_symbols`` (a broker order is still open on them, so their fills are not
-        all in the sleeve yet) are reported, not touched.
+        all in the sleeve yet) are reported, not touched. So are symbols with a fill
+        that is saved and not yet applied (``unapplied_fills``): the account already
+        has that fill and the sleeve gets it at the next reconciliation.
         """
         self._require_real("resync")
         skip = {s.upper() for s in skip_symbols}
+        skip |= {str(row.symbol).upper() for row in uow.unapplied_fills.list_waiting_fill_rows()}
         sleeves = self.all_positions(uow)
         totals = self.aggregate_quantities(uow)
         adopted: list[str] = []

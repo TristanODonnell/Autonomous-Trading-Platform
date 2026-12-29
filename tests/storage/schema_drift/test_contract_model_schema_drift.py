@@ -88,6 +88,9 @@ from autonomous_trading_platform.contracts.trading.order_intent import (
     OrderIntent as OrderIntentContract,
 )
 from autonomous_trading_platform.contracts.trading.signal import Signal as SignalContract
+from autonomous_trading_platform.contracts.trading.unapplied_fill import (
+    UnappliedFill as UnappliedFillContract,
+)
 from autonomous_trading_platform.storage.sor.models import Base
 from autonomous_trading_platform.storage.sor.models.audit_logs import (
     AuditLogRow,
@@ -148,6 +151,7 @@ from autonomous_trading_platform.storage.sor.models.ticker_lifecycle_event impor
 from autonomous_trading_platform.storage.sor.models.trading_freeze_state import (
     TradingFreezeStateRow,
 )
+from autonomous_trading_platform.storage.sor.models.unapplied_fills import UnappliedFillRow
 from autonomous_trading_platform.storage.sor.models.universe_snapshots import (
     UniverseSnapshot as UniverseSnapshotOrm,
 )
@@ -171,6 +175,11 @@ from .schema_drift_helpers import (
 )
 
 SCHEMA_PAIRS: tuple[ContractOrmSchemaPair, ...] = (
+    ContractOrmSchemaPair(
+        contract=UnappliedFillContract,
+        orm_model=UnappliedFillRow,
+        expected_fields=tuple(UnappliedFillContract.model_fields),
+    ),
     ContractOrmSchemaPair(
         contract=TradingFreezeStateContract,
         orm_model=TradingFreezeStateRow,

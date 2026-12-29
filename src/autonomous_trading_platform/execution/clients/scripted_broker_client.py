@@ -133,6 +133,9 @@ class OrderScript:
     broker has taken the order).
     then: what happens to quantity the executions leave unfilled: "open" (stays open
     until the close, then expires), "cancel", "reject".
+    reads_without_price: the first that many reads of the order that show a filled
+    quantity come back with no ``filled_avg_price`` (a quantity the platform cannot
+    book yet).
     """
 
     executions: tuple[Execution, ...] = (Execution(),)
@@ -140,6 +143,7 @@ class OrderScript:
     then: str = "open"
     reject_status: int = 403
     reject_message: str = "insufficient buying power"
+    reads_without_price: int = 0
 
 
 FULL_FILL = OrderScript()
@@ -201,6 +205,8 @@ class BrokerOrderRecord:
     # Orders in the same symbol that were still open when this one was accepted.
     open_in_symbol_at_accept: tuple[str, ...] = ()
     accepted_while_closed: bool = False
+    # Reads still to answer with a filled quantity and no price (OrderScript).
+    reads_without_price_left: int = 0
 
     @property
     def is_open(self) -> bool:
@@ -629,6 +635,7 @@ class ScriptedBroker:
                 o.order_id for o in self.orders.values() if o.is_open and o.symbol == symbol
             ),
             accepted_while_closed=not self.market_open,
+            reads_without_price_left=script.reads_without_price,
         )
         self.orders[order_id] = order
         if client_order_id:
@@ -746,6 +753,10 @@ class ScriptedBroker:
             return _error(404, 40410000, "order not found")
         record.symbol = order.symbol
         fresh = self._order_json(order)
+        if order.reads_without_price_left > 0 and order.filled_quantity > ZERO:
+            order.reads_without_price_left -= 1
+            self._count("read_without_price", record)
+            return _json(200, {**fresh, "filled_avg_price": None})
         previous = order.last_snapshot
         if (
             previous is not None

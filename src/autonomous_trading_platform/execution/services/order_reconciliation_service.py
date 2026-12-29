@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -18,6 +19,7 @@ from autonomous_trading_platform.execution.services.order_state_machine_service 
     OrderStateMachineService,
 )
 from autonomous_trading_platform.observability.logging import get_logger
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 
 logger = get_logger(__name__)
 
@@ -61,6 +63,10 @@ class ReconciliationResult:
     event_applied: OrderEvent | None
     fill: Fill | None
     broker_not_found: bool = field(default=False)
+    # The broker reports this much filled with no price to book it at. Nothing of the
+    # update is taken: ``next_status`` is the order's current status, and the tracked
+    # quantity must stay where it is until a later look brings the price.
+    unpriced_filled_qty: Decimal = field(default=Decimal("0"))
 
 
 @dataclass(frozen=True)
@@ -138,6 +144,31 @@ class OrderReconciliationService:
             previous_avg_fill_price=tracked_order.previous_avg_fill_price,
             received_at=timestamp,
         )
+
+        if fill_result.unpriced_qty > Decimal("0"):
+            # No fill can be booked from this update, so none of it is applied: not the
+            # quantity, not the status (a FILLED here would close the order with
+            # nothing in the books). The order stays open and is read again.
+            record_swallowed_fault(
+                logger,
+                "reconciliation.filled_quantity_without_price",
+                component="execution.order_reconciliation",
+                level=logging.ERROR,
+                broker_order_id=broker_order.broker_order_id,
+                intent_id=str(tracked_order.intent_id),
+                symbol=broker_order.symbol,
+                unpriced_qty=str(fill_result.unpriced_qty),
+                broker_status=broker_order.status.value,
+                fallback="order_left_open_for_the_next_reconciliation",
+            )
+            return ReconciliationResult(
+                order_id=tracked_order.order_id,
+                broker_order=broker_order,
+                next_status=tracked_order.current_status,
+                event_applied=None,
+                fill=None,
+                unpriced_filled_qty=fill_result.unpriced_qty,
+            )
 
         event = self.broker_order_mapper.to_order_event(broker_order)
 

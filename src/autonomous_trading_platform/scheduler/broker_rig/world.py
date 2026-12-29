@@ -98,6 +98,11 @@ DEFAULT_ENVIRONMENT: dict[str, str] = {
 SignalPlan = Callable[[str, datetime], Sequence[tuple[str, str]]]
 
 
+class RigLedgerFault(RuntimeError):
+    """A scripted failure of the platform's own ledger update for one fill (the stand-in
+    for a database error or a ledger rule that refuses the fill)."""
+
+
 class RigNetworkError(RuntimeError):
     """Something inside a rig run tried to open a real HTTP connection."""
 
@@ -184,6 +189,10 @@ class RigWorld:
         # Request-index intervals during which the kill switch was on: [start, end).
         self.kill_switch_intervals: list[list[int | None]] = []
         self.warnings: list[tuple[int, str, str]] = []  # (tick, event, detail)
+        # Scripted ledger failures that were thrown: (tick, fill id, "before" | "after").
+        self.ledger_faults: list[tuple[int, str, str]] = []
+        self._ledger_faults_left: int | None = 0  # None: every update fails
+        self._ledger_fault_where = "before"
         self.operator_log: list[tuple[int, str]] = []
         self._stack = ExitStack()
         self._saved_env: dict[str, str | None] = {}
@@ -259,6 +268,19 @@ class RigWorld:
             session.close()
         self.freeze_calls.clear()
         self.operator_log.append((self._tick_index, "clear_freeze"))
+
+    def fail_ledger_updates(self, times: int | None = 1, *, where: str = "before") -> None:
+        """Make the platform's next ``times`` ledger updates for a fill raise (None:
+        every one, until ``stop_failing_ledger_updates``). ``where`` "before": nothing
+        of the update was written; "after": positions and cash were written inside the
+        open transaction and then the update raised."""
+        if where not in {"before", "after"}:
+            raise ValueError(f"where must be 'before' or 'after', not {where!r}")
+        self._ledger_faults_left = times
+        self._ledger_fault_where = where
+
+    def stop_failing_ledger_updates(self) -> None:
+        self._ledger_faults_left = 0
 
     def set_environment(self, **values: str) -> None:
         """Change a setting mid-world (the operator editing ``.env`` and restarting)."""
@@ -418,11 +440,29 @@ class RigWorld:
         import autonomous_trading_platform.execution.contexts.build_execution_context as execution_builder  # noqa: PLC0415
         import autonomous_trading_platform.strategy.contexts.build_strategy_runtime_context as strategy_builder  # noqa: PLC0415
         import autonomous_trading_platform.strategy.services.strategy_evaluation_service as evaluation_module  # noqa: PLC0415
+        from autonomous_trading_platform.execution.services.post_fill_accounting_service import (  # noqa: PLC0415
+            PostFillAccountingService,
+        )
         from autonomous_trading_platform.execution.services.trading_freeze_service import (  # noqa: PLC0415
             TradingFreezeService,
         )
 
         world = self
+        real_apply_fill = PostFillAccountingService.apply_fill
+
+        def apply_fill_with_scripted_faults(service: Any, *args: Any, **kwargs: Any) -> Any:
+            left = world._ledger_faults_left
+            if left == 0:
+                return real_apply_fill(service, *args, **kwargs)
+            if left is not None:
+                world._ledger_faults_left = left - 1
+            where = world._ledger_fault_where
+            if where == "after":
+                real_apply_fill(service, *args, **kwargs)
+            fill = kwargs.get("fill")
+            fill_id = str(getattr(fill, "fill_id", "?"))
+            world.ledger_faults.append((world._tick_index, fill_id, where))
+            raise RigLedgerFault(f"scripted: the ledger update for fill {fill_id} failed")
 
         def scripted_evaluate(
             service: Any, bar_timestamp: datetime, run_id: UUID, evaluation_timestamp: datetime
@@ -482,6 +522,9 @@ class RigWorld:
                 lambda _self, _as_of: symbols,
             ),
             mock.patch.object(TradingFreezeService, "freeze_trading", recording_freeze),
+            mock.patch.object(
+                PostFillAccountingService, "apply_fill", apply_fill_with_scripted_faults
+            ),
             # The submit retry backs off with real sleeps (0.5 s, 1 s); a rig tick has no
             # use for wall-clock waiting.
             mock.patch(

@@ -68,6 +68,7 @@ from . import symbol_date_coverage as symbol_date_coverage
 from . import ticker_lifecycle_event as ticker_lifecycle_events
 from . import tracked_orders as tracked_orders
 from . import trading_freeze_state as trading_freeze_state
+from . import unapplied_fills as unapplied_fills
 from . import universe_rotation_records as universe_rotation_records
 from . import universe_snapshots as universe_snapshots
 from . import universe_versions as universe_versions
@@ -137,6 +138,7 @@ __all__ = [
     "runtime_gate_state",
     "kill_switch_state",
     "trading_freeze_state",
+    "unapplied_fills",
     "portfolio_drawdown_governance_state",
     "reconciliation_snapshots",
     "runtime_soak_reports",

@@ -95,3 +95,23 @@ class SubmitRetryStoppedByHaltError(ExecutionError):
         self.client_order_id = client_order_id
         self.attempts_sent = attempts_sent
         self.symbol = symbol
+
+
+class FillsNotAppliedError(RuntimeError):
+    """Saved fills could not be applied to positions and cash, so the books are short
+    of the broker. The tick ends here, unsuccessful: nothing is evaluated or sent on
+    those books. The fills stay marked unapplied and the next reconciliation applies
+    them.
+
+    Deliberately not an ``ExecutionError``: that would freeze trading until a person
+    clears it, and a frozen tick does not reconcile. This block lifts by itself when
+    the fills are in the books, and stays as long as they are not.
+    """
+
+    def __init__(self, *, unapplied_fill_count: int, stage: str) -> None:
+        self.unapplied_fill_count = unapplied_fill_count
+        self.stage = stage
+        super().__init__(
+            f"fills_not_applied: {unapplied_fill_count} saved fill(s) are not in positions "
+            f"and cash ({stage}); no order is sent until they are"
+        )

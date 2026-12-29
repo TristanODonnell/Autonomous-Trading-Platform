@@ -9,7 +9,7 @@ from autonomous_trading_platform.common.errors import (
 )
 from autonomous_trading_platform.contracts.common.enums import BarInterval, PriceBasis
 from autonomous_trading_platform.contracts.runtime.runtime_job_run import RuntimeJobRun
-from autonomous_trading_platform.execution.errors import ExecutionError
+from autonomous_trading_platform.execution.errors import ExecutionError, FillsNotAppliedError
 from autonomous_trading_platform.execution.services.portfolio_drawdown_governance_service import (
     DRAWDOWN_EQUITY_UNAVAILABLE,
     DRAWDOWN_GUARD_ERROR,
@@ -139,6 +139,22 @@ def _get_active_daily_raw_bars_dataset(
 
 
 KILL_SWITCH_BLOCK_REASON = "kill_switch_enabled"
+
+
+def _apply_fills_still_waiting(*, trading_cycle_dependencies, now_utc: datetime) -> int:
+    """Apply saved fills that are not in the books yet; return how many still are not.
+
+    In a session of its own: each application commits, and the cycle's session may
+    hold work of its own at this point.
+    """
+    from autonomous_trading_platform.db import get_session  # noqa: PLC0415
+
+    own_session = get_session()
+    try:
+        service = trading_cycle_dependencies.execution_context.fill_application_service
+        return int(service.apply_waiting(session=own_session, now_utc=now_utc).waiting)
+    finally:
+        own_session.close()
 
 
 def _kill_switch_is_on(session) -> bool:
@@ -714,6 +730,18 @@ def run_trading_cycle(
                     manifest_service.save(manifest)
                     raise
 
+            # No evaluation on books that are short of a fill: a fill that an earlier
+            # step saved and could not apply (a failed ledger update, a process that
+            # stopped between the two steps) is applied now, and if it still cannot be,
+            # the tick ends here, unsuccessful. Strategies size orders from these books.
+            unapplied_fill_count = _apply_fills_still_waiting(
+                trading_cycle_dependencies=trading_cycle_dependencies, now_utc=now_utc
+            )
+            if unapplied_fill_count:
+                raise FillsNotAppliedError(
+                    unapplied_fill_count=unapplied_fill_count, stage="before_evaluation"
+                )
+
             # STEP 2: TRADING EVALUATION
             step = "trading_evaluation"
             manifest.current_step = step
@@ -980,7 +1008,7 @@ def run_trading_cycle(
                     step_span.set_attribute("ratp.run_id", str(run_id))
                     step_span.set_attribute("ratp.step", step)
 
-                    run_order_reconciliation_job(
+                    reconciliation_result = run_order_reconciliation_job(
                         run_id=str(run_id),
                         now_utc=now_utc,
                         broker_client=broker_client,
@@ -1018,6 +1046,16 @@ def run_trading_cycle(
                 manifest.error_message = str(exc)
                 manifest_service.save(manifest)
                 raise
+
+            # The step ran, and a fill it saved is still not in positions and cash
+            # (its ledger update failed, also on the job's own retry). The tick is not
+            # a success: the books are short of the broker until the next
+            # reconciliation applies the fill, and no order goes out before that.
+            if reconciliation_result.unapplied_fill_count:
+                raise FillsNotAppliedError(
+                    unapplied_fill_count=reconciliation_result.unapplied_fill_count,
+                    stage="after_order_reconciliation",
+                )
 
             # STEP 4b: SLEEVE SNAPSHOT (portfolio mode) — per-strategy valuation and the
             # sleeve-vs-account attribution check. Bookkeeping only; never fails the cycle.
