@@ -246,6 +246,17 @@ class RigWorld:
 
     def clear_freeze(self) -> None:
         """The operator's manual reset after a trading freeze."""
+        from autonomous_trading_platform.application.services.runtime_control_service import (  # noqa: PLC0415
+            RuntimeControlService,
+        )
+
+        session = self.session()
+        try:
+            RuntimeControlService(session=session).clear_trading_freeze(
+                updated_by="rig-operator", rationale="rig: freeze reset"
+            )
+        finally:
+            session.close()
         self.freeze_calls.clear()
         self.operator_log.append((self._tick_index, "clear_freeze"))
 

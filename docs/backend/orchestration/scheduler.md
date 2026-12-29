@@ -85,8 +85,7 @@ Key limitations:
   - universe snapshot loading
 - No SLA decision tree (skip / degrade / halt per symbol)
 - Scheduler events (BAR_CLOSED, EVALUATION_STARTED, etc.) not emitted
-- Freeze logic is not enforced (stubbed service)
-- No human acknowledgment workflow
+- A trading freeze is enforced and cleared only by an operator (`docs/backend/runtime/failure-modes.md`)
 - No enforcement of runtime invariants before execution
 
 Additionally:

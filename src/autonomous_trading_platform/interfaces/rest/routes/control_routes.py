@@ -54,6 +54,10 @@ def get_controls_state(
             reason=result.reason,
             updated_by=result.updated_by,
             updated_at=result.updated_at,
+            trading_frozen=result.trading_frozen,
+            freeze_reason=result.freeze_reason,
+            frozen_by=result.frozen_by,
+            frozen_at=result.frozen_at,
             strategies=[
                 StrategyControlStateResponse(
                     strategy_id=strategy.strategy_id,

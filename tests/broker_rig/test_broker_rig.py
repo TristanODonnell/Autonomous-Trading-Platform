@@ -561,3 +561,63 @@ def test_bookkeeping_that_fails_after_the_broker_accepted_does_not_book_a_reject
         "position_ledger_differs_from_broker",
         "sleeves_differ_from_broker",
     }, stage.result.breaks
+
+
+# ----------------------------------------------------------------------
+# A trading freeze stops orders until the operator resets it
+# ----------------------------------------------------------------------
+
+
+def test_a_freeze_stops_the_next_ticks_orders() -> None:
+    scenario = SCENARIOS["open_freeze_does_not_stop_orders"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["freeze_calls"] >= 1
+    # Tick 0 traded; the freeze came at tick 1; tick 2 had an order to send and did not.
+    assert result.notes["order_posts"] == {0: 1}
+
+
+def test_with_the_freeze_a_stub_again_the_next_tick_sends_orders() -> None:
+    """Put the old service back: asked whether trading is frozen, it says no."""
+    from autonomous_trading_platform.execution.services.trading_freeze_service import (
+        TradingFreezeService,
+    )
+
+    codes = _red(
+        "open_freeze_does_not_stop_orders",
+        lambda _world: mock.patch.object(
+            TradingFreezeService, "is_trading_frozen", lambda _self: False
+        ),
+    )
+    assert codes == {"order_sent_after_trading_freeze"}
+
+
+def test_after_the_operators_reset_the_platform_trades_again_with_the_right_books() -> None:
+    scenario = SCENARIOS["freeze_reset_by_the_operator"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["frozen_before_reset"] is True
+    # Nothing at ticks 1 and 2 (frozen), an order again at tick 3 (after the reset).
+    assert result.notes["order_posts"] == {0: 1, 3: 1}
+
+
+def test_a_freeze_survives_a_restart_of_the_process() -> None:
+    """The freeze is in the database, not in the process that set it."""
+    from autonomous_trading_platform.execution.services.trading_freeze_service import (
+        TradingFreezeService,
+    )
+
+    with RigWorld(WorldConfig(seed=0)) as world:
+        TradingFreezeService().freeze_trading(reason="rig: mismatch", source="rig")
+
+        # A new process: a new service object, a new session, nothing remembered.
+        session = world.session()
+        try:
+            assert TradingFreezeService(session=session).is_trading_frozen() is True
+        finally:
+            session.close()
+
+        world.clear_freeze()
+        assert TradingFreezeService().is_trading_frozen() is False

@@ -141,6 +141,19 @@ def network_guard(request: pytest.FixtureRequest) -> Generator[NetworkGuard | No
         pytest.fail(message, pytrace=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_trading_freeze_left_in_the_process() -> Generator[None, None, None]:
+    """A freeze that could not be written to a database (a mocked session, say) is held
+    in the process so that it still stops trading. One test must not hand it to the next."""
+    from autonomous_trading_platform.execution.services import (  # noqa: PLC0415
+        trading_freeze_service,
+    )
+
+    trading_freeze_service.reset_unpersisted_freeze_for_tests()
+    yield
+    trading_freeze_service.reset_unpersisted_freeze_for_tests()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def create_tables() -> None:
     """Create all ORM tables once for the test session."""

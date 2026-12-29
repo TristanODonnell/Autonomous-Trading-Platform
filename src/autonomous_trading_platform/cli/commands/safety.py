@@ -22,6 +22,9 @@ from autonomous_trading_platform.execution.clients.alpaca_broker_client import A
 from autonomous_trading_platform.execution.services.kill_switch_cancel_service import (
     KillSwitchCancelService,
 )
+from autonomous_trading_platform.execution.services.trading_freeze_service import (
+    TradingFreezeService,
+)
 from autonomous_trading_platform.safety.environment_policy import EnvironmentSafetyPolicy
 from autonomous_trading_platform.safety.readers.order_activity_reader import (
     StubOrderActivityReader,
@@ -633,10 +636,12 @@ def _build_status_payload(
         "paper_allowed_account_ids": deps.settings.paper_allowed_account_ids,
         "live_allowed_account_ids": deps.settings.live_allowed_account_ids,
     }
+    trading_freeze = TradingFreezeService(session=deps.session).status_payload()
     overall_ok = (
         not kill_switch["enabled"]
         and bool(controls["trading_enabled"])
         and not bool(controls["trading_paused"])
+        and not bool(trading_freeze["trading_frozen"])
         and (gate["overall_ok"] if gate is not None else True)
     )
 
@@ -646,6 +651,7 @@ def _build_status_payload(
         "runtime_gate": runtime_gate,
         "kill_switch": kill_switch,
         "runtime_control": controls,
+        "trading_freeze": trading_freeze,
         "gate_status": gate,
         "notes": [
             "Runtime live gate is stored: arm-live/disarm-live reach the process that trades.",

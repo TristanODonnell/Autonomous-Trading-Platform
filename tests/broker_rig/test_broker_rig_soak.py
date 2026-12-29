@@ -25,31 +25,13 @@ from autonomous_trading_platform.scheduler.broker_rig.runner import (
 pytestmark = pytest.mark.rig_soak
 
 # code -> where it is written down. Consequences of one defect share its label.
-_FILL_PRICE = "new: an incremental fill is booked at the order's running average price"
-_CASH_FORK = "new: one tick booking fills of two runs forks the cash ledger"
-_BLIND_RETRY = "known [3.8 #8]: a 5xx on submit is retried blind"
-_CRASH = "new: an order accepted just before a crash is never looked for"
-_FREEZE = "known gap (failure-modes.md): TradingFreezeService is a stub and stops nothing"
-_KILL = "new: the kill switch is not re-read between orders of one tick"
+# Every defect the rig was built on is fixed (see tests/broker_rig/test_broker_rig.py for
+# the scenario and the put-back test of each), so their kinds are no longer listed and a
+# long run fails on any of them.
 KNOWN_OPEN: dict[str, str] = {
-    "fill_booked_at_wrong_price": _FILL_PRICE,
-    "cash_ledger_does_not_sum_its_own_fills": _CASH_FORK,
-    "cash_ledger_differs_from_broker": f"{_FILL_PRICE}; {_CASH_FORK}; {_BLIND_RETRY}; {_CRASH}",
-    "position_ledger_differs_from_broker": f"{_BLIND_RETRY}; {_CRASH}",
-    "sleeves_differ_from_broker": f"{_BLIND_RETRY}; {_CRASH}",
-    "order_sent_again_after_broker_had_it": _BLIND_RETRY,
-    "live_order_recorded_as_rejected": _BLIND_RETRY,
-    "broker_order_unknown_to_platform": _CRASH,
-    "fill_received_but_not_booked": f"{_BLIND_RETRY}; {_CRASH} (the stray shares are sold, "
-    "the ledger cannot book the sale)",
-    "drawdown_peak_above_any_real_equity": "new: one failed account read makes the drawdown "
-    "guard fall back to the (drifted) ledger equity and its peak keeps it",
-    "order_sent_after_trading_freeze": _FREEZE,
-    "order_sent_with_kill_switch_on": _KILL,
-    "order_marked_cancelled_but_not_cancelled_at_broker": "new: the kill switch marks open "
-    "orders canceled in our table and never asks the broker to cancel them",
     "tick_failed": "by design: a broker read failing inside reconciliation fails the tick "
-    f"and asks for a freeze ({_FREEZE})",
+    "and freezes trading until the operator resets it (the runs have no operator, so a "
+    "frozen world stays frozen)",
 }
 
 

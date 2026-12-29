@@ -217,3 +217,93 @@ def test_a_cancel_step_that_blows_up_leaves_the_halt_in_place(db_session: Sessio
     assert result.cancel_requested_count == 0
     audit_log = db_session.query(AuditLogRow).one()
     assert audit_log.event_metadata["cancel_error"] == "ConnectionError: broker down"
+
+
+# ----------------------------------------------------------------------
+# The trading freeze: seen on the controls, cleared only by an explicit resume
+# ----------------------------------------------------------------------
+
+
+def _freeze(session: Session, reason: str = "reconciliation_failure: 503") -> None:
+    from autonomous_trading_platform.execution.services.trading_freeze_service import (
+        TradingFreezeService,
+    )
+
+    TradingFreezeService(session=session).freeze_trading(reason=reason, source="scheduler")
+
+
+def _audit(session: Session, event_type: str) -> list[AuditLogRow]:
+    return [row for row in session.query(AuditLogRow).all() if row.event_type == event_type]
+
+
+def test_a_frozen_platform_reads_as_paused_with_the_freeze_as_the_reason(
+    db_session: Session,
+) -> None:
+    service = RuntimeControlService(session=db_session)
+    assert service.get_controls_state().trading_frozen is False
+
+    _freeze(db_session)
+
+    state = service.get_controls_state()
+    assert state.trading_frozen is True
+    assert state.trading_paused is True
+    assert state.freeze_reason == "reconciliation_failure: 503"
+    assert state.frozen_by == "scheduler"
+    assert state.frozen_at is not None
+    assert state.reason is not None and "TRADING FROZEN" in state.reason
+
+
+def test_resume_clears_the_freeze_and_says_so_in_the_audit_log(db_session: Session) -> None:
+    service = RuntimeControlService(session=db_session)
+    _freeze(db_session)
+
+    result = service.resume_trading(updated_by="alice", rationale="books checked")
+
+    assert result.trading_paused is False
+    assert service.get_controls_state().trading_frozen is False
+    resumed = _audit(db_session, "TRADING_RESUMED")[-1]
+    assert resumed.event_metadata["freeze_cleared"] is True
+    assert resumed.event_metadata["freeze_reason"] == "reconciliation_failure: 503"
+
+
+def test_releasing_the_kill_switch_does_not_clear_a_freeze_under_it(db_session: Session) -> None:
+    service = RuntimeControlService(session=db_session)
+    _freeze(db_session)
+    service.activate_kill_switch(triggered_by="alice", reason="halting while I look")
+
+    first = service.resume_trading(updated_by="alice", rationale="releasing the kill switch")
+
+    state = service.get_controls_state()
+    assert state.kill_switch_active is False
+    assert state.trading_frozen is True
+    assert first.trading_paused is True
+    assert "still frozen" in first.reason
+    assert _audit(db_session, "TRADING_RESUMED")[-1].event_metadata["still_frozen"] is True
+
+    second = service.resume_trading(updated_by="alice", rationale="books checked")
+
+    assert second.trading_paused is False
+    assert service.get_controls_state().trading_frozen is False
+
+
+def test_restoring_a_pause_setting_does_not_clear_a_freeze(db_session: Session) -> None:
+    service = RuntimeControlService(session=db_session)
+    _freeze(db_session)
+
+    result = service.resume_trading(updated_by="alice", rationale="restore", clear_freeze=False)
+
+    assert result.trading_paused is True
+    assert service.get_controls_state().trading_frozen is True
+
+
+def test_clearing_the_freeze_alone_leaves_a_pause_in_place(db_session: Session) -> None:
+    service = RuntimeControlService(session=db_session)
+    service.pause_trading(updated_by="alice", rationale="lunch")
+    _freeze(db_session)
+
+    assert service.clear_trading_freeze(updated_by="alice", rationale="books checked") is True
+
+    state = service.get_controls_state()
+    assert state.trading_frozen is False
+    assert state.trading_paused is True
+    assert _audit(db_session, "TRADING_FREEZE_CLEARED")

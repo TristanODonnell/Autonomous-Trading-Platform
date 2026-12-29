@@ -273,11 +273,15 @@ function KillSwitchCard() {
   if (error) return <CardError title="Global Kill Switch" message={(error as Error).message} color="var(--red)" />
 
   const killSwitchActive = controlsState?.kill_switch_active ?? false
+  // A freeze the platform set on itself blocks orders exactly as the kill switch does
+  // and is cleared by the same resume call (after the kill switch, if both are on).
+  const tradingFrozen = controlsState?.trading_frozen ?? false
+  const halted = killSwitchActive || tradingFrozen
   const isPending = killMutation.isPending || resumeMutation.isPending
   const mutationError = killMutation.error ?? resumeMutation.error
 
   return (
-    <Card style={{ border: `1px solid ${killSwitchActive ? 'var(--red)' : 'rgba(255,77,109,0.3)'}` }}>
+    <Card style={{ border: `1px solid ${halted ? 'var(--red)' : 'rgba(255,77,109,0.3)'}` }}>
       <CardTitle color="var(--red)">Global Kill Switch</CardTitle>
 
       <p className="font-mono text-[12px] text-[var(--text2)] mb-4">
@@ -288,7 +292,7 @@ function KillSwitchCard() {
       {confirming ? (
         <div className="space-y-2">
           <p className="font-mono text-[11px] text-[var(--text2)]">
-            {killSwitchActive
+            {halted
               ? 'Provide rationale for resuming trading:'
               : 'Provide reason for activating kill switch:'}
           </p>
@@ -301,7 +305,7 @@ function KillSwitchCard() {
           <div className="flex gap-2">
             <ConfirmButton
               disabled={!reason.trim() || isPending}
-              onClick={() => killSwitchActive ? resumeMutation.mutate() : killMutation.mutate()}
+              onClick={() => halted ? resumeMutation.mutate() : killMutation.mutate()}
             >
               {isPending ? 'Processing…' : 'Confirm'}
             </ConfirmButton>
@@ -314,16 +318,27 @@ function KillSwitchCard() {
             <div className="text-[13px] text-[var(--text)] mb-0.5">System Status</div>
             <div className="flex items-center gap-2">
               <span
-                className={cn('w-1.5 h-1.5 rounded-full shrink-0', !killSwitchActive && 'animate-pulse')}
-                style={{ background: killSwitchActive ? 'var(--red)' : 'var(--accent)' }}
+                className={cn('w-1.5 h-1.5 rounded-full shrink-0', !halted && 'animate-pulse')}
+                style={{ background: halted ? 'var(--red)' : 'var(--accent)' }}
               />
               <span
                 className="font-mono text-[11px]"
-                style={{ color: killSwitchActive ? 'var(--red)' : 'var(--accent)' }}
+                style={{ color: halted ? 'var(--red)' : 'var(--accent)' }}
               >
-                {killSwitchActive ? 'HALTED — All Orders Blocked' : 'Active — Trading Enabled'}
+                {killSwitchActive
+                  ? 'HALTED — All Orders Blocked'
+                  : tradingFrozen
+                    ? 'FROZEN — All Orders Blocked'
+                    : 'Active — Trading Enabled'}
               </span>
             </div>
+            {tradingFrozen && (
+              <p className="font-mono text-[10px] text-[var(--text2)] mt-1">
+                Frozen by {controlsState?.frozen_by ?? 'the platform'}
+                {controlsState?.freeze_reason ? `: ${controlsState.freeze_reason}` : ''}
+                {killSwitchActive ? ' (stays frozen after the kill switch is released; resume again to clear it)' : ''}
+              </p>
+            )}
           </div>
 
           <button
@@ -331,12 +346,12 @@ function KillSwitchCard() {
             className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] rounded cursor-pointer border transition-all duration-150"
             style={{
               padding: '10px 20px',
-              background:  killSwitchActive ? 'transparent'  : 'var(--red-dim)',
-              color:       killSwitchActive ? 'var(--accent)' : 'var(--red)',
-              borderColor: killSwitchActive ? 'var(--accent)' : 'var(--red)',
+              background:  halted ? 'transparent'  : 'var(--red-dim)',
+              color:       halted ? 'var(--accent)' : 'var(--red)',
+              borderColor: halted ? 'var(--accent)' : 'var(--red)',
             }}
           >
-            {killSwitchActive ? '▶ Resume Trading' : '⬛ Kill All Trading'}
+            {halted ? '▶ Resume Trading' : '⬛ Kill All Trading'}
           </button>
         </div>
       )}

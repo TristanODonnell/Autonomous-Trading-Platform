@@ -600,9 +600,10 @@ def open_two_runs_fill_in_one_tick(sabotage: Sequence[Sabotage] = ()) -> Scenari
 
 
 def open_freeze_does_not_stop_orders(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
-    """Reconciliation fails (the broker answers 503 to an order read), the cycle calls
+    """Reconciliation fails (the broker does not answer an order read), the cycle calls
     ``freeze_trading``, and the next tick must not send orders until someone resets it
-    (new: the freeze service only prints; ``is_trading_frozen`` is always False)."""
+    (fixed: the freeze service only printed and ``is_trading_frozen`` was always False;
+    the freeze is now stored and read by the cycle's gates)."""
     plan = {
         0: {"rig_momentum": [("SPY", "buy")]},
         1: {"rig_reversion": [("QQQ", "buy")]},
@@ -628,7 +629,54 @@ def open_freeze_does_not_stop_orders(sabotage: Sequence[Sabotage] = ()) -> Scena
         stage.world.broker.on_request = None
         stage.tick(2)
         stage.result.notes["freeze_calls"] = len(stage.world.freeze_calls)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
     return stage.result
+
+
+def freeze_reset_by_the_operator(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """Trading freezes on a failed reconciliation while an order is working. Nothing is
+    sent while frozen; after the operator's reset the platform trades again and its
+    books say what the broker did in the meantime."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_reversion": [("QQQ", "buy")]},
+        2: {"rig_momentum": [("TLT", "buy")]},
+        3: {"rig_reversion": [("AAPL", "buy")]},
+    }
+    name = "freeze_reset_by_the_operator"
+    options = CheckerOptions(tick_failures_are_breaks=False)
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage, options=options) as stage:
+        # Fills while the platform is frozen (between ticks 1 and 2).
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(delay_seconds=400),)), symbol="SPY"
+        )
+        stage.tick(0)
+        failing = {"left": 1}
+
+        def fail_order_read(broker: object, request: object) -> None:
+            path = getattr(getattr(request, "url", None), "path", "")
+            if failing["left"] and path.startswith("/v2/orders/"):
+                failing["left"] -= 1
+                raise _read_failure(request)
+
+        stage.world.broker.on_request = fail_order_read
+        stage.tick(1)
+        stage.world.broker.on_request = None
+        stage.tick(2)
+        stage.result.notes["frozen_before_reset"] = bool(stage.world.freeze_calls)
+        stage.world.clear_freeze()
+        stage.tick(3)
+        stage.tick(4)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
+def _order_posts_by_tick(stage: _Stage) -> dict[int, int]:
+    posts: dict[int, int] = {}
+    for record in stage.world.broker.requests:
+        if record.method == "POST" and record.path == "/v2/orders":
+            posts[record.tick_index] = posts.get(record.tick_index, 0) + 1
+    return posts
 
 
 def open_kill_switch_between_orders(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
@@ -1001,8 +1049,13 @@ SCENARIOS: dict[str, Scenario] = {
             "after a reconciliation failure freezes trading, no order goes out",
             ("order_sent_after_trading_freeze",),
             open_freeze_does_not_stop_orders,
-            open_defect="known gap (docs/backend/runtime/failure-modes.md: the freeze is a stub), "
-            "not in the backlog",
+        ),
+        Scenario(
+            "freeze_reset_by_the_operator",
+            (),
+            "after the operator resets a freeze the platform trades again and its books are right",
+            ("order_sent_after_trading_freeze", *_BOOKS, "fill_received_but_not_booked"),
+            freeze_reset_by_the_operator,
         ),
         Scenario(
             "open_kill_switch_between_orders",

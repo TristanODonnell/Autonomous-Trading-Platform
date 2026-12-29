@@ -29,6 +29,9 @@ from autonomous_trading_platform.execution.services.strategy_sleeve_ledger_servi
     SleeveAccountingError,
     StrategySleeveLedgerService,
 )
+from autonomous_trading_platform.execution.services.trading_freeze_service import (
+    TradingFreezeService,
+)
 from autonomous_trading_platform.observability.enums import SpanTimespan
 from autonomous_trading_platform.observability.lifecycle import (
     JobMetricSet,
@@ -87,15 +90,18 @@ def trading_halt_reason(*, session, settings) -> str | None:
     """Why no order may go out right now, or None. Read from the database each time.
 
     The same answer the trading cycle asks for at the start of a tick (kill switch,
-    trading disabled, paused, wrong mode), over whatever this session loaded earlier:
+    trading disabled, paused, wrong mode, frozen), over whatever this session loaded earlier:
     another process writes these. Controls that cannot be read block the order.
     """
     try:
         repository = RuntimeControlStateRepository(session)
         repository.reload_global_state()
-        return RuntimeControlService(repository).get_cycle_block_reason(
+        reason = RuntimeControlService(repository).get_cycle_block_reason(
             expected_trading_mode=settings.trading_environment.value,
         )
+        if reason is None and TradingFreezeService(session=session).is_trading_frozen():
+            reason = "trading_frozen"
+        return reason
     except Exception as exc:
         record_swallowed_fault(
             logger,

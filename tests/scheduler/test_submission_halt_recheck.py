@@ -57,3 +57,18 @@ def test_controls_that_cannot_be_read_block_the_order(db_session: Session) -> No
             raise RuntimeError("database gone")
 
     assert trading_halt_reason(session=_Broken(), settings=_SETTINGS) == "control_state_unreadable"
+
+
+def test_a_trading_freeze_set_by_another_process_blocks_the_order(db_session: Session) -> None:
+    from autonomous_trading_platform.execution.services.trading_freeze_service import (
+        TradingFreezeService,
+    )
+
+    RuntimeControlStateRepository(db_session).get_or_create_global_state()
+    assert trading_halt_reason(session=db_session, settings=_SETTINGS) is None
+
+    TradingFreezeService(session=db_session).freeze_trading(
+        reason="reconciliation_failure: broker answered 503", source="scheduler"
+    )
+
+    assert trading_halt_reason(session=db_session, settings=_SETTINGS) == "trading_frozen"

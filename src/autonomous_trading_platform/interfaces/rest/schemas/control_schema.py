@@ -55,3 +55,9 @@ class ControlsStateResponse(BaseModel):
     updated_by: str | None
     updated_at: datetime
     strategies: list[StrategyControlStateResponse]
+    # The platform's own freeze. While it is on, trading_paused is true and reason
+    # carries the freeze; resume clears it.
+    trading_frozen: bool = False
+    freeze_reason: str | None = None
+    frozen_by: str | None = None
+    frozen_at: datetime | None = None

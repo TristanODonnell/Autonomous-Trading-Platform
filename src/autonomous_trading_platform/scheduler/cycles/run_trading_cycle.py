@@ -141,6 +141,16 @@ def _get_active_daily_raw_bars_dataset(
 KILL_SWITCH_BLOCK_REASON = "kill_switch_enabled"
 
 
+def _kill_switch_is_on(session) -> bool:
+    """The kill switch as the database has it now. Unreadable counts as on: the only
+    thing it decides here is whether working orders get a cancel request."""
+    try:
+        state = RuntimeControlStateRepository(session).reload_global_state()
+        return state is not None and state.kill_switch_enabled is not False
+    except Exception:
+        return True
+
+
 def run_trading_cycle(
     now_utc: datetime | None = None,
     broker_client: object | None = None,
@@ -160,7 +170,7 @@ def run_trading_cycle(
     audit_logger = trading_cycle_dependencies.audit_logger
     manifest_service = trading_cycle_dependencies.manifest_service
     safety_context = trading_cycle_dependencies.safety_context
-    freeze_service = TradingFreezeService()
+    freeze_service = TradingFreezeService(session=session)
     component = "scheduler.run_trading_cycle"
 
     (
@@ -187,12 +197,19 @@ def run_trading_cycle(
                 "status": "skipped_due_to_freeze",
             },
         )
+        frozen_metadata: dict[str, object] = {"status": "skipped_due_to_freeze"}
+        if _kill_switch_is_on(session):
+            # Frozen and halted by the kill switch at once: the halt still has to
+            # cancel what is working at the broker.
+            frozen_metadata["kill_switch_halt"] = run_kill_switch_halt_job(
+                run_id=str(new_trading_run_id()),
+                now_utc=now_utc,
+                broker_client=broker_client,
+            ).to_metadata()
         audit_logger.record_run_completed(
             run_id="frozen_skip",
             component=component,
-            metadata={
-                "status": "skipped_due_to_freeze",
-            },
+            metadata=frozen_metadata,
         )
         return
     run_id = new_trading_run_id()
