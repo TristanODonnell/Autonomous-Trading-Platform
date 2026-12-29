@@ -1214,10 +1214,8 @@ def apply_scenario(recorded: RecordedHistory, name: str) -> ScenarioExpectation:
         )
         recorded.make_fill_late(recorded.pick_fill(tick).fill_id)
         return ScenarioExpectation(
-            passes=False,
-            first_red_tick=recorded.tick_after(tick),
-            causes=frozenset({"ledger_drops_fill"}),
-            describes="new: a tick applying fills of two runs drops the later ones from cash",
+            passes=True,
+            describes="fixed: a tick applying fills of two runs keeps them all in the cash book",
         )
 
     raise KeyError(name)

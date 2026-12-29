@@ -144,7 +144,7 @@ is not an activity. Fix this first: with a gap the per-tick differences cannot b
 | `fill_not_booked` | UNEXPLAINED | The fill row exists; the ledger code refuses to book it (a sell through zero: the second sell of Finding 23). |
 | `resync_double_count` | UNEXPLAINED | A resync copied the broker's book while a fill was unapplied, and a later tick applied that fill on top (Finding 25). Red from the applying tick. |
 | `resync_residual` | UNEXPLAINED | A resync left the books on something other than the broker's book net of unapplied fills. |
-| `ledger_drops_fill` | UNEXPLAINED | Re-booking the tick's fills with today's ledger code does not add up to the fills: a defect the code still has (see "Found while building"). |
+| `ledger_drops_fill` | UNEXPLAINED | Re-booking the tick's fills with today's ledger code does not add up to the fills: a defect in the ledger code as it is today (see "Found while building" for the one found and fixed). |
 | `ledger_not_reproduced` | UNEXPLAINED | The recorded books moved differently from what today's ledger code makes of the recorded fills: older code, a hand edit in SQL, a change with no fill. Check the session's code version. |
 | `sleeve_fill_not_applied` | UNEXPLAINED | Booked to the account, never reached a sleeve. |
 | `sleeve_not_reproduced` | UNEXPLAINED | Today's sleeve code refuses a recorded sleeve entry (listed under the summary); the sleeves were moved by something else. |
@@ -263,15 +263,21 @@ The second command generates 312 ticks, copies the database once per scenario
 | `partial_fill_applied_as_full` (Finding 23) | exit 2, `over_applied_fill`, red at that tick |
 | `fill_the_ledger_refused` (Finding 23, the second sell) | exit 2, `fill_not_booked`, red at that tick |
 | `resync_counts_pending_fill_twice` (Finding 25) | exit 2, `resync_double_count`, red at the next session's first tick |
-| `two_runs_one_tick` | exit 2, `ledger_drops_fill` |
+| `two_runs_one_tick` (one tick books fills of two submitting runs) | exit 0, `pending_fill` |
 
 Generated data is for finding bugs in the replay. It is never a score for the paper account.
 
 ## Found while building
 
-When one tick applies a fill of one submitting run and then two fills of another run, the
-cash book keeps only the first run's fill: `CashSnapshotRepository.upsert` clears
-`recorded_at` on the second run's row and `get_latest()` returns the other row. Interleaved
-runs lose a fill from positions too. It needs fills from two different ticks to be applied
+When one tick applied a fill of one submitting run and then two fills of another run, the
+cash book kept only the first run's fill: `CashSnapshotRepository.upsert` cleared
+`recorded_at` on the second run's row and `get_latest()` returned the other row. Interleaved
+runs lost a fill from positions too. It needs fills from two different ticks to be applied
 by one tick, which is what the first tick after an unreconciled tick or after a night does.
-Not fixed in this change; the replay names it `ledger_drops_fill`.
+
+Fixed afterwards: both snapshot repositories now stamp `recorded_at` on every write, so
+the row written last is the one `get_latest()` returns. The replay runs the ledger code as
+it is, so on today's code the `two_runs_one_tick` scenario is clean; `ledger_drops_fill`
+stays as the class the replay names if the ledger code ever drops a fill again (a test puts
+the bug back to prove it). Books recorded by the old code keep their gap; there the replay
+can show `ledger_not_reproduced` at the tick where the fills fell out.

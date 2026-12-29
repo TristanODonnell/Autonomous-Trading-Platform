@@ -1,8 +1,11 @@
 """The drawdown guards measure the broker account, not the fill-by-fill ledger.
 
 Findings 21 / 25: the ledger said $121k while the account held $97k, and a resync left it
-3 AAPL over the broker for two sessions. Both cycles now read live broker equity and only
-fall back to the ledger's latest cash snapshot when the broker does not answer.
+3 AAPL over the broker for two sessions. Both cycles read live broker equity. The ledger
+is used only where there is no broker account to ask (simulated runs). When a broker
+account exists and its read fails, the guard does not take the ledger's number (its peak
+only ratchets up and would keep it): the cycle is skipped. Any other failure inside the
+guard skips the cycle as well (safety N2: it used to trade on).
 """
 
 from __future__ import annotations
@@ -103,18 +106,19 @@ def test_rebalance_guard_measures_broker_equity(monkeypatch) -> None:
     assert _FakeGovernanceService.seen_equity == [97238.12]
 
 
-def test_rebalance_guard_falls_back_to_the_ledger_when_the_broker_fails(monkeypatch) -> None:
-    _patch(monkeypatch, rebalance, ledger_equity="96513")
+@pytest.mark.parametrize("broker", [_failing_broker(), _broker(None), _broker("0")])
+def test_rebalance_guard_skips_when_the_broker_account_cannot_be_read(monkeypatch, broker) -> None:
+    _patch(monkeypatch, rebalance, ledger_equity="121007")
 
     result = rebalance._evaluate_portfolio_governance_for_rebalance(
         session=object(),
         settings=object(),
         logger=logging.getLogger("test"),
-        broker_client=_failing_broker(),
+        broker_client=broker,
     )
 
-    assert result is None
-    assert _FakeGovernanceService.seen_equity == [96513.0]
+    assert result == "portfolio_drawdown_equity_unavailable"
+    assert _FakeGovernanceService.seen_equity == [], "the ledger's number must not reach the peak"
 
 
 def test_rebalance_guard_uses_the_ledger_without_a_broker_client(monkeypatch) -> None:
@@ -142,15 +146,105 @@ def test_trading_guard_measures_broker_equity(monkeypatch) -> None:
     assert _FakeGovernanceService.seen_equity == [97238.12]
 
 
-def test_trading_guard_falls_back_to_the_ledger(monkeypatch) -> None:
+@pytest.mark.parametrize("broker", [_failing_broker(), _broker(None), _broker("0")])
+def test_trading_guard_skips_when_the_broker_account_cannot_be_read(monkeypatch, broker) -> None:
+    _patch(monkeypatch, trading, ledger_equity="121007")
+
+    result = trading._evaluate_portfolio_governance_for_trading(
+        session=object(),
+        logger=logging.getLogger("test"),
+        component="test",
+        broker_client=broker,
+    )
+
+    assert result == "portfolio_drawdown_equity_unavailable"
+    assert _FakeGovernanceService.seen_equity == [], "the ledger's number must not reach the peak"
+
+
+def test_trading_guard_uses_the_ledger_without_a_broker_account(monkeypatch) -> None:
     _patch(monkeypatch, trading, ledger_equity="96513")
 
     result = trading._evaluate_portfolio_governance_for_trading(
         session=object(),
         logger=logging.getLogger("test"),
         component="test",
-        broker_client=_broker(None),
+        broker_client=object(),
     )
 
     assert result is None
     assert _FakeGovernanceService.seen_equity == [96513.0]
+
+
+# ----------------------------------------------------------------------
+# Safety N2: a guard that cannot be evaluated blocks; it does not wave the cycle on
+# ----------------------------------------------------------------------
+
+
+class _Session:
+    def __init__(self) -> None:
+        self.rollbacks = 0
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+def _break_governance(monkeypatch, module) -> None:
+    class _BrokenGovernanceService(_FakeGovernanceService):
+        def evaluate(self, *, current_equity: float, config):
+            raise RuntimeError("governance state write failed")
+
+    monkeypatch.setattr(module, "PortfolioDrawdownGovernanceService", _BrokenGovernanceService)
+
+
+def test_trading_guard_blocks_when_the_evaluation_fails(monkeypatch) -> None:
+    _patch(monkeypatch, trading, ledger_equity="96513")
+    _break_governance(monkeypatch, trading)
+    session = _Session()
+
+    result = trading._evaluate_portfolio_governance_for_trading(
+        session=session,
+        logger=logging.getLogger("test"),
+        component="test",
+        broker_client=_broker("97238.12"),
+    )
+
+    assert result == "portfolio_drawdown_governance_error"
+    assert session.rollbacks == 1, "the session must stay usable for recording the skip"
+
+
+def test_trading_guard_blocks_when_the_settings_cannot_be_read(monkeypatch) -> None:
+    _patch(monkeypatch, trading, ledger_equity="96513")
+
+    class _BrokenSettings:
+        def __init__(self, session) -> None:
+            pass
+
+        def get_or_create_default(self):
+            raise RuntimeError("operator settings unreadable")
+
+    monkeypatch.setattr(trading, "OperatorSettingsRepository", _BrokenSettings)
+
+    result = trading._evaluate_portfolio_governance_for_trading(
+        session=_Session(),
+        logger=logging.getLogger("test"),
+        component="test",
+        broker_client=_broker("97238.12"),
+    )
+
+    assert result == "portfolio_drawdown_governance_error"
+
+
+def test_rebalance_guard_blocks_when_the_evaluation_fails(monkeypatch) -> None:
+    _patch(monkeypatch, rebalance, ledger_equity="96513")
+    _break_governance(monkeypatch, rebalance)
+    session = _Session()
+
+    result = rebalance._evaluate_portfolio_governance_for_rebalance(
+        session=session,
+        settings=object(),
+        logger=logging.getLogger("test"),
+        broker_client=_broker("97238.12"),
+    )
+
+    assert result == "portfolio_drawdown_governance_error"
+    assert session.rollbacks == 1

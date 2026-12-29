@@ -3,6 +3,7 @@ and each must-have finding turns the rig red when its bug is put back."""
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest import mock
 
@@ -14,6 +15,9 @@ import autonomous_trading_platform.scheduler.jobs.portfolio_evaluation as portfo
 from autonomous_trading_platform.execution.clients.alpaca_broker_client import AlpacaBrokerClient
 from autonomous_trading_platform.execution.services.broker_runtime_sync_service import (
     BrokerRuntimeSyncService,
+)
+from autonomous_trading_platform.execution.services.order_runtime_state_service import (
+    OrderRuntimeStateService,
 )
 from autonomous_trading_platform.scheduler.broker_rig.runner import (
     MIXES,
@@ -246,16 +250,34 @@ def test_finding_20_put_back_sold_shares_crossed_to_the_other_sleeve() -> None:
     }
 
 
-def test_finding_21_put_back_ladder_reads_the_drifted_ledger() -> None:
-    """Take the broker-equity read away from the drawdown guard: it falls back to the
-    ledger's $121k and records a peak the $97k account never had."""
-    codes = _red(
-        "finding_21_ladder_reads_broker_equity",
-        lambda _world: mock.patch.object(
-            trading_cycle, "fetch_broker_equity", lambda _client: None
-        ),
+def _guard_that_never_asks_the_broker(_world: RigWorld):
+    """The drawdown guard as it was before Finding 21's fix: it measured the ledger.
+    (Taking only the broker read away no longer does it: a broker account that cannot
+    be read now skips the cycle instead of falling back to the ledger.)"""
+    stack = ExitStack()
+    stack.enter_context(
+        mock.patch.object(trading_cycle, "fetch_broker_equity", lambda _client: None)
     )
+    stack.enter_context(
+        mock.patch.object(trading_cycle, "broker_reports_equity", lambda _client: False)
+    )
+    return stack
+
+
+def test_finding_21_put_back_ladder_reads_the_drifted_ledger() -> None:
+    """Make the drawdown guard measure the ledger again: it takes the ledger's $121k and
+    records a peak the $97k account never had."""
+    codes = _red("finding_21_ladder_reads_broker_equity", _guard_that_never_asks_the_broker)
     assert codes == {"drawdown_peak_above_any_real_equity"}
+
+
+def test_a_failed_account_read_skips_the_tick_and_leaves_the_peak_alone() -> None:
+    """Rig defect 8: one failed account read used to hand the guard the ledger's equity.
+    Now that tick is skipped (no order, no new peak) and the next one trades."""
+    scenario = SCENARIOS["open_equity_read_failure_moves_the_peak"]
+    result = scenario.run()
+    assert scenario.caught(result) == []
+    assert "tick_failed" not in result.codes()
 
 
 def test_finding_23_put_back_second_sell_leaves_the_account_short() -> None:
@@ -304,3 +326,386 @@ def test_finding_18_without_the_peak_reset_the_stale_peak_is_flagged() -> None:
 def test_finding_24_an_account_only_resync_leaves_the_sleeves_off() -> None:
     result = finding_24_resync_covers_sleeves(sleeves=False)
     assert "sleeves_differ_from_broker" in result.codes()
+
+
+# ----------------------------------------------------------------------
+# An order whose state at the broker is unknown
+# ----------------------------------------------------------------------
+
+
+def test_an_order_whose_submit_and_lookup_failed_is_kept_unconfirmed_then_adopted() -> None:
+    scenario = SCENARIOS["unknown_order_state_found_next_tick"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    # One order at the broker: the same decision at the next bar did not send another.
+    assert result.notes["orders_at_broker"] == 1
+    assert result.notes["spy_at_broker"] == "150"
+
+
+def test_an_unconfirmed_order_the_broker_never_took_is_closed_and_the_symbol_trades_again() -> None:
+    scenario = SCENARIOS["unknown_order_state_never_landed"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["orders_at_broker"] == 1  # the later decision, sent as a new order
+
+
+def test_shares_of_an_unconfirmed_order_are_not_adopted_as_orphans() -> None:
+    """If an unconfirmed order cannot be resolved (here: the resolution is switched
+    off), its symbol stays held back and its filled shares are not adopted into the
+    unattributed sleeve, which would sell them at the next bar."""
+    scenario = SCENARIOS["unknown_order_state_found_next_tick"]
+    result = scenario.run(
+        [
+            lambda _world: mock.patch.object(
+                OrderRuntimeStateService, "list_unconfirmed_submissions", lambda _self, uow: []
+            )
+        ]
+    )
+
+    assert result.notes["orders_at_broker"] == 1, "no second buy and no orphan sell"
+    assert "sleeves_differ_from_broker" in result.codes()  # the fill is still to be found
+    assert not result.codes() & {
+        "live_order_recorded_as_rejected",
+        "order_stacked_on_own_open_order",
+        "order_sent_again_after_broker_had_it",
+    }
+
+
+def test_a_later_piece_booked_at_the_running_average_is_flagged() -> None:
+    """Put the old pricing back (every piece at the order's running average): the
+    second piece of a two-piece fill moves cash by the wrong amount and the rig says so."""
+    from autonomous_trading_platform.execution.mappers.broker_order_mapper import (
+        BrokerOrderMapper,
+    )
+
+    def running_average(_world: RigWorld):
+        return mock.patch.object(
+            BrokerOrderMapper,
+            "_incremental_fill_price",
+            lambda self, *, broker_order, **_: broker_order.avg_fill_price,
+        )
+
+    codes = _red("open_partial_fill_prices", running_average)
+    assert codes == {"fill_booked_at_wrong_price", "cash_ledger_differs_from_broker"}
+
+
+# ----------------------------------------------------------------------
+# The kill switch and orders still working at the broker
+# ----------------------------------------------------------------------
+
+
+def test_the_kill_switch_sends_the_cancel_and_the_order_never_fills() -> None:
+    scenario = SCENARIOS["open_kill_switch_with_an_order_working"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["cancel_requests"] == 1
+    assert result.notes["broker_statuses"] == ["canceled"]
+    assert result.notes["filled_at_broker"] == "0"
+    assert "tick_failed" not in result.codes()
+
+
+def test_a_halt_without_broker_access_is_followed_by_a_cancel_at_the_next_tick() -> None:
+    scenario = SCENARIOS["kill_switch_without_broker_access"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["cancel_requests"] == 1, "one cancel, not one per halted tick"
+    assert result.notes["broker_statuses"] == ["canceled"]
+    assert result.notes["filled_at_broker"] == "0"
+
+
+def test_a_halted_tick_that_does_nothing_about_open_orders_lets_the_order_fill() -> None:
+    """Put the old halted tick back (skip everything): the order fills behind the halt
+    and its fill is not on the books while the switch is on."""
+    scenario = SCENARIOS["kill_switch_without_broker_access"]
+    result = scenario.run(
+        [
+            lambda _world: mock.patch.object(
+                trading_cycle,
+                "run_kill_switch_halt_job",
+                lambda **_: SimpleNamespace(to_metadata=dict),
+            )
+        ]
+    )
+
+    assert result.notes["cancel_requests"] == 0
+    assert result.notes["filled_at_broker"] == "150"
+
+
+def test_an_order_filled_before_the_halt_tick_is_booked_while_halted_not_cancelled() -> None:
+    scenario = SCENARIOS["kill_switch_order_filled_before_the_halt_tick"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["cancel_requests"] == 0, "nothing was left to cancel"
+    assert result.notes["broker_statuses"] == ["filled"]
+    assert not result.codes() & {"cash_ledger_differs_from_broker", "tick_failed"}
+
+
+def test_a_cancel_the_broker_refuses_is_reported_and_the_real_state_is_recorded() -> None:
+    """The cancel request fails (the broker is down for it). The halted tick does not
+    fail, the order is not recorded as cancelled, and its fill is booked."""
+    from autonomous_trading_platform.execution.clients.alpaca_broker_client import (
+        AlpacaBrokerClient as Client,
+    )
+
+    def cancel_fails(_world: RigWorld):
+        def refuse(_self, _order_id):
+            raise ConnectionError("cancel endpoint down")
+
+        return mock.patch.object(Client, "cancel_order", refuse)
+
+    scenario = SCENARIOS["kill_switch_without_broker_access"]
+    result = scenario.run([cancel_fails])
+
+    assert scenario.caught(result) == []
+    assert result.notes["broker_statuses"] == ["filled"]
+    assert "tick_failed" not in result.codes()
+
+
+def test_a_kill_switch_that_lands_mid_tick_stops_the_orders_still_to_come() -> None:
+    scenario = SCENARIOS["open_kill_switch_between_orders"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["orders_at_broker"] == 1, "the one sent before the halt"
+    assert "tick_failed" not in result.codes()
+
+
+def test_without_the_check_before_each_order_the_rest_of_the_tick_goes_out() -> None:
+    """Put the old submission step back (controls read once, before the step)."""
+    import autonomous_trading_platform.scheduler.jobs.run_order_submission_job as submission
+
+    codes = _red(
+        "open_kill_switch_between_orders",
+        lambda _world: mock.patch.object(submission, "trading_halt_reason", lambda **_: None),
+    )
+    assert codes == {"order_sent_with_kill_switch_on"}
+
+
+# ----------------------------------------------------------------------
+# An order is written down before it is sent
+# ----------------------------------------------------------------------
+
+
+def test_an_order_the_broker_took_before_a_crash_is_found_and_its_fill_booked() -> None:
+    scenario = SCENARIOS["open_process_death_after_submit"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert not result.codes() & {
+        "cash_ledger_differs_from_broker",
+        "position_ledger_differs_from_broker",
+        "live_order_recorded_as_rejected",
+    }
+
+
+def test_without_the_row_written_before_the_send_the_crashed_order_is_lost() -> None:
+    """Put the old order of events back (nothing on record until the broker answers)."""
+    import autonomous_trading_platform.scheduler.jobs.run_order_submission_job as submission
+
+    codes = _red(
+        "open_process_death_after_submit",
+        lambda _world: mock.patch.object(
+            submission,
+            "_record_order_about_to_be_sent",
+            lambda *, order_status, **_: order_status,
+        ),
+    )
+    assert "broker_order_unknown_to_platform" in codes
+
+
+def test_an_order_written_down_and_never_sent_is_closed_and_the_symbol_trades_again() -> None:
+    scenario = SCENARIOS["process_death_before_submit"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["orders_at_broker"] == 1, "the later decision, sent as a new order"
+
+
+def test_bookkeeping_that_fails_after_the_broker_accepted_does_not_book_a_rejection() -> None:
+    """The broker takes the order and writing its row then fails. The order used to be
+    booked REJECTED while live. Now its unanswered row stays and reconciliation adopts
+    the order, so its fill is booked."""
+    state = {"failed": False}
+    real = OrderRuntimeStateService.record_submitted_order
+
+    def fail_once(self, **kwargs):
+        if not state["failed"]:
+            state["failed"] = True
+            raise RuntimeError("database hiccup while recording the accepted order")
+        return real(self, **kwargs)
+
+    from autonomous_trading_platform.scheduler.broker_rig.scenarios import _config, _Stage
+
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    sabotage = [
+        lambda _world: mock.patch.object(
+            OrderRuntimeStateService, "record_submitted_order", fail_once
+        )
+    ]
+    with _Stage("bookkeeping_fails_after_accept", _config(), plan=plan, sabotage=sabotage) as stage:
+        for index in range(3):
+            stage.tick(index)
+        orders = list(stage.world.broker.orders.values())
+
+    assert state["failed"] is True
+    assert len(orders) == 1 and orders[0].status == "filled"
+    later = {item.code for item in stage.result.breaks if item.tick >= 1}
+    assert not later & {
+        "live_order_recorded_as_rejected",
+        "broker_order_unknown_to_platform",
+        "cash_ledger_differs_from_broker",
+        "position_ledger_differs_from_broker",
+        "sleeves_differ_from_broker",
+    }, stage.result.breaks
+
+
+# ----------------------------------------------------------------------
+# A trading freeze stops orders until the operator resets it
+# ----------------------------------------------------------------------
+
+
+def test_a_freeze_stops_the_next_ticks_orders() -> None:
+    scenario = SCENARIOS["open_freeze_does_not_stop_orders"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["freeze_calls"] >= 1
+    # Tick 0 traded; the freeze came at tick 1; tick 2 had an order to send and did not.
+    assert result.notes["order_posts"] == {0: 1}
+
+
+def test_with_the_freeze_a_stub_again_the_next_tick_sends_orders() -> None:
+    """Put the old service back: asked whether trading is frozen, it says no."""
+    from autonomous_trading_platform.execution.services.trading_freeze_service import (
+        TradingFreezeService,
+    )
+
+    codes = _red(
+        "open_freeze_does_not_stop_orders",
+        lambda _world: mock.patch.object(
+            TradingFreezeService, "is_trading_frozen", lambda _self: False
+        ),
+    )
+    assert codes == {"order_sent_after_trading_freeze"}
+
+
+def test_after_the_operators_reset_the_platform_trades_again_with_the_right_books() -> None:
+    scenario = SCENARIOS["freeze_reset_by_the_operator"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["frozen_before_reset"] is True
+    # Nothing at ticks 1 and 2 (frozen), an order again at tick 3 (after the reset).
+    assert result.notes["order_posts"] == {0: 1, 3: 1}
+
+
+def test_a_freeze_survives_a_restart_of_the_process() -> None:
+    """The freeze is in the database, not in the process that set it."""
+    from autonomous_trading_platform.execution.services.trading_freeze_service import (
+        TradingFreezeService,
+    )
+
+    with RigWorld(WorldConfig(seed=0)) as world:
+        TradingFreezeService().freeze_trading(reason="rig: mismatch", source="rig")
+
+        # A new process: a new service object, a new session, nothing remembered.
+        session = world.session()
+        try:
+            assert TradingFreezeService(session=session).is_trading_frozen() is True
+        finally:
+            session.close()
+
+        world.clear_freeze()
+        assert TradingFreezeService().is_trading_frozen() is False
+
+
+# ----------------------------------------------------------------------
+# A halt that lands while a failed submit is waiting to be tried again
+# ----------------------------------------------------------------------
+
+
+def test_shares_filled_before_the_broker_answered_the_submit_are_booked() -> None:
+    """Replay finding 3. The answer to the submit says ``partially_filled`` 60 of 150:
+    those 60 are booked by the submit step, the other 90 by reconciliation."""
+    scenario = SCENARIOS["submit_answer_already_partly_filled"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.breaks == []
+    assert result.notes["executions_at_broker"] == 2
+
+
+def test_an_order_filled_in_the_submit_answer_is_booked_once() -> None:
+    scenario = SCENARIOS["submit_answer_already_filled"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.breaks == []
+    assert result.notes["executions_at_broker"] == 1
+
+
+def _track_the_answers_quantity_and_book_only_a_full_fill(_world: RigWorld):
+    """Put the old submit step back: the tracked order starts from the filled quantity
+    in the broker's answer, and a fill is booked there only when the answer says
+    FILLED."""
+    from autonomous_trading_platform.contracts.common.enums import OrderStatus
+    from autonomous_trading_platform.execution.mappers.broker_order_mapper import (
+        BrokerOrderMapper,
+        FillExtractionResult,
+    )
+
+    real_record = OrderRuntimeStateService.record_submitted_order
+    real_extract = BrokerOrderMapper.extract_incremental_fill
+
+    def record(self, **kwargs):
+        kwargs["booked_filled_qty"] = kwargs["broker_order"].filled_qty
+        return real_record(self, **kwargs)
+
+    def extract(self, **kwargs):
+        broker_order = kwargs["broker_order"]
+        at_submit = kwargs["previous_filled_qty"] == 0 and broker_order.submitted_to_broker_at
+        if at_submit and broker_order.status == OrderStatus.PARTIALLY_FILLED:
+            return FillExtractionResult(fill=None, new_filled_qty=broker_order.filled_qty)
+        return real_extract(self, **kwargs)
+
+    stack = ExitStack()
+    stack.enter_context(
+        mock.patch.object(OrderRuntimeStateService, "record_submitted_order", record)
+    )
+    stack.enter_context(mock.patch.object(BrokerOrderMapper, "extract_incremental_fill", extract))
+    return stack
+
+
+def test_with_the_old_submit_step_a_partly_filled_answer_is_never_booked() -> None:
+    codes = _red(
+        "submit_answer_already_partly_filled",
+        _track_the_answers_quantity_and_book_only_a_full_fill,
+    )
+    assert codes == {"cash_ledger_differs_from_broker", "position_ledger_differs_from_broker"}
+
+
+def test_a_failed_submit_is_not_tried_again_after_the_kill_switch_goes_on() -> None:
+    """Found by the 200-session soak (seed 40), not by a scenario written in advance."""
+    scenario = SCENARIOS["kill_switch_during_a_submit_retry"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    # One POST (the one the broker answered 503), none after the halt, nothing at the broker.
+    assert result.notes["order_posts"] == {0: 1}
+    assert result.notes["orders_at_broker"] == 0
+
+
+def test_without_the_check_between_tries_the_retry_goes_out_with_the_switch_on() -> None:
+    """Put the old retry loop back: it never asks whether trading was halted."""
+    import autonomous_trading_platform.execution.services.order_execution_service as execution
+
+    codes = _red(
+        "kill_switch_during_a_submit_retry",
+        lambda _world: mock.patch.object(execution, "_halt_reason", lambda _check: None),
+    )
+    assert codes == {"order_sent_with_kill_switch_on"}

@@ -68,7 +68,7 @@ Reconciliation is intended to verify alignment between internal state and broker
 - Only open orders are reconciled
 - Fill updates are applied to internal state
 - No full portfolio reconciliation is performed
-- No freeze or human acknowledgment workflow exists
+- A failed reconciliation step freezes trading until an operator clears it (`docs/backend/runtime/failure-modes.md`); there is still no comparison of positions and cash that would freeze on a mismatch
 
 ---
 
@@ -224,8 +224,7 @@ However:
 Key limitations in the execution system:
 
 - No full reconciliation across positions, orders, and cash
-- No freeze logic on reconciliation mismatch
-- No human acknowledgment workflow
+- No freeze on a positions or cash mismatch (a failed reconciliation step does freeze)
 - No cancellation of remaining quantity after partial fill
 - Strategy state not consistently updated based on fills/rejections
 - Event logging does not match full contract (missing fields and structure)

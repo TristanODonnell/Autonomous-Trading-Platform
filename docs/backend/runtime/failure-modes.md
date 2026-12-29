@@ -57,7 +57,7 @@ Both order and strategy state machines raise exceptions on invalid transitions.
 However:
 - invalid transitions do not currently trigger full freeze behavior
 - required events like `ORDER_TRANSITION_INVALID` and `STRATEGY_TRANSITION_INVALID` are not emitted
-- freeze state is not enforced operationally
+- a transition error that escapes the trading cycle is an `ExecutionError`, so the cycle freezes trading (see Freeze Conditions)
 
 So invalid transitions are detected, but the failure response is incomplete.
 
@@ -104,17 +104,36 @@ Freeze should occur for:
 
 ### Current Behavior
 
-Freeze handling is currently stubbed:
-- `freeze_trading()` prints a message
-- `is_trading_frozen()` always returns `False`
+The freeze is real since 2026-12-29 (it was a stub that printed a line and always
+answered "not frozen").
 
-As a result:
-- freeze does not persist
-- open orders are not canceled automatically
-- new intents are not blocked
-- human acknowledgment is not implemented
+- `TradingFreezeService.freeze_trading()` writes the single row of `trading_freeze_state`
+  (reason, source, time) in its own transaction and an audit event `TRADING_FROZEN`.
+  It never raises. If the row cannot be written, the process that asked stays frozen
+  in memory and logs `trading_freeze.not_persisted` at critical level.
+- `is_trading_frozen()` reads that row from the database every time. A state that
+  cannot be read counts as frozen.
+- The trading cycle asks at the start of a tick (a frozen tick is skipped whole: no
+  evaluation, no orders, no reconciliation), before the submission step, and before
+  each single order (`ORDER_BLOCKED_BY_TRADING_HALT`, reason `trading_frozen`).
+- It is cleared only by a person: `atp controls clear-freeze --updated-by … --reason …`,
+  `atp controls resume`, or Resume on the controls page. Releasing the kill switch does
+  not clear a freeze under it; that takes a second resume. The freeze survives restarts.
+- `GET /api/v1/controls/state` reports `trading_frozen`, `freeze_reason`, `frozen_by`,
+  `frozen_at`, and shows a frozen platform as paused. `atp controls status`,
+  `atp safety status` and the detailed health check report it too.
 
-This is one of the most important implementation gaps across the runtime path.
+What calls it today:
+- a reconciliation step that fails for any reason, including one broker read that
+  times out (`FREEZE_TRADING_ON_RECONCILIATION_FAILURE`, default true);
+- a `SafetyError`, `ExecutionError` or `PersistentInfrastructureError` that ends a tick;
+- auto-demotion, when the candidate asks for a freeze.
+
+Not done:
+- an ingestion SLA breach and the kill switch do not set the freeze (the kill switch
+  is its own stored halt and cancels working orders itself);
+- a freeze does not cancel working orders, and while frozen their fills are booked
+  only after the reset, by the first tick's reconciliation.
 
 ---
 
@@ -166,6 +185,6 @@ The most important current failure-mode reality is:
 
 - failures are often detected
 - some degraded paths exist
-- but the system does not yet enforce the full freeze / acknowledgment / cancellation model described in the earlier runtime plans
+- the freeze is enforced and needs a person to clear it; the full acknowledgment / cancellation model described in the earlier runtime plans is not built
 
 In other words, many failure conditions are recognized, but the response path is still partial or stubbed.

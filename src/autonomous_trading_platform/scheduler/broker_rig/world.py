@@ -246,6 +246,17 @@ class RigWorld:
 
     def clear_freeze(self) -> None:
         """The operator's manual reset after a trading freeze."""
+        from autonomous_trading_platform.application.services.runtime_control_service import (  # noqa: PLC0415
+            RuntimeControlService,
+        )
+
+        session = self.session()
+        try:
+            RuntimeControlService(session=session).clear_trading_freeze(
+                updated_by="rig-operator", rationale="rig: freeze reset"
+            )
+        finally:
+            session.close()
         self.freeze_calls.clear()
         self.operator_log.append((self._tick_index, "clear_freeze"))
 
@@ -296,16 +307,28 @@ class RigWorld:
     # Operator actions (the same services the CLI commands call)
     # ------------------------------------------------------------------
 
-    def kill_switch_on(self, reason: str = "rig") -> None:
+    def kill_switch_on(self, reason: str = "rig", *, broker_access: bool = True) -> None:
+        """The operator's halt, as ``atp safety emergency-halt`` and the controls route
+        make it: with broker access the halt also asks the broker to cancel working
+        orders. ``broker_access=False`` is a halt from a process that cannot reach the
+        broker (or one the platform trips itself): only the switch goes on."""
         from autonomous_trading_platform.application.services.runtime_control_service import (  # noqa: PLC0415
             RuntimeControlService,
+        )
+        from autonomous_trading_platform.execution.services.kill_switch_cancel_service import (  # noqa: PLC0415
+            KillSwitchCancelService,
         )
 
         session = self.session()
         try:
-            RuntimeControlService(session=session).activate_kill_switch(
-                triggered_by="rig-operator", reason=reason
-            )
+            RuntimeControlService(
+                session=session,
+                open_order_canceller=(
+                    KillSwitchCancelService(session=session, broker_client=self.client)
+                    if broker_access
+                    else None
+                ),
+            ).activate_kill_switch(triggered_by="rig-operator", reason=reason)
         finally:
             session.close()
         if not self.kill_switch_intervals or self.kill_switch_intervals[-1][1] is not None:
@@ -313,6 +336,9 @@ class RigWorld:
         self.operator_log.append((self._tick_index, "kill_switch_on"))
 
     def kill_switch_off(self, reason: str = "rig") -> None:
+        """The operator's release, as ``atp safety release-kill-switch`` makes it: the
+        kill switch goes off; a trading freeze is not touched (``clear_freeze`` is its
+        own action)."""
         from autonomous_trading_platform.application.services.runtime_control_service import (  # noqa: PLC0415
             RuntimeControlService,
         )
@@ -320,7 +346,7 @@ class RigWorld:
         session = self.session()
         try:
             RuntimeControlService(session=session).resume_trading(
-                updated_by="rig-operator", rationale=reason
+                updated_by="rig-operator", rationale=reason, clear_freeze=False
             )
         finally:
             session.close()

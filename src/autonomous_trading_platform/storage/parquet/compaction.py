@@ -37,6 +37,7 @@ import pyarrow.parquet as pq
 from .atomic import WRITING_PREFIX, WRITING_SUFFIX, _temporary_path, write_text_atomically
 from .compute_checksum import TABLE_CHECKSUM_ALGORITHM, compute_table_checksum
 from .datasets import ParquetDataset
+from .fragments import FRAGMENT_GLOB, list_fragments
 from .metadata import build_dataset_artifact_metadata
 from .paths import dataset_version_root
 from .verification import (
@@ -49,7 +50,6 @@ from .verification import (
 logger = logging.getLogger(__name__)
 
 DATA_FILE_NAME = "data.parquet"
-FRAGMENT_GLOB = "part-*.parquet"
 
 COMPACTED = "compacted"
 NOTHING_TO_COMPACT = "nothing_to_compact"
@@ -120,7 +120,8 @@ def compact_bar_partition(partition_dir: str | Path) -> PartitionCompactionResul
     behind and why, is in the result and in the log (level ERROR).
     """
     part_dir = Path(partition_dir)
-    fragments = sorted(part_dir.glob(FRAGMENT_GLOB)) if part_dir.is_dir() else []
+    # Oldest write first, so the last occurrence of a bar_id is the newest write.
+    fragments = list_fragments(part_dir) if part_dir.is_dir() else []
     if not fragments:
         return PartitionCompactionResult(partition_dir=part_dir, status=NOTHING_TO_COMPACT)
 

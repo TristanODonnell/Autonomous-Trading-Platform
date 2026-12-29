@@ -36,6 +36,9 @@ class StubRiskStateReader:
     def get_position_qty(self, symbol: str) -> float:
         return 0.0
 
+    def get_unvalued_symbols(self) -> frozenset[str]:
+        return frozenset()
+
 
 class PositionAwareRiskStateReader(StubRiskStateReader):
     """Account-level risk state for the live pre-trade checks.
@@ -121,6 +124,10 @@ class PositionAwareRiskStateReader(StubRiskStateReader):
 
     def get_position_qty(self, symbol: str) -> float:
         return float(self._portfolio_reader.get_symbol_quantity(symbol))
+
+    def get_unvalued_symbols(self) -> frozenset[str]:
+        """Held symbols with nothing to value them by: their exposure is unknown."""
+        return self._portfolio_reader.get_unvalued_symbols()
 
     def record_submitted_order(self, *, symbol: str, side: Side, notional: float) -> None:
         """Count an order the broker accepted this tick, before any snapshot shows it.

@@ -8,7 +8,10 @@ import httpx
 import pytest
 
 import autonomous_trading_platform.execution.services.order_execution_service as order_execution_module
-from autonomous_trading_platform.execution.errors import BrokerOrderRejectedError
+from autonomous_trading_platform.execution.errors import (
+    BrokerOrderRejectedError,
+    OrderStateUnknownError,
+)
 from autonomous_trading_platform.execution.services.order_execution_service import (
     OrderExecutionService,
 )
@@ -157,11 +160,15 @@ def test_lookup_failure_raises_and_does_not_resubmit() -> None:
     client = _TimeoutThenLookupFailsClient()
     svc = _make_service(client)
 
-    with pytest.raises(httpx.ConnectError, match="lookup connection failed"):
+    with pytest.raises(OrderStateUnknownError) as unknown:
         svc.submit(_intent())  # type: ignore[arg-type]
 
     assert client.submit_calls == 1, "must not resubmit when lookup fails"
     assert client.lookup_calls == 1
+    # The caller must be able to tell "the broker may have it" from "the broker said no".
+    assert unknown.value.client_order_id == "strat-AAPL-abc123"
+    assert isinstance(unknown.value.__cause__, httpx.ReadTimeout)  # the submit error
+    assert isinstance(unknown.value.__context__, httpx.ConnectError)  # the lookup error
 
 
 # ---------------------------------------------------------------------------
@@ -396,7 +403,7 @@ def test_server_error_whose_lookup_fails_is_not_sent_again() -> None:
     client = _LookupDown(500, existing=None)
     svc = _make_service(client)
 
-    with pytest.raises(httpx.ConnectError, match="lookup connection failed"):
+    with pytest.raises(OrderStateUnknownError):
         svc.submit(_intent())  # type: ignore[arg-type]
 
     assert client.submit_calls == 1, "broker state unknown: do not send a second order"
@@ -452,7 +459,7 @@ def test_last_attempt_that_reached_the_broker_is_returned_not_raised() -> None:
     assert client.lookup_calls == 2
 
 
-def test_last_attempt_whose_lookup_fails_raises_the_submit_error() -> None:
+def test_last_attempt_whose_lookup_fails_says_the_order_state_is_unknown() -> None:
     class _LookupDownAtTheEnd(_LandsLateClient):
         def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
             self.lookup_calls += 1
@@ -461,8 +468,11 @@ def test_last_attempt_whose_lookup_fails_raises_the_submit_error() -> None:
     client = _LookupDownAtTheEnd(visible_from_lookup=99)
     svc = _make_service(client, max_attempts=1)
 
-    with pytest.raises(httpx.ReadTimeout):
+    # Not the bare timeout: the caller books a plain submit failure as REJECTED, and
+    # this order may be live at the broker.
+    with pytest.raises(OrderStateUnknownError) as unknown:
         svc.submit(_intent())  # type: ignore[arg-type]
+    assert isinstance(unknown.value.__cause__, httpx.ReadTimeout)
 
     assert client.submit_calls == 1
     assert client.lookup_calls == 1
@@ -527,6 +537,27 @@ def test_a_retry_refused_with_no_order_at_the_broker_stays_a_refusal() -> None:
 
     assert client.submit_calls == 2
     assert client.lookup_calls == 2
+
+
+def test_a_retry_refused_whose_lookup_fails_is_unknown_not_a_refusal() -> None:
+    """The refusal of a retry can mean "duplicate client_order_id": the first attempt
+    landed. With the lookup down nobody knows, so it must not come back as a refusal."""
+
+    class _LookupDownAfterTheRefusal(_RetryRefusedAsRepeatClient):
+        def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
+            self.lookup_calls += 1
+            if self.lookup_calls >= 2:
+                raise httpx.ConnectError("lookup connection failed")
+            return None
+
+    client = _LookupDownAfterTheRefusal(order_exists=True)
+    svc = _make_service(client)
+
+    with pytest.raises(OrderStateUnknownError) as unknown:
+        svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert isinstance(unknown.value.__cause__, BrokerOrderRejectedError)
+    assert client.submit_calls == 2
 
 
 # ---------------------------------------------------------------------------
@@ -594,3 +625,89 @@ def test_retry_wait_uses_the_given_random_source(monkeypatch: pytest.MonkeyPatch
 
 def test_zero_backoff_still_means_no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _retry_waits(monkeypatch, initial_backoff_seconds=0) == [0, 0]
+
+
+# ---------------------------------------------------------------------------
+# A halt that lands while a submit is being retried
+# ---------------------------------------------------------------------------
+
+
+def test_a_retry_is_not_sent_once_trading_is_halted() -> None:
+    """Found by the broker rig soak (seed 40): the first try failed, the kill switch
+    went on during the lookup and the wait, and the second try was POSTed anyway."""
+    from autonomous_trading_platform.execution.errors import SubmitRetryStoppedByHaltError
+
+    client = _TimeoutThenNotFoundThenSuccessClient()
+    svc = _make_service(client)
+    asked: list[int] = []
+
+    def halt_check() -> str | None:
+        asked.append(client.submit_calls)
+        return "kill_switch_enabled"
+
+    with pytest.raises(SubmitRetryStoppedByHaltError) as raised:
+        svc.submit(_intent(), halt_check=halt_check)  # type: ignore[arg-type]
+
+    assert client.submit_calls == 1, "the second try must not go out"
+    assert client.lookup_calls == 1, "the broker was still asked whether it has the order"
+    assert asked == [1], "asked once, after the failed try and before the next one"
+    assert raised.value.halt_reason == "kill_switch_enabled"
+    assert raised.value.client_order_id == "strat-AAPL-abc123"
+    assert raised.value.attempts_sent == 1
+
+
+def test_a_retry_goes_out_when_trading_is_not_halted() -> None:
+    client = _TimeoutThenNotFoundThenSuccessClient()
+    svc = _make_service(client)
+
+    result = svc.submit(_intent(), halt_check=lambda: None)  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER
+    assert client.submit_calls == 2
+
+
+def test_the_halt_is_not_asked_before_the_first_try() -> None:
+    """The caller checks right before it calls submit; the service asks only between
+    tries, so a first try costs no second read of the controls."""
+
+    class _AcceptsAtOnce:
+        def submit_order(self, _payload: Any) -> dict[str, Any]:
+            return dict(_BROKER_ORDER)
+
+    asked: list[str] = []
+
+    def halt_check() -> str | None:
+        asked.append("asked")
+        return "kill_switch_enabled"
+
+    result = _make_service(_AcceptsAtOnce()).submit(_intent(), halt_check=halt_check)  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER
+    assert asked == []
+
+
+def test_a_halt_check_that_fails_stops_the_retry() -> None:
+    """Controls that cannot be read are a halt: the retry does not go out blind."""
+    from autonomous_trading_platform.execution.errors import SubmitRetryStoppedByHaltError
+
+    client = _TimeoutThenNotFoundThenSuccessClient()
+    svc = _make_service(client)
+
+    def halt_check() -> str | None:
+        raise RuntimeError("database gone")
+
+    with pytest.raises(SubmitRetryStoppedByHaltError) as raised:
+        svc.submit(_intent(), halt_check=halt_check)  # type: ignore[arg-type]
+
+    assert client.submit_calls == 1
+    assert raised.value.halt_reason == "halt_check_failed"
+
+
+def test_an_order_found_at_the_broker_is_returned_even_when_halted() -> None:
+    """The first try landed: that is the broker's truth and is booked, halt or not."""
+    client = _TimeoutThenExistingOrderClient()
+    svc = _make_service(client)
+
+    result = svc.submit(_intent(), halt_check=lambda: "kill_switch_enabled")  # type: ignore[arg-type]
+
+    assert result["id"] == _BROKER_ORDER["id"]

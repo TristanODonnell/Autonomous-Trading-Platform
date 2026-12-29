@@ -9,8 +9,10 @@ from autonomous_trading_platform.observability import metrics
 from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.safety.errors import (
     DailyNotionalLimitExceededError,
+    ExposureNotComputableError,
     GrossExposureLimitExceededError,
     PortfolioSymbolExposureLimitExceededError,
+    SectorCapNotEnforceableError,
     SectorConcentrationLimitExceededError,
     SymbolExposureLimitExceededError,
 )
@@ -72,28 +74,63 @@ class PreTradeRiskService:
         self._audit_log_repo = audit_log_repo
         self._report_sector_cap_without_sector_data()
 
-    def _report_sector_cap_without_sector_data(self) -> None:
-        """A sector cap is configured and this service was given no sector data.
-
-        `_assert_sector_concentration` returns at once without a sector reader, so
-        the configured cap checks nothing. Whether to trade is unchanged; the gap is
-        reported each time the service is built.
-        """
-        if self._sector_reader is not None:
-            return
+    def _configured_sector_caps(self) -> tuple[list[str], float | None]:
+        """The sectors with their own cap, and the default cap (None when not set)."""
         per_sector = self._max_sector_exposure_pct
         sectors = sorted(per_sector) if isinstance(per_sector, dict) else []
         default = self._default_max_sector_exposure_pct
         has_default = isinstance(default, int | float) and not isinstance(default, bool)
-        if not sectors and not has_default:
+        return sectors, (float(default) if has_default and default is not None else None)
+
+    def _sector_cap_without_sector_data(self) -> bool:
+        if self._sector_reader is not None:
+            return False
+        sectors, default = self._configured_sector_caps()
+        return bool(sectors) or default is not None
+
+    def _report_sector_cap_without_sector_data(self) -> None:
+        """A sector cap is configured and this service was given no sector data.
+
+        The cap cannot be checked. It is reported, at error level, each time the
+        service is built, and `_assert_sector_concentration` refuses orders that add
+        exposure (unless the operator's unknown-sector policy is `warn_allow`).
+        """
+        if not self._sector_cap_without_sector_data():
             return
+        sectors, default = self._configured_sector_caps()
         record_swallowed_fault(
             logger,
             "pre_trade_risk.sector_cap_configured_not_enforced",
             component="safety.pre_trade_risk",
+            level=logging.ERROR,
             sectors=sectors,
-            default_limit_pct=default if has_default else None,
+            default_limit_pct=default,
             reason="no sector map was given to the safety context",
+            effect=(
+                "orders are let through (UNKNOWN_SECTOR_POLICY=warn_allow)"
+                if self._unknown_sector_policy == "warn_allow"
+                else "orders that add exposure are refused"
+            ),
+        )
+
+    def _refuse_sector_cap_without_sector_data(self, order_intent: OrderIntent) -> None:
+        """Refuse an order that adds exposure while the sector cap cannot be checked.
+
+        An order that only reduces a held position passes. So does everything under
+        `warn_allow`: that policy is the operator saying an unknown sector may trade.
+        """
+        if self._unknown_sector_policy == "warn_allow":
+            return
+        held_qty = float(self.risk_state_reader.get_position_qty(order_intent.symbol))
+        signed_qty = self._signed_order_qty(order_intent)
+        if held_qty != 0 and held_qty * signed_qty < 0 and abs(signed_qty) <= abs(held_qty):
+            return
+        sectors, default = self._configured_sector_caps()
+        raise SectorCapNotEnforceableError(
+            f"Order for {order_intent.symbol} refused: a sector cap is configured "
+            f"(sectors {sectors}, default {default}) and the safety context has no "
+            "symbol-to-sector map, so the cap cannot be checked. Remove the cap from "
+            "the configuration or supply the sector map."
         )
 
     def assert_order_allowed(self, order_intent: OrderIntent, now: datetime) -> None:
@@ -106,6 +143,19 @@ class PreTradeRiskService:
         current_daily_notional = float(self.risk_state_reader.get_daily_notional_traded(now.date()))
         current_reserved_cash = float(self.risk_state_reader.get_reserved_cash())
         current_position_qty = float(self.risk_state_reader.get_position_qty(order_intent.symbol))
+
+        if self._assert_exposure_computable(order_intent, current_position_qty):
+            # A sell that only reduces a position whose value is unknown: it cannot
+            # add exposure, and the dollar arithmetic below has no value to work
+            # from. The daily notional cap still applies.
+            if current_daily_notional + order_notional > float(
+                self.settings.max_daily_notional_traded
+            ):
+                raise DailyNotionalLimitExceededError(
+                    f"Projected daily notional {current_daily_notional + order_notional} "
+                    f"exceeds limit {self.settings.max_daily_notional_traded}."
+                )
+            return
 
         exposure_delta = self._calculate_exposure_delta(
             order_intent=order_intent,
@@ -161,25 +211,83 @@ class PreTradeRiskService:
             now=now,
         )
 
+    def _unvalued_symbols(self) -> frozenset[str]:
+        """Held symbols whose exposure cannot be computed, in either view of the book
+        (the account view the dollar caps read, the snapshot the percent caps read)."""
+        unvalued: set[str] = set()
+        for reader in (self.risk_state_reader, self._portfolio_reader):
+            get_unvalued = getattr(reader, "get_unvalued_symbols", None)
+            if get_unvalued is None:
+                continue
+            found = get_unvalued()
+            if isinstance(found, frozenset | set | list | tuple):
+                unvalued.update(str(symbol).strip().upper() for symbol in found)
+        return frozenset(unvalued)
+
+    def _assert_exposure_computable(
+        self, order_intent: OrderIntent, current_position_qty: float
+    ) -> bool:
+        """Refuse an order that adds exposure while a held position cannot be valued.
+
+        With such a position the gross exposure is unknown (and so is that symbol's),
+        so no cap can be checked for an order that adds exposure: it is refused
+        (safety doctrine 5). An order that only reduces a held position is let
+        through. Returns True when that order is in an unvalued symbol itself, so the
+        caller skips the dollar arithmetic it has no value for.
+        """
+        unvalued = self._unvalued_symbols()
+        if not unvalued:
+            return False
+        signed_qty = self._signed_order_qty(order_intent)
+        reduces = (
+            current_position_qty != 0
+            and current_position_qty * signed_qty < 0
+            and abs(signed_qty) <= abs(current_position_qty)
+        )
+        if reduces:
+            return order_intent.symbol.strip().upper() in unvalued
+        record_swallowed_fault(
+            logger,
+            "pre_trade_risk.order_blocked_exposure_unknown",
+            component="safety.pre_trade_risk",
+            level=logging.ERROR,
+            symbol=order_intent.symbol,
+            side=order_intent.side.value,
+            strategy_id=order_intent.strategy_id,
+            run_id=str(order_intent.run_id),
+            unvalued_symbols=sorted(unvalued),
+        )
+        raise ExposureNotComputableError(
+            f"Order for {order_intent.symbol} refused: held position(s) "
+            f"{', '.join(sorted(unvalued))} have no market value, price or cost, so "
+            "exposure cannot be computed. Only orders that reduce a held position pass."
+        )
+
     @staticmethod
-    def _report_percent_cap_not_enforced(
+    def _refuse_percent_cap_without_equity(
         order_intent: OrderIntent, *, cap: str, total_equity: float, sector: str | None = None
     ) -> None:
         """A percent-of-equity cap is set and equity is zero, missing or not a number.
 
-        The percentage is then taken as 0%, which is under any cap, so the cap lets
-        the order through. That decision is unchanged here; it is no longer silent.
+        The percentage was then taken as 0%, which is under any cap, so the cap let
+        every order through. An order that adds exposure is refused instead: a cap
+        that cannot be computed is not passed (safety doctrine 5).
         """
         record_swallowed_fault(
             logger,
-            "pre_trade_risk.percent_cap_not_enforced_no_equity",
+            "pre_trade_risk.percent_cap_no_equity_order_blocked",
             component="safety.pre_trade_risk",
+            level=logging.ERROR,
             cap=cap,
             total_equity=total_equity,
             symbol=order_intent.symbol,
             strategy_id=order_intent.strategy_id,
             run_id=str(order_intent.run_id),
             sector=sector,
+        )
+        raise ExposureNotComputableError(
+            f"Order for {order_intent.symbol} refused: {cap} is set and total equity is "
+            f"{total_equity}, so the percentage cannot be computed."
         )
 
     def _estimate_order_notional(self, order_intent: OrderIntent) -> float:
@@ -291,8 +399,12 @@ class PreTradeRiskService:
         total_equity = float(self._portfolio_reader.total_equity)
         current_pct = (current_usd / total_equity) if total_equity > 0 else 0.0
         projected_pct = (projected_usd / total_equity) if total_equity > 0 else 0.0
-        if self._max_portfolio_symbol_pct is not None and not total_equity > 0:
-            self._report_percent_cap_not_enforced(
+        if (
+            self._max_portfolio_symbol_pct is not None
+            and not total_equity > 0
+            and projected_usd > current_usd
+        ):
+            self._refuse_percent_cap_without_equity(
                 order_intent, cap="max_portfolio_symbol_pct", total_equity=total_equity
             )
 
@@ -427,6 +539,8 @@ class PreTradeRiskService:
         now: datetime,
     ) -> None:
         if self._sector_reader is None:
+            if self._sector_cap_without_sector_data():
+                self._refuse_sector_cap_without_sector_data(order_intent)
             return
         if not self._max_sector_exposure_pct and self._default_max_sector_exposure_pct is None:
             return
@@ -484,8 +598,8 @@ class PreTradeRiskService:
 
         current_sector_pct = (current_sector_usd / total_equity) if total_equity > 0 else 0.0
         projected_sector_pct = (projected_sector_usd / total_equity) if total_equity > 0 else 0.0
-        if not total_equity > 0:
-            self._report_percent_cap_not_enforced(
+        if not total_equity > 0 and projected_sector_usd > current_sector_usd:
+            self._refuse_percent_cap_without_equity(
                 order_intent,
                 cap="max_sector_exposure_pct",
                 total_equity=total_equity,

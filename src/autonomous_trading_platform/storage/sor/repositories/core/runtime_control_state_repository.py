@@ -24,6 +24,19 @@ class RuntimeControlStateRepository(BaseRepository):
             self.session.scalars(stmt).one_or_none(),
         )
 
+    def reload_global_state(self) -> RuntimeControlState | None:
+        """The global state as the database has it now, over whatever this session
+        already loaded. For a reader that must see a halt another process just wrote."""
+        stmt = (
+            select(RuntimeControlState)
+            .where(RuntimeControlState.control_id == GLOBAL_CONTROL_ID)
+            .execution_options(populate_existing=True)
+        )
+        return cast(
+            RuntimeControlState | None,
+            self.session.scalars(stmt).one_or_none(),
+        )
+
     def get_or_create_global_state(self) -> RuntimeControlState:
         existing = self.get_global_state()
 

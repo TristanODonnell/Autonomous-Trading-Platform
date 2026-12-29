@@ -41,6 +41,14 @@ def _session_factory(db_session: Session):
     return lambda: db_session
 
 
+@pytest.fixture(autouse=True)
+def _no_broker_in_the_unit_suite(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`emergency-halt` builds a broker client to send cancels with. No test here may
+    reach a broker: by default the halt has no broker access (a test that wants a
+    canceller sets its own)."""
+    monkeypatch.setattr(safety, "build_open_order_canceller", lambda _deps: None)
+
+
 def _patch_cli_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
@@ -134,13 +142,26 @@ def test_status_and_kill_switch_status_do_not_create_singletons(
     assert db_session.get(RuntimeControlState, "global") is None
 
 
-def test_emergency_halt_cancels_open_orders_persists_and_audits(
+class _FakeCanceller:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def cancel_open_orders(self, *, reason: str, actor: str, now_utc: datetime):
+        from types import SimpleNamespace
+
+        self.calls.append(reason)
+        return SimpleNamespace(cancel_requested_count=1, cancel_failed_count=0)
+
+
+def test_emergency_halt_asks_the_broker_to_cancel_persists_and_audits(
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ) -> None:
     _patch_cli_env(monkeypatch)
     monkeypatch.setattr(safety, "get_session", _session_factory(db_session))
+    canceller = _FakeCanceller()
+    monkeypatch.setattr(safety, "build_open_order_canceller", lambda _deps: canceller)
     now = datetime(2026, 5, 8, 16, 0, tzinfo=UTC)
     db_session.add(
         BrokerOrder(
@@ -183,14 +204,17 @@ def test_emergency_halt_cancels_open_orders_persists_and_audits(
 
     assert payload["status"] == "halted"
     assert payload["kill_switch_active"] is True
-    assert payload["canceled_order_count"] == 1
+    assert payload["canceled_order_count"] == 0
+    assert payload["orders_to_cancel_count"] == 1
+    assert payload["cancel_requested_count"] == 1
+    assert canceller.calls == ["operator emergency halt"]
     assert control_state is not None
     assert control_state.kill_switch_enabled is True
     assert control_state.trading_enabled is False
     assert kill_state is not None
     assert kill_state.is_enabled is True
     assert broker_order is not None
-    assert broker_order.status == OrderStatus.CANCELED
+    assert broker_order.status == OrderStatus.SUBMITTED  # the broker has not answered
     assert audit_log.event_type == "KILL_SWITCH_ACTIVATED"
 
 
@@ -240,6 +264,49 @@ def test_release_kill_switch_clears_state(
     assert control_state.trading_enabled is True
     assert kill_state is not None
     assert kill_state.is_enabled is False
+
+
+def test_release_kill_switch_never_clears_a_trading_freeze(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    """Found by the broker rig soak: the release command, run when the kill switch was
+    not on, went down the plain resume path and cleared a freeze nobody had looked at."""
+    from autonomous_trading_platform.execution.services.trading_freeze_service import (
+        TradingFreezeService,
+    )
+
+    _patch_cli_env(monkeypatch)
+    monkeypatch.setattr(safety, "get_session", _session_factory(db_session))
+    freeze = TradingFreezeService(session=db_session)
+    freeze.freeze_trading(reason="reconciliation_failure: 503", source="scheduler")
+    release = argparse.Namespace(reason="clear", updated_by="operator", confirm_release=True)
+
+    # The kill switch is not on: nothing to release, and the freeze stays.
+    assert safety.handle_release_kill_switch(release) == 0
+    payload = _extract_json(capsys.readouterr().out)
+    assert freeze.is_trading_frozen() is True
+    assert payload["trading_paused"] is True
+    assert "still frozen" in payload["reason"]
+
+    # The kill switch is on: it is released, and the freeze stays.
+    assert (
+        safety.handle_emergency_halt(argparse.Namespace(reason="halt", triggered_by="operator"))
+        == 0
+    )
+    capsys.readouterr()
+    assert safety.handle_release_kill_switch(release) == 0
+    capsys.readouterr()
+    control_state = db_session.get(RuntimeControlState, "global")
+    assert control_state is not None
+    assert control_state.kill_switch_enabled is False
+    assert freeze.is_trading_frozen() is True
+
+    status = safety._build_status_payload(deps=safety.build_dependencies(), account_id=None)
+    assert status["overall_ok"] is False
+    assert status["trading_freeze"]["trading_frozen"] is True
+    assert status["trading_freeze"]["frozen_by"] == "scheduler"
 
 
 def test_assert_gate_returns_nonzero_when_runtime_gate_is_closed(

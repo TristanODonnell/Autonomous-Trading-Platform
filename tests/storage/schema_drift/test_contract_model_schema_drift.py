@@ -68,6 +68,9 @@ from autonomous_trading_platform.contracts.runtime.strategy_config import (
 from autonomous_trading_platform.contracts.runtime.ticker_lifecycle_event import (
     TickerLifecycleEvent as TickerLifecycleEventContract,
 )
+from autonomous_trading_platform.contracts.runtime.trading_freeze import (
+    TradingFreezeState as TradingFreezeStateContract,
+)
 from autonomous_trading_platform.contracts.runtime.universe_snapshot import (
     UniverseSnapshot as UniverseSnapshotContract,
 )
@@ -142,6 +145,9 @@ from autonomous_trading_platform.storage.sor.models.strategy_governance import (
 from autonomous_trading_platform.storage.sor.models.ticker_lifecycle_event import (
     TickerLifecycleEvent as TickerLifecycleEventOrm,
 )
+from autonomous_trading_platform.storage.sor.models.trading_freeze_state import (
+    TradingFreezeStateRow,
+)
 from autonomous_trading_platform.storage.sor.models.universe_snapshots import (
     UniverseSnapshot as UniverseSnapshotOrm,
 )
@@ -165,6 +171,11 @@ from .schema_drift_helpers import (
 )
 
 SCHEMA_PAIRS: tuple[ContractOrmSchemaPair, ...] = (
+    ContractOrmSchemaPair(
+        contract=TradingFreezeStateContract,
+        orm_model=TradingFreezeStateRow,
+        expected_fields=tuple(TradingFreezeStateContract.model_fields),
+    ),
     ContractOrmSchemaPair(
         contract=CashSnapshotContract,
         orm_model=CashSnapshotOrm,

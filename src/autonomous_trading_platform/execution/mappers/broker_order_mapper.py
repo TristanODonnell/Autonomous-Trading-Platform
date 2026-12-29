@@ -17,12 +17,16 @@ from autonomous_trading_platform.contracts.common.enums import (
 )
 from autonomous_trading_platform.contracts.trading.broker_order import BrokerOrder
 from autonomous_trading_platform.contracts.trading.fill import Fill
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.storage.sor.models.broker_orders import (
     BrokerOrder as BrokerOrderRow,
 )
 from autonomous_trading_platform.storage.sor.models.fills import Fill as FillRow
 
 logger = logging.getLogger(__name__)
+
+# fills.price is NUMERIC(18, 6).
+_FILL_PRICE_QUANTUM = Decimal("0.000001")
 
 
 @dataclass(frozen=True)
@@ -220,7 +224,12 @@ class BrokerOrderMapper:
             symbol=broker_order.symbol,
             side=broker_order.side,
             quantity=delta_qty,
-            price=broker_order.avg_fill_price,
+            price=self._incremental_fill_price(
+                broker_order=broker_order,
+                current_filled_qty=current_filled_qty,
+                previous_filled_qty=previous_filled_qty,
+                previous_avg_fill_price=previous_avg_fill_price,
+            ),
             fees=None,
             liquidity=self._infer_liquidity(broker_order),
             venue="alpaca",
@@ -231,6 +240,65 @@ class BrokerOrderMapper:
             fill=fill,
             new_filled_qty=current_filled_qty,
         )
+
+    def _incremental_fill_price(
+        self,
+        *,
+        broker_order: BrokerOrder,
+        current_filled_qty: Decimal,
+        previous_filled_qty: Decimal,
+        previous_avg_fill_price: Decimal | None,
+    ) -> Decimal:
+        """The price of the shares filled since the last look.
+
+        The broker reports the order's running average, not each piece's price. The
+        piece's price is the change in filled notional over the change in filled
+        quantity: (qty x avg now - qty x avg before) / (qty now - qty before). Booking
+        the piece at the running average (as this did) moved cash by the wrong amount
+        on every fill after the first.
+
+        When the piece's own price cannot be worked out (no average on record for the
+        earlier pieces, or figures that give no positive price) the running average is
+        used and the fact is reported: the fill is still booked.
+        """
+        average = broker_order.avg_fill_price
+        if average is None:  # the caller returns before this without a price
+            raise ValueError("an incremental fill needs the order's average fill price")
+        if previous_filled_qty <= Decimal("0"):
+            return average
+
+        reason: str | None = None
+        derived: Decimal | None = None
+        if previous_avg_fill_price is None:
+            reason = "no average fill price on record for the earlier pieces"
+        else:
+            delta_qty = current_filled_qty - previous_filled_qty
+            delta_notional = current_filled_qty * Decimal(str(average)) - (
+                previous_filled_qty * Decimal(str(previous_avg_fill_price))
+            )
+            derived = (delta_notional / delta_qty).quantize(_FILL_PRICE_QUANTUM)
+            if derived <= Decimal("0"):
+                reason = "the change in filled notional is not positive"
+        if reason is None and derived is not None:
+            return derived
+
+        record_swallowed_fault(
+            logger,
+            "fill.incremental_price_not_derivable",
+            component="execution.broker_order_mapper",
+            level=logging.ERROR,
+            reason=reason,
+            broker_order_id=broker_order.broker_order_id,
+            symbol=broker_order.symbol,
+            previous_filled_qty=str(previous_filled_qty),
+            previous_avg_fill_price=(
+                str(previous_avg_fill_price) if previous_avg_fill_price is not None else None
+            ),
+            current_filled_qty=str(current_filled_qty),
+            current_avg_fill_price=str(average),
+            booked_at="running_average",
+        )
+        return average
 
     def _map_order_status(self, status: str) -> OrderStatus:
         normalized = status.lower()

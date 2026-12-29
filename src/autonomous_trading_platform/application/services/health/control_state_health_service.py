@@ -73,7 +73,7 @@ class ControlStateHealthService:
     ) -> None:
         self._session = session
         self._repo = repository or RuntimeSoakVerificationRepository(session)
-        self._freeze_service = freeze_service or TradingFreezeService()
+        self._freeze_service = freeze_service or TradingFreezeService(session=session)
 
     def check(self) -> ServiceHealthReport:
         control_state = self._repo.get_current_runtime_control_state()
@@ -158,7 +158,8 @@ class ControlStateHealthService:
         if is_frozen:
             return _critical(
                 HealthCheckName.CONTROL_FREEZE_STATE,
-                "Trading is FROZEN — mid-cycle freeze triggered by a critical failure.",
+                "Trading is FROZEN by the platform after a critical failure; no order "
+                "is sent until an operator resumes trading.",
                 metadata,
             )
         return _ok(

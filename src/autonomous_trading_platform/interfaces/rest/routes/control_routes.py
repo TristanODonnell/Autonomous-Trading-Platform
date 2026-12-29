@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.api.dependencies import (
+    get_alpaca_broker_client,
     get_request_id,
     require_operator_or_admin,
 )
@@ -12,6 +13,10 @@ from autonomous_trading_platform.application.services.runtime_control_service im
     RuntimeControlService,
 )
 from autonomous_trading_platform.db import get_request_session
+from autonomous_trading_platform.execution.clients.alpaca_broker_client import AlpacaBrokerClient
+from autonomous_trading_platform.execution.services.kill_switch_cancel_service import (
+    KillSwitchCancelService,
+)
 from autonomous_trading_platform.interfaces.rest.schemas.control_schema import (
     ControlsStateResponse,
     KillSwitchRequest,
@@ -25,6 +30,7 @@ router = APIRouter(prefix="/controls", tags=["controls"])
 
 _request_id_dependency = Depends(get_request_id)
 _session_dependency = Depends(get_request_session)
+_broker_client_dependency = Depends(get_alpaca_broker_client)
 
 
 @router.get(
@@ -48,6 +54,10 @@ def get_controls_state(
             reason=result.reason,
             updated_by=result.updated_by,
             updated_at=result.updated_at,
+            trading_frozen=result.trading_frozen,
+            freeze_reason=result.freeze_reason,
+            frozen_by=result.frozen_by,
+            frozen_at=result.frozen_at,
             strategies=[
                 StrategyControlStateResponse(
                     strategy_id=strategy.strategy_id,
@@ -74,6 +84,7 @@ def activate_kill_switch(
     request_id: str = _request_id_dependency,
     session: Session = _session_dependency,
     actor: str = Depends(require_operator_or_admin),
+    broker_client: AlpacaBrokerClient | None = _broker_client_dependency,
 ) -> SuccessEnvelope[KillSwitchResponse]:
     if not payload.reason.strip():
         raise HTTPException(
@@ -81,7 +92,16 @@ def activate_kill_switch(
             detail="Kill switch reason is required.",
         )
 
-    service = RuntimeControlService(session=session)
+    # With broker access the halt asks the broker to cancel working orders at once;
+    # without it the scheduler does so at its next tick.
+    service = RuntimeControlService(
+        session=session,
+        open_order_canceller=(
+            KillSwitchCancelService(session=session, broker_client=broker_client)
+            if broker_client is not None
+            else None
+        ),
+    )
     result = service.activate_kill_switch(
         triggered_by=actor,
         reason=payload.reason.strip(),
@@ -92,6 +112,9 @@ def activate_kill_switch(
             status="halted",
             kill_switch_active=result.kill_switch_active,
             canceled_order_count=result.canceled_order_count,
+            orders_to_cancel_count=result.orders_to_cancel_count,
+            cancel_requested_count=result.cancel_requested_count,
+            cancel_failed_count=result.cancel_failed_count,
             reason=result.reason,
             triggered_by=result.triggered_by,
             triggered_at=result.triggered_at,

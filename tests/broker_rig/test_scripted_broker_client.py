@@ -14,6 +14,7 @@ from autonomous_trading_platform.execution.clients.alpaca_broker_client import (
     BrokerOrderRejectedError,
 )
 from autonomous_trading_platform.execution.clients.scripted_broker_client import (
+    IN_SUBMIT_ANSWER,
     NEXT_TICK,
     BrokerFaultMix,
     Execution,
@@ -112,6 +113,27 @@ def test_a_cancelled_remainder_and_an_expiry_at_the_close() -> None:
     assert client.get_order_by_id(resting)["status"] == "expired"
 
 
+def test_a_piece_can_fill_before_the_broker_answers_the_submit() -> None:
+    broker = _broker()
+    client = ScriptedBrokerClient(broker)
+    broker.script_order(
+        OrderScript(
+            executions=(
+                Execution(fraction=Decimal("0.4"), anchor=IN_SUBMIT_ANSWER),
+                Execution(delay_seconds=30, fraction=Decimal(1)),
+            )
+        )
+    )
+
+    answer = client.submit_order(_order())
+
+    assert answer["status"] == "partially_filled"
+    assert answer["filled_qty"] == "40" and Decimal(answer["filled_avg_price"]) == Decimal("50")
+    assert broker.position_quantities() == {"SPY": Decimal(40)}
+    broker.advance_to(T0 + timedelta(seconds=60))
+    assert client.get_order_by_id(answer["id"])["status"] == "filled"
+
+
 def test_a_5xx_where_the_order_landed_leaves_a_live_order_and_refuses_the_copy() -> None:
     broker = _broker()
     client = ScriptedBrokerClient(broker)
@@ -152,26 +174,17 @@ def test_a_timeout_after_the_broker_took_the_order() -> None:
     assert found is not None and found["symbol"] == "SPY"
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason=(
-        "Expected-red check, now green: written on main, where the client looked orders up "
-        "on a route other than the documented one. The reliability stream moved the client "
-        "to GET /v2/orders:by_client_order_id (backlog [3.8 #2], a0ef3b549), so the lookup "
-        "now finds the order behind this switch. Marked at integration, not rewritten: the "
-        "follow-up branch (claude/mp-followup) owns turning this into a passing test."
-    ),
-)
-def test_the_documented_lookup_route_switch_hides_the_route_the_client_uses() -> None:
+def test_the_documented_lookup_route_switch_hides_the_route_the_client_used_to_ask() -> None:
+    """Since backlog [3.8 #2] the client asks the documented route, so with the switch
+    on it still finds the order; the route it asked before is the one that is gone."""
     broker = _broker(faults=BrokerFaultMix(documented_lookup_route_only=True))
     client = ScriptedBrokerClient(broker)
     client.submit_order(_order())
 
-    assert client.get_order_by_client_order_id("c-1") is None
-    documented = client.client.get(
-        "/v2/orders:by_client_order_id", params={"client_order_id": "c-1"}
-    )
-    assert documented.status_code == 200
+    found = client.get_order_by_client_order_id("c-1")
+    assert found is not None and found["client_order_id"] == "c-1"
+    undocumented = client.client.get("/v2/orders/c-1", params={"by": "client_order_id"})
+    assert undocumented.status_code == 404
 
 
 def test_a_refusal_is_the_clients_rejection_error() -> None:

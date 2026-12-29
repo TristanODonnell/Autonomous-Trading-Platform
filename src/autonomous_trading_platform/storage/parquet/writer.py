@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -24,6 +23,7 @@ from .datasets import (
     RAW_BARS_DATASET,
     ParquetDataset,
 )
+from .fragments import fragment_file_name_template
 from .metadata import (
     attach_metadata,
     build_dataset_artifact_metadata,
@@ -252,7 +252,9 @@ def write_table(
         format="parquet",
         partitioning=hive_partitioning,
         existing_data_behavior="overwrite_or_ignore" if allow_existing else "error",
-        basename_template=f"part-{uuid.uuid4().hex}-{{i}}.parquet",
+        # The name carries the write time: when a bar is in two fragments, the newer
+        # write wins in the reader and in compaction (see fragments.py).
+        basename_template=fragment_file_name_template(),
     )
 
     parquet_files = _list_parquet_files(root)

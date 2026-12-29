@@ -18,6 +18,12 @@ export interface ApiControlsState {
   updated_by: string | null
   updated_at: string
   strategies: ApiStrategyControlState[]
+  // The platform's own freeze (failed reconciliation, safety or execution error).
+  // While it is on, no order is sent until an operator resumes trading.
+  trading_frozen?: boolean
+  freeze_reason?: string | null
+  frozen_by?: string | null
+  frozen_at?: string | null
 }
 
 export async function fetchControlsState(): Promise<ApiControlsState> {

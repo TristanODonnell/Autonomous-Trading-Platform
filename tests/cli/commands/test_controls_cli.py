@@ -3,6 +3,8 @@ from __future__ import annotations
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from autonomous_trading_platform.cli.commands import controls as controls_cmd
 from autonomous_trading_platform.cli.main import build_parser
 
@@ -242,3 +244,52 @@ class TestControlsFixtureValidation:
         )()
 
         assert controls_cmd.handle_mode_set(args) == 1
+
+
+class TestClearFreeze:
+    """`atp controls clear-freeze`: the operator's reset of a trading freeze."""
+
+    def test_command_registered(self) -> None:
+        args = build_parser().parse_args(
+            ["controls", "clear-freeze", "--updated-by", "ops", "--reason", "books checked"]
+        )
+        assert args.func is controls_cmd.handle_clear_freeze
+
+    def test_needs_an_actor_and_a_reason(self) -> None:
+        args = build_parser().parse_args(["controls", "clear-freeze"])
+        assert controls_cmd.handle_clear_freeze(args) == 1
+
+    def test_clears_the_freeze_and_shows_it_in_status(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        from autonomous_trading_platform.execution.services.trading_freeze_service import (
+            TradingFreezeService,
+        )
+        from autonomous_trading_platform.storage.sor.models import Base
+
+        engine = create_engine(f"sqlite:///{tmp_path / 'controls.db'}")
+        Base.metadata.create_all(engine)
+        monkeypatch.setattr(controls_cmd, "get_session", lambda: Session(engine))
+        with Session(engine) as session:
+            TradingFreezeService(session=session).freeze_trading(
+                reason="reconciliation_failure: 503", source="scheduler"
+            )
+
+        snapshot = controls_cmd._controls_snapshot()
+        assert snapshot["trading_frozen"] is True
+        assert snapshot["freeze_reason"] == "reconciliation_failure: 503"
+        assert snapshot["frozen_by"] == "scheduler"
+
+        args = build_parser().parse_args(
+            ["controls", "clear-freeze", "--updated-by", "ops", "--reason", "books checked"]
+        )
+        assert controls_cmd.handle_clear_freeze(args) == 0
+        printed = capsys.readouterr().out
+        assert '"freeze_cleared": true' in printed
+        assert "reconciliation_failure: 503" in printed
+
+        assert controls_cmd._controls_snapshot()["trading_frozen"] is False
+        engine.dispose()

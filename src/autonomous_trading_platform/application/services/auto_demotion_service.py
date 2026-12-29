@@ -177,7 +177,7 @@ class AutoDemotionService:
             promotion_rules_repo=self._promotion_rules_repo,
             audit_log_repo=self._audit_log_repo,
         )
-        self._freeze_service = freeze_service or TradingFreezeService()
+        self._freeze_service = freeze_service or TradingFreezeService(session=session)
         self._governance_audit_service = governance_audit_service or GovernanceAuditService(
             session=session,
             repo=GovernanceAuditRepository(session),

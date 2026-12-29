@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from autonomous_trading_platform.execution.clients.scripted_broker_client import (
+    IN_SUBMIT_ANSWER,
     NEXT_TICK,
     BrokerFaultMix,
     Execution,
@@ -530,8 +531,8 @@ def finding_25_resync_with_open_fill(sabotage: Sequence[Sabotage] = ()) -> Scena
 
 def open_5xx_where_the_order_landed(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The broker answers 504 to a submit it did accept. The platform must end up
-    tracking that order (backlog [3.8 #8]: it retries blind, the broker refuses the
-    copy, and the live order is recorded REJECTED)."""
+    tracking that order (backlog [3.8 #8], fixed: it retried blind, the broker refused
+    the copy, and the live order was recorded REJECTED; now it looks the order up)."""
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_5xx_where_the_order_landed"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -543,8 +544,9 @@ def open_5xx_where_the_order_landed(sabotage: Sequence[Sabotage] = ()) -> Scenar
 
 def open_timeout_documented_lookup_route(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """A submit times out after the broker took the order, and the broker serves only
-    Alpaca's documented lookup route (backlog [3.8 #2]: the client asks a different
-    one, unverified against a real account)."""
+    Alpaca's documented lookup route (backlog [3.8 #2], fixed: the client asked a
+    different one; it now asks the documented one. Which route the real paper API
+    serves still needs the owner's key to settle)."""
     config = _config(faults=BrokerFaultMix(documented_lookup_route_only=True))
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_timeout_documented_lookup_route"
@@ -557,8 +559,8 @@ def open_timeout_documented_lookup_route(sabotage: Sequence[Sabotage] = ()) -> S
 
 def open_partial_fill_prices(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """One order fills in two pieces at two prices. The ledger must move by what the
-    broker executed (new: the second piece is booked at the order's running average
-    price, so cash drifts by the difference on every partial fill)."""
+    broker executed (fixed: the second piece was booked at the order's running average
+    price, so cash drifted by the difference on every partial fill)."""
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_partial_fill_prices"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -578,10 +580,49 @@ def open_partial_fill_prices(sabotage: Sequence[Sabotage] = ()) -> ScenarioResul
     return stage.result
 
 
+def submit_answer_already_partly_filled(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The broker's answer to the submit already says ``partially_filled``: 40% of the
+    order filled before the answer left. Those shares must be booked like any other
+    fill (replay finding 3: the tracked order started from the answer's filled quantity
+    while the submit step booked a fill only when the answer said ``filled``, so the
+    first piece was never booked and the books stayed short of the broker by it)."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "submit_answer_already_partly_filled"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            OrderScript(
+                executions=(
+                    Execution(fraction=Decimal("0.4"), anchor=IN_SUBMIT_ANSWER),
+                    Execution(delay_seconds=90, fraction=Decimal(1), price_offset_bps=Decimal(40)),
+                )
+            ),
+            symbol="SPY",
+        )
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["executions_at_broker"] = len(stage.world.broker.executions)
+    return stage.result
+
+
+def submit_answer_already_filled(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The broker's answer to the submit says ``filled``. The fill is booked once, by
+    the submit step, and reconciliation does not book it again."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "submit_answer_already_filled"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(anchor=IN_SUBMIT_ANSWER),)), symbol="SPY"
+        )
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["executions_at_broker"] = len(stage.world.broker.executions)
+    return stage.result
+
+
 def open_two_runs_fill_in_one_tick(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """One tick books late fills of the previous bar's orders and fills of its own.
-    The cash ledger must stay one chain (new: the tick writes two cash snapshots with
-    one timestamp, an update clears ``recorded_at``, and the next fill can chain from
+    The cash ledger must stay one chain (fixed: the tick writes two cash snapshots with
+    one timestamp, an update cleared ``recorded_at``, and the next fill could chain from
     the older one)."""
     plan = {
         0: {"rig_momentum": [("SPY", "buy"), ("QQQ", "buy")]},
@@ -599,9 +640,10 @@ def open_two_runs_fill_in_one_tick(sabotage: Sequence[Sabotage] = ()) -> Scenari
 
 
 def open_freeze_does_not_stop_orders(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
-    """Reconciliation fails (the broker answers 503 to an order read), the cycle calls
+    """Reconciliation fails (the broker does not answer an order read), the cycle calls
     ``freeze_trading``, and the next tick must not send orders until someone resets it
-    (new: the freeze service only prints; ``is_trading_frozen`` is always False)."""
+    (fixed: the freeze service only printed and ``is_trading_frozen`` was always False;
+    the freeze is now stored and read by the cycle's gates)."""
     plan = {
         0: {"rig_momentum": [("SPY", "buy")]},
         1: {"rig_reversion": [("QQQ", "buy")]},
@@ -627,12 +669,60 @@ def open_freeze_does_not_stop_orders(sabotage: Sequence[Sabotage] = ()) -> Scena
         stage.world.broker.on_request = None
         stage.tick(2)
         stage.result.notes["freeze_calls"] = len(stage.world.freeze_calls)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
     return stage.result
+
+
+def freeze_reset_by_the_operator(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """Trading freezes on a failed reconciliation while an order is working. Nothing is
+    sent while frozen; after the operator's reset the platform trades again and its
+    books say what the broker did in the meantime."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_reversion": [("QQQ", "buy")]},
+        2: {"rig_momentum": [("TLT", "buy")]},
+        3: {"rig_reversion": [("AAPL", "buy")]},
+    }
+    name = "freeze_reset_by_the_operator"
+    options = CheckerOptions(tick_failures_are_breaks=False)
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage, options=options) as stage:
+        # Fills while the platform is frozen (between ticks 1 and 2).
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(delay_seconds=400),)), symbol="SPY"
+        )
+        stage.tick(0)
+        failing = {"left": 1}
+
+        def fail_order_read(broker: object, request: object) -> None:
+            path = getattr(getattr(request, "url", None), "path", "")
+            if failing["left"] and path.startswith("/v2/orders/"):
+                failing["left"] -= 1
+                raise _read_failure(request)
+
+        stage.world.broker.on_request = fail_order_read
+        stage.tick(1)
+        stage.world.broker.on_request = None
+        stage.tick(2)
+        stage.result.notes["frozen_before_reset"] = bool(stage.world.freeze_calls)
+        stage.world.clear_freeze()
+        stage.tick(3)
+        stage.tick(4)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
+def _order_posts_by_tick(stage: _Stage) -> dict[int, int]:
+    posts: dict[int, int] = {}
+    for record in stage.world.broker.requests:
+        if record.method == "POST" and record.path == "/v2/orders":
+            posts[record.tick_index] = posts.get(record.tick_index, 0) + 1
+    return posts
 
 
 def open_kill_switch_between_orders(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The operator hits the kill switch while a tick is sending its orders. No order
-    may be sent after it (new: the switch is read between steps, not between orders)."""
+    may be sent after it (fixed: the switch was read between steps, not between
+    orders; it is now read again right before each order goes out)."""
     plan = {0: {"rig_momentum": [("SPY", "buy"), ("QQQ", "buy"), ("TLT", "buy")]}}
     name = "open_kill_switch_between_orders"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -657,11 +747,43 @@ def open_kill_switch_between_orders(sabotage: Sequence[Sabotage] = ()) -> Scenar
     return stage.result
 
 
+def kill_switch_during_a_submit_retry(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The broker answers 503 to a submit it did not take; while the platform is looking
+    the order up before trying again, the operator hits the kill switch. The second
+    try must not go out (found by the soak, seed 40: the controls were read before the
+    order's first try only, and the retry was sent with the switch on)."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "kill_switch_during_a_submit_retry"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(OrderScript(submit_fault="5xx_lost"), symbol="SPY")
+        state = {"posts": 0, "done": False}
+
+        def halt_during_the_lookup(broker: object, request: object) -> None:
+            if state["done"]:
+                return
+            if getattr(request, "method", "") == "POST":
+                state["posts"] += 1
+            elif state["posts"] >= 1:
+                state["done"] = True
+                stage.world.kill_switch_on("operator halt while a submit is being retried")
+
+        stage.world.broker.on_request = halt_during_the_lookup
+        stage.tick(0)
+        stage.world.broker.on_request = None
+        stage.tick(1)
+        stage.world.kill_switch_off("operator resumes")
+        stage.tick(2)
+        stage.result.notes["orders_at_broker"] = len(stage.world.broker.orders)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
 def open_kill_switch_with_an_order_working(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The operator hits the kill switch while an order is still working at the broker.
-    What the platform says about that order must be true (new: it marks its
-    ``broker_orders`` row canceled and reports a cancelled-order count, but sends no
-    cancel; the order fills anyway)."""
+    What the platform says about that order must be true (fixed: it marked its
+    ``broker_orders`` row canceled and reported a cancelled-order count, but sent no
+    cancel, and the order filled anyway. Now the halt sends the cancel and the row
+    says what the broker answered)."""
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_kill_switch_with_an_order_working"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -673,16 +795,71 @@ def open_kill_switch_with_an_order_working(sabotage: Sequence[Sabotage] = ()) ->
         stage.tick(1)
         stage.world.kill_switch_off()
         stage.tick(2)
-        stage.result.notes["cancel_requests"] = sum(
-            1 for request in stage.world.broker.requests if request.method == "DELETE"
-        )
+        _note_orders(stage)
     return stage.result
+
+
+def kill_switch_without_broker_access(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The halt comes from a process with no broker access (the API without broker
+    keys, or the platform tripping its own switch). The scheduler's next tick, itself
+    halted, must send the cancel and record the broker's answer."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "kill_switch_without_broker_access"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            # Would fill between the second and the third tick if nobody cancelled it.
+            OrderScript(executions=(Execution(delay_seconds=400),)),
+            symbol="SPY",
+        )
+        stage.tick(0)
+        stage.world.kill_switch_on("halt from a process with no broker", broker_access=False)
+        for index in (1, 2):
+            stage.tick(index)
+        stage.world.kill_switch_off()
+        stage.tick(3)
+        _note_orders(stage)
+    return stage.result
+
+
+def kill_switch_order_filled_before_the_halt_tick(
+    sabotage: Sequence[Sabotage] = (),
+) -> ScenarioResult:
+    """The halt has no broker access and the order fills before the scheduler's next
+    tick. There is nothing left to cancel: the fill must be booked while the switch is
+    still on, and the order must not be recorded as cancelled."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "kill_switch_order_filled_before_the_halt_tick"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(delay_seconds=200),)), symbol="SPY"
+        )
+        stage.tick(0)
+        stage.world.kill_switch_on(
+            "halt, the order fills before the next tick", broker_access=False
+        )
+        for index in (1, 2):
+            stage.tick(index)
+        _note_orders(stage)
+    return stage.result
+
+
+def _note_orders(stage: _Stage) -> None:
+    broker = stage.world.broker
+    stage.result.notes["cancel_requests"] = sum(
+        1 for request in broker.requests if request.method == "DELETE"
+    )
+    stage.result.notes["broker_statuses"] = sorted(order.status for order in broker.orders.values())
+    stage.result.notes["filled_at_broker"] = str(
+        sum((order.filled_quantity for order in broker.orders.values()), Decimal(0))
+    )
 
 
 def open_process_death_after_submit(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The process dies after the broker took an order and before the platform recorded
     it. After the restart the platform must find that order (it has the client order id
-    in ``order_intents``); today nothing looks, and its fill is never booked."""
+    in ``order_intents``). Fixed: nothing looked, and its fill was never booked. Now the
+    order is written down as sent-and-unanswered before it is sent, and reconciliation
+    finds it by its client order id."""
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_process_death_after_submit"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -692,11 +869,28 @@ def open_process_death_after_submit(sabotage: Sequence[Sabotage] = ()) -> Scenar
     return stage.result
 
 
+def process_death_before_submit(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The process dies after the order is written down and before it reaches the
+    broker. After the restart the platform must not treat the order as live for ever:
+    the broker does not have it, so its row is closed and the symbol trades again."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        2: {"rig_momentum": [("SPY", "buy")]},
+    }
+    name = "process_death_before_submit"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(OrderScript(submit_fault="death_before"), symbol="SPY")
+        for index in range(4):
+            stage.tick(index)
+        stage.result.notes["orders_at_broker"] = len(stage.world.broker.orders)
+    return stage.result
+
+
 def open_equity_read_failure_moves_the_peak(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The ledger has drifted ($121k against a $97k account) and one account read times
-    out. The drawdown guard must not take the ledger's number for the account's (new:
-    it falls back to the ledger for that tick and its peak, which only ratchets up,
-    keeps the $121k)."""
+    out. The drawdown guard must not take the ledger's number for the account's (fixed:
+    it fell back to the ledger for that tick and its peak, which only ratchets up,
+    kept the $121k; now that tick is skipped)."""
     config = _config(starting_cash=Decimal("97215"), ledger_cash=Decimal("121007"))
     name = "open_equity_read_failure_moves_the_peak"
     options = CheckerOptions(books=False)
@@ -714,6 +908,75 @@ def open_equity_read_failure_moves_the_peak(sabotage: Sequence[Sabotage] = ()) -
         stage.tick(1)
         stage.world.broker.on_request = None
         stage.tick(2)
+    return stage.result
+
+
+# ----------------------------------------------------------------------
+# An order whose state at the broker is not known
+# ----------------------------------------------------------------------
+
+
+def _lookups_down(switch: dict[str, bool]) -> Callable[[object, object], None]:
+    """Fail every client-order-id lookup while ``switch["on"]`` is true."""
+
+    def fail_lookup(broker: object, request: object) -> None:
+        path = getattr(getattr(request, "url", None), "path", "")
+        if switch["on"] and path == "/v2/orders:by_client_order_id":
+            raise _read_failure(request)
+
+    return fail_lookup
+
+
+def unknown_order_state_found_next_tick(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """A submit times out after the broker took the order, and the lookup that should
+    settle it fails too: the platform does not know whether the order is live. It must
+    not book it rejected, must not send it again, and must find it and book its fill
+    once the broker answers."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_momentum": [("SPY", "buy")]},
+    }
+    name = "unknown_order_state_found_next_tick"
+    options = CheckerOptions(tick_failures_are_breaks=False)
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage, options=options) as stage:
+        stage.world.broker.script_order(
+            OrderScript(submit_fault="timeout_landed", executions=(Execution(delay_seconds=60),)),
+            symbol="SPY",
+        )
+        down = {"on": True}
+        stage.world.broker.on_request = _lookups_down(down)
+        stage.tick(0)
+        down["on"] = False
+        for index in (1, 2):
+            stage.tick(index)
+        stage.world.broker.on_request = None
+        stage.result.notes["orders_at_broker"] = len(stage.world.broker.orders)
+        stage.result.notes["spy_at_broker"] = str(
+            stage.world.broker.position_quantities().get("SPY", Decimal(0))
+        )
+    return stage.result
+
+
+def unknown_order_state_never_landed(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """A submit times out before the broker took the order and the lookup fails too.
+    Once the broker answers that it has no such order, the platform closes it as
+    rejected, and the next decision on the symbol goes out as a new order."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        2: {"rig_momentum": [("SPY", "buy")]},
+    }
+    name = "unknown_order_state_never_landed"
+    options = CheckerOptions(tick_failures_are_breaks=False)
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage, options=options) as stage:
+        stage.world.broker.script_order(OrderScript(submit_fault="timeout_lost"), symbol="SPY")
+        down = {"on": True}
+        stage.world.broker.on_request = _lookups_down(down)
+        stage.tick(0)
+        down["on"] = False
+        for index in (1, 2, 3):
+            stage.tick(index)
+        stage.world.broker.on_request = None
+        stage.result.notes["orders_at_broker"] = len(stage.world.broker.orders)
     return stage.result
 
 
@@ -830,7 +1093,6 @@ SCENARIOS: dict[str, Scenario] = {
             "a 5xx on a submit the broker accepted ends with the order tracked",
             ("live_order_recorded_as_rejected", "order_sent_again_after_broker_had_it", *_BOOKS),
             open_5xx_where_the_order_landed,
-            open_defect="known: backlog [3.8 #8]",
         ),
         Scenario(
             "open_timeout_documented_lookup_route",
@@ -838,7 +1100,6 @@ SCENARIOS: dict[str, Scenario] = {
             "a timed-out submit is found again when the broker serves the documented route",
             ("live_order_recorded_as_rejected", "broker_order_unknown_to_platform", *_BOOKS),
             open_timeout_documented_lookup_route,
-            open_defect="known: backlog [3.8 #2] (needs the owner's paper key to settle)",
         ),
         Scenario(
             "open_partial_fill_prices",
@@ -846,7 +1107,6 @@ SCENARIOS: dict[str, Scenario] = {
             "a two-piece fill moves the cash ledger by what the broker executed",
             ("fill_booked_at_wrong_price", "cash_ledger_differs_from_broker"),
             open_partial_fill_prices,
-            open_defect="new",
         ),
         Scenario(
             "open_two_runs_fill_in_one_tick",
@@ -854,7 +1114,6 @@ SCENARIOS: dict[str, Scenario] = {
             "fills of two ticks' orders booked in one tick keep the cash ledger one chain",
             ("cash_ledger_does_not_sum_its_own_fills", "cash_ledger_differs_from_broker"),
             open_two_runs_fill_in_one_tick,
-            open_defect="new",
         ),
         Scenario(
             "open_freeze_does_not_stop_orders",
@@ -862,8 +1121,42 @@ SCENARIOS: dict[str, Scenario] = {
             "after a reconciliation failure freezes trading, no order goes out",
             ("order_sent_after_trading_freeze",),
             open_freeze_does_not_stop_orders,
-            open_defect="known gap (docs/backend/runtime/failure-modes.md: the freeze is a stub), "
-            "not in the backlog",
+        ),
+        Scenario(
+            "freeze_reset_by_the_operator",
+            (),
+            "after the operator resets a freeze the platform trades again and its books are right",
+            ("order_sent_after_trading_freeze", *_BOOKS, "fill_received_but_not_booked"),
+            freeze_reset_by_the_operator,
+        ),
+        Scenario(
+            "kill_switch_during_a_submit_retry",
+            (),
+            "a submit that failed is not tried again once the kill switch is on",
+            ("order_sent_with_kill_switch_on",),
+            kill_switch_during_a_submit_retry,
+        ),
+        Scenario(
+            "submit_answer_already_partly_filled",
+            (),
+            "shares filled before the broker answered the submit are booked",
+            (
+                "fill_received_but_not_booked",
+                "position_ledger_differs_from_broker",
+                "cash_ledger_differs_from_broker",
+            ),
+            submit_answer_already_partly_filled,
+        ),
+        Scenario(
+            "submit_answer_already_filled",
+            (),
+            "an order filled in the broker's answer to the submit is booked once",
+            (
+                "fill_received_but_not_booked",
+                "position_ledger_differs_from_broker",
+                "cash_ledger_differs_from_broker",
+            ),
+            submit_answer_already_filled,
         ),
         Scenario(
             "open_kill_switch_between_orders",
@@ -871,7 +1164,6 @@ SCENARIOS: dict[str, Scenario] = {
             "no order is sent after the kill switch goes on, even mid-tick",
             ("order_sent_with_kill_switch_on",),
             open_kill_switch_between_orders,
-            open_defect="new",
         ),
         Scenario(
             "open_kill_switch_with_an_order_working",
@@ -879,7 +1171,20 @@ SCENARIOS: dict[str, Scenario] = {
             "an order the kill switch reports as cancelled is cancelled at the broker",
             ("order_marked_cancelled_but_not_cancelled_at_broker",),
             open_kill_switch_with_an_order_working,
-            open_defect="new",
+        ),
+        Scenario(
+            "kill_switch_without_broker_access",
+            (),
+            "a halt made without broker access is followed by a cancel at the next tick",
+            ("order_marked_cancelled_but_not_cancelled_at_broker", *_BOOKS),
+            kill_switch_without_broker_access,
+        ),
+        Scenario(
+            "kill_switch_order_filled_before_the_halt_tick",
+            (),
+            "an order that fills before the halt reaches it is booked while trading is halted",
+            ("order_marked_cancelled_but_not_cancelled_at_broker", *_BOOKS),
+            kill_switch_order_filled_before_the_halt_tick,
         ),
         Scenario(
             "open_equity_read_failure_moves_the_peak",
@@ -887,7 +1192,6 @@ SCENARIOS: dict[str, Scenario] = {
             "one failed account read does not hand the drawdown guard the ledger's equity",
             ("drawdown_peak_above_any_real_equity",),
             open_equity_read_failure_moves_the_peak,
-            open_defect="new (the fallback Finding 21's fix left in)",
         ),
         Scenario(
             "open_process_death_after_submit",
@@ -895,7 +1199,42 @@ SCENARIOS: dict[str, Scenario] = {
             "an order the broker took just before a crash is found after the restart",
             ("broker_order_unknown_to_platform", *_BOOKS),
             open_process_death_after_submit,
-            open_defect="new (related: backlog [3.8 #3])",
+        ),
+        Scenario(
+            "process_death_before_submit",
+            (),
+            "an order written down and never sent (the process died first) is closed "
+            "after the restart and its symbol trades again",
+            (
+                "live_order_recorded_as_rejected",
+                "broker_order_unknown_to_platform",
+                "order_stacked_on_own_open_order",
+                *_BOOKS,
+            ),
+            process_death_before_submit,
+        ),
+        Scenario(
+            "unknown_order_state_found_next_tick",
+            (),
+            "an order whose submit and lookup both failed is not booked rejected, not sent "
+            "again, and is found and booked once the broker answers",
+            (
+                "live_order_recorded_as_rejected",
+                "broker_order_unknown_to_platform",
+                "order_sent_again_after_broker_had_it",
+                "order_stacked_on_own_open_order",
+                "fill_received_but_not_booked",
+                *_BOOKS,
+            ),
+            unknown_order_state_found_next_tick,
+        ),
+        Scenario(
+            "unknown_order_state_never_landed",
+            (),
+            "an order the broker never took is closed once the broker says so, and the "
+            "symbol trades again",
+            ("live_order_recorded_as_rejected", "intent_without_outcome", *_BOOKS),
+            unknown_order_state_never_landed,
         ),
     )
 }

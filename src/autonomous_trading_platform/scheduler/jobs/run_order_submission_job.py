@@ -1,6 +1,7 @@
 # autonomous_trading_platform/scheduler/jobs/run_order_submission_job.py
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from time import perf_counter
@@ -21,11 +22,16 @@ from autonomous_trading_platform.contracts.runtime.run_manifest import RunManife
 from autonomous_trading_platform.execution.errors import (
     BrokerOrderRejectedError,
     OrderNotAllowedForSubmissionError,
+    OrderStateUnknownError,
+    SubmitRetryStoppedByHaltError,
 )
 from autonomous_trading_platform.execution.policy.errors import ExecutionPolicyError
 from autonomous_trading_platform.execution.services.strategy_sleeve_ledger_service import (
     SleeveAccountingError,
     StrategySleeveLedgerService,
+)
+from autonomous_trading_platform.execution.services.trading_freeze_service import (
+    TradingFreezeService,
 )
 from autonomous_trading_platform.observability.enums import SpanTimespan
 from autonomous_trading_platform.observability.lifecycle import (
@@ -43,9 +49,14 @@ from autonomous_trading_platform.observability.metrics import (
     order_submission_latency_seconds,
     order_submission_risk_rejection_count,
 )
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.observability.tracing import start_span
+from autonomous_trading_platform.runtime.services.runtime_control_service import (
+    RuntimeControlService,
+)
 from autonomous_trading_platform.safety.errors import (
     DuplicateIdempotencyKeyError,
+    KillSwitchEnabledError,
     OrdersPerBarLimitExceededError,
     OrdersPerHourLimitExceededError,
     RepeatedOrderInBarError,
@@ -56,6 +67,9 @@ from autonomous_trading_platform.scheduler.common.trading_cycle_common import (
     TradingCycleDependencies,
 )
 from autonomous_trading_platform.storage.sor.models.order_intents import OrderIntents
+from autonomous_trading_platform.storage.sor.repositories.core.runtime_control_state_repository import (
+    RuntimeControlStateRepository,
+)
 from autonomous_trading_platform.storage.sor.services.unit_of_work import SorUnitOfWork
 
 logger = get_logger(__name__)
@@ -71,6 +85,34 @@ ORDER_SUBMISSION_JOB_METRICS = JobMetricSet(
     failures=order_submission_job_failures,
     duration=order_submission_job_duration,
 )
+
+
+def trading_halt_reason(*, session, settings) -> str | None:
+    """Why no order may go out right now, or None. Read from the database each time.
+
+    The same answer the trading cycle asks for at the start of a tick (kill switch,
+    trading disabled, paused, wrong mode, frozen), over whatever this session loaded earlier:
+    another process writes these. Controls that cannot be read block the order.
+    """
+    try:
+        repository = RuntimeControlStateRepository(session)
+        repository.reload_global_state()
+        reason = RuntimeControlService(repository).get_cycle_block_reason(
+            expected_trading_mode=settings.trading_environment.value,
+        )
+        if reason is None and TradingFreezeService(session=session).is_trading_frozen():
+            reason = "trading_frozen"
+        return reason
+    except Exception as exc:
+        record_swallowed_fault(
+            logger,
+            "order_submission_job.control_state_unreadable",
+            component="scheduler.jobs.order_submission_job",
+            level=logging.ERROR,
+            exc=exc,
+            fallback="order_blocked",
+        )
+        return "control_state_unreadable"
 
 
 def _resolve_execution_policy(intent) -> ExecutionPolicyConfig:
@@ -125,6 +167,7 @@ def run_order_submission_job(
             duplicate_rejected_count = 0
             risk_limit_rejected_count = 0
             broker_rejected_count = 0
+            halt_blocked_count = 0
             # Portfolio mode: intents come from several strategies, each with its own
             # runtime state and sleeve. Legacy mode: one strategy, manifest.strategy_id.
             portfolio_mode = manifest.strategy_id == PORTFOLIO_STRATEGY_ID
@@ -176,6 +219,9 @@ def run_order_submission_job(
                     order_intents_created = True
 
                 order_status = OrderStatus.NEW
+                # True from the moment the order is handed to the broker client: from
+                # then on a failure does not prove the broker does not have it.
+                may_be_at_broker = False
 
                 try:
                     idempotency_key = (
@@ -385,6 +431,57 @@ def run_order_submission_job(
                             submit_intent = intent
                             policy_result = None
 
+                    # ── HALT CHECK ────────────────────────────────────────────
+                    # The cycle read the operator's controls before this step. A kill
+                    # switch or pause that lands while the step is sending its orders
+                    # must stop the ones still to come, so the controls are read
+                    # again, from the database, right before each order goes out.
+                    halt_reason = trading_halt_reason(
+                        session=session, settings=trading_cycle_dependencies.settings
+                    )
+                    if halt_reason is not None:
+                        halt_blocked_count += 1
+                        _record_pre_trade_rejection(
+                            session=session,
+                            execution_context=execution_context,
+                            audit_logger=audit_logger,
+                            intent=intent,
+                            order_status=order_status,
+                            run_id=run_id,
+                            account_id=manifest.broker_account_id,
+                            now_utc=now_utc,
+                            component=component,
+                            exc=KillSwitchEnabledError(
+                                f"trading halted before this order was sent: {halt_reason}"
+                            ),
+                            event_type="ORDER_BLOCKED_BY_TRADING_HALT",
+                            log_event="order_submission_job.intent_blocked_by_trading_halt",
+                            message=(
+                                f"Order intent for {intent.symbol} not sent: trading was "
+                                f"halted mid-tick ({halt_reason})"
+                            ),
+                            extra_metadata={"halt_reason": halt_reason},
+                        )
+                        continue
+
+                    # ── WRITE AHEAD ───────────────────────────────────────────
+                    # Before the order leaves, it is on record as sent-and-unanswered
+                    # (PENDING_NEW, open, no broker id), committed. Whatever happens
+                    # next (the broker's answer, an error, the process dying with the
+                    # order already at the broker) there is a row that holds the symbol
+                    # back and that reconciliation resolves by client order id: it
+                    # adopts the order if the broker has it and closes the row if not.
+                    order_status = _record_order_about_to_be_sent(
+                        session=session,
+                        execution_context=execution_context,
+                        intent=intent,
+                        order_status=order_status,
+                        run_id=run_id,
+                        account_id=manifest.broker_account_id,
+                        now_utc=now_utc,
+                    )
+                    may_be_at_broker = True
+
                     # ── SUBMIT ────────────────────────────────────────────────
                     try:
                         signal_generated_at = _signal_generated_at(submit_intent)
@@ -413,7 +510,13 @@ def run_order_submission_job(
 
                             submit_start = perf_counter()
                             response = execution_context.order_execution_service.submit(
-                                submit_intent
+                                submit_intent,
+                                # Asked again before every further try: a submit that
+                                # failed is not sent again once trading is halted.
+                                halt_check=lambda: trading_halt_reason(
+                                    session=session,
+                                    settings=trading_cycle_dependencies.settings,
+                                ),
                             )
                             submit_duration = perf_counter() - submit_start
                             broker_acknowledged_at = datetime.now(UTC)
@@ -506,6 +609,24 @@ def run_order_submission_job(
                         },
                     )
 
+                    # The broker's answer can already carry a fill: all of the order (the
+                    # simulated broker fills synchronously) or part of it. Whatever it
+                    # carries is booked here, and the tracked order starts from exactly
+                    # what was booked, so reconciliation books the rest and nothing twice.
+                    # (It used to start from the answer's filled quantity while a fill
+                    # was booked only for a FILLED answer: a partly filled answer's
+                    # shares were never booked.)
+                    submit_fill = None
+                    if broker_order.filled_qty > Decimal("0"):
+                        submit_fill = (
+                            execution_context.broker_order_mapper.extract_incremental_fill(
+                                broker_order=broker_order,
+                                previous_filled_qty=Decimal("0"),
+                                previous_avg_fill_price=None,
+                                received_at=now_utc,
+                            ).fill
+                        )
+
                     with SorUnitOfWork(session) as uow:
                         uow.broker_orders.upsert(
                             execution_context.broker_order_mapper.to_orm_row(broker_order)
@@ -518,45 +639,34 @@ def run_order_submission_job(
                             strategy_id=submit_intent.strategy_id,
                             account_id=manifest.broker_account_id,
                             now_utc=now_utc,
+                            booked_filled_qty=(
+                                submit_fill.quantity if submit_fill is not None else Decimal("0")
+                            ),
                         )
-                        # Simulated broker fills synchronously — broker_order arrives
-                        # already FILLED, so the reconciliation job (which only picks up
-                        # PENDING_NEW/SUBMITTED orders) never runs. Persist the fill here.
-                        if broker_order.status == OrderStatus.FILLED:
-                            fill_result = (
-                                execution_context.broker_order_mapper.extract_incremental_fill(
-                                    broker_order=broker_order,
-                                    previous_filled_qty=Decimal("0"),
-                                    previous_avg_fill_price=None,
-                                    received_at=now_utc,
-                                )
+                        if submit_fill is not None:
+                            uow.fills.upsert(
+                                execution_context.broker_order_mapper.to_fill_orm_row(submit_fill)
                             )
-                            if fill_result.fill is not None:
-                                uow.fills.upsert(
-                                    execution_context.broker_order_mapper.to_fill_orm_row(
-                                        fill_result.fill
-                                    )
+                            try:
+                                execution_context.post_fill_accounting_service.apply_fill(
+                                    uow=uow,
+                                    fill=submit_fill,
+                                    now_utc=now_utc,
                                 )
-                                try:
-                                    execution_context.post_fill_accounting_service.apply_fill(
-                                        uow=uow,
-                                        fill=fill_result.fill,
-                                        now_utc=now_utc,
-                                    )
-                                except Exception as _fill_acc_exc:
-                                    logger.warning(
-                                        "post_fill_accounting.failed",
-                                        extra={
-                                            "fill_id": fill_result.fill.fill_id,
-                                            "error": str(_fill_acc_exc),
-                                        },
-                                    )
-                                if portfolio_mode:
-                                    apply_fill_to_sleeve(
-                                        uow=uow,
-                                        fill=fill_result.fill,
-                                        strategy_id=submit_intent.strategy_id,
-                                    )
+                            except Exception as _fill_acc_exc:
+                                logger.warning(
+                                    "post_fill_accounting.failed",
+                                    extra={
+                                        "fill_id": submit_fill.fill_id,
+                                        "error": str(_fill_acc_exc),
+                                    },
+                                )
+                            if portfolio_mode:
+                                apply_fill_to_sleeve(
+                                    uow=uow,
+                                    fill=submit_fill,
+                                    strategy_id=submit_intent.strategy_id,
+                                )
 
                     if policy_result is not None and policy_config.record_fill_quality:
                         try:
@@ -578,6 +688,43 @@ def run_order_submission_job(
                                     "error": str(analytics_exc),
                                 },
                             )
+
+                except SubmitRetryStoppedByHaltError as exc:
+                    # The submit failed and trading was halted before the next try, so
+                    # the next try was not sent. The row written before the send stays
+                    # (unanswered, holding the symbol): reconciliation asks the broker
+                    # once more and adopts the order or closes the row. The intents
+                    # still to come are stopped by the halt check above.
+                    halt_blocked_count += 1
+                    _report_retry_stopped_by_halt(
+                        session=session,
+                        audit_logger=audit_logger,
+                        intent=intent,
+                        run_id=run_id,
+                        component=component,
+                        exc=exc,
+                    )
+                    continue
+
+                except OrderStateUnknownError as exc:
+                    # The submit may have reached the broker and the lookup failed too:
+                    # the order may be live. Booking it REJECTED (as this did) left a
+                    # live order nobody tracked. Keep it as unconfirmed: open, so its
+                    # symbol takes no new order, and found again by reconciliation.
+                    # The tick still fails: the broker is not answering.
+                    _record_unconfirmed_order(
+                        session=session,
+                        execution_context=execution_context,
+                        audit_logger=audit_logger,
+                        intent=intent,
+                        order_status=order_status,
+                        run_id=run_id,
+                        account_id=manifest.broker_account_id,
+                        now_utc=now_utc,
+                        component=component,
+                        exc=exc,
+                    )
+                    raise
 
                 except TransientInfrastructureError:
                     raise
@@ -626,6 +773,22 @@ def run_order_submission_job(
                             },
                         )
 
+                    if may_be_at_broker:
+                        # The order was handed to the broker client before this
+                        # failed (the broker may have accepted it and the bookkeeping
+                        # after it broke). Booking REJECTED here recorded a live order
+                        # as dead. Its row stays as it is (unanswered, or already
+                        # SUBMITTED) and reconciliation settles it with the broker.
+                        _report_failure_after_send(
+                            session=session,
+                            audit_logger=audit_logger,
+                            intent=intent,
+                            run_id=run_id,
+                            component=component,
+                            exc=exc,
+                        )
+                        raise
+
                     execution_context.order_state_machine_service.apply_event(
                         order_id=intent.intent_id,
                         current_status=order_status,
@@ -663,6 +826,7 @@ def run_order_submission_job(
             job_span.set_attribute(
                 "ratp.order_submission.duplicate_rejected_count", duplicate_rejected_count
             )
+            job_span.set_attribute("ratp.order_submission.halt_blocked_count", halt_blocked_count)
             for summary_event, rejected in (
                 ("order_submission_job.intents_rejected_as_duplicate", duplicate_rejected_count),
                 ("order_submission_job.intents_rejected_by_throttle", throttle_rejected_count),
@@ -671,6 +835,7 @@ def run_order_submission_job(
                     risk_limit_rejected_count,
                 ),
                 ("order_submission_job.intents_rejected_by_broker", broker_rejected_count),
+                ("order_submission_job.intents_blocked_by_trading_halt", halt_blocked_count),
             ):
                 if rejected:
                     logger.warning(
@@ -786,6 +951,224 @@ def _note_submitted_order(safety_context, intent) -> None:
         logger.exception(
             "order_submission_job.submitted_order_not_noted",
             extra={"intent_id": str(intent.intent_id), "symbol": intent.symbol},
+        )
+
+
+def _record_order_about_to_be_sent(
+    *,
+    session,
+    execution_context,
+    intent,
+    order_status: OrderStatus,
+    run_id: UUID,
+    account_id: str,
+    now_utc: datetime,
+) -> OrderStatus:
+    """Write the order down as sent-and-unanswered before it is sent; return its status.
+
+    Not best effort: if this row cannot be committed the order is not sent (the error
+    goes up and the caller books the intent as failed, with nothing at the broker).
+    """
+    if order_status == OrderStatus.NEW:
+        order_status = execution_context.order_state_machine_service.apply_event(
+            order_id=intent.intent_id,
+            current_status=order_status,
+            event=OrderEvent.PENDING_SUBMIT,
+            event_timestamp=now_utc,
+            run_id=str(run_id),
+            metadata={
+                "symbol": intent.symbol,
+                "strategy_id": intent.strategy_id,
+                "client_order_id": intent.client_order_id,
+            },
+        )
+    with SorUnitOfWork(session) as uow:
+        execution_context.order_runtime_state_service.record_unconfirmed_order(
+            uow=uow,
+            intent=intent,
+            run_id=run_id,
+            strategy_id=intent.strategy_id,
+            account_id=account_id,
+            now_utc=now_utc,
+        )
+    return order_status
+
+
+def _report_retry_stopped_by_halt(
+    *,
+    session,
+    audit_logger,
+    intent,
+    run_id: UUID,
+    component: str,
+    exc: SubmitRetryStoppedByHaltError,
+) -> None:
+    """Record that an order's further tries were stopped by a trading halt. Best effort:
+    the order's own row was committed before the first try."""
+    logger.warning(
+        "order_submission_job.intent_blocked_by_trading_halt",
+        extra={
+            "run_id": str(run_id),
+            "intent_id": str(intent.intent_id),
+            "client_order_id": intent.client_order_id,
+            "symbol": intent.symbol,
+            "strategy_id": intent.strategy_id,
+            "halt_reason": exc.halt_reason,
+            "attempts_sent": exc.attempts_sent,
+            "action": "retry_not_sent_left_for_reconciliation",
+        },
+    )
+    try:
+        if hasattr(audit_logger, "record_event"):
+            audit_logger.record_event(
+                run_id=str(run_id),
+                event_type="ORDER_BLOCKED_BY_TRADING_HALT",
+                component=component,
+                message=(
+                    f"Order for {intent.symbol} not tried again: trading was halted "
+                    f"({exc.halt_reason}) after a failed submit"
+                ),
+                metadata={
+                    "intent_id": str(intent.intent_id),
+                    "client_order_id": intent.client_order_id,
+                    "symbol": intent.symbol,
+                    "strategy_id": intent.strategy_id,
+                    "side": intent.side.value,
+                    "halt_reason": exc.halt_reason,
+                    "attempts_sent": exc.attempts_sent,
+                    "retry_not_sent": True,
+                    "order_state": "unconfirmed until reconciliation asks the broker",
+                    "severity": "warning",
+                },
+            )
+            with SorUnitOfWork(session):
+                pass
+    except Exception:
+        session.rollback()
+        logger.exception(
+            "order_submission_job.retry_stopped_by_halt_not_audited",
+            extra={"run_id": str(run_id), "intent_id": str(intent.intent_id)},
+        )
+
+
+def _report_failure_after_send(
+    *, session, audit_logger, intent, run_id: UUID, component: str, exc: Exception
+) -> None:
+    """Say loudly that an order may be live and its bookkeeping failed. Best effort:
+    the row that lets reconciliation find the order was committed before the send."""
+    logger.error(
+        "order_submission_job.failure_after_order_was_sent",
+        extra={
+            "run_id": str(run_id),
+            "intent_id": str(intent.intent_id),
+            "client_order_id": intent.client_order_id,
+            "symbol": intent.symbol,
+            "strategy_id": intent.strategy_id,
+            "error": str(exc),
+            "action": "left_for_reconciliation",
+        },
+    )
+    try:
+        session.rollback()
+        if hasattr(audit_logger, "record_event"):
+            audit_logger.record_event(
+                run_id=str(run_id),
+                event_type="ORDER_STATE_UNKNOWN",
+                component=component,
+                message=(
+                    f"Order for {intent.symbol} may be live at the broker: recording it "
+                    "failed after it was sent; left for reconciliation"
+                ),
+                metadata={
+                    "intent_id": str(intent.intent_id),
+                    "client_order_id": intent.client_order_id,
+                    "symbol": intent.symbol,
+                    "strategy_id": intent.strategy_id,
+                    "side": intent.side.value,
+                    "error": str(exc),
+                    "severity": "critical",
+                },
+            )
+            with SorUnitOfWork(session):
+                pass
+    except Exception:
+        logger.exception(
+            "order_submission_job.failure_after_send_not_audited",
+            extra={"run_id": str(run_id), "intent_id": str(intent.intent_id)},
+        )
+
+
+def _record_unconfirmed_order(
+    *,
+    session,
+    execution_context,
+    audit_logger,
+    intent,
+    order_status: OrderStatus,
+    run_id: UUID,
+    account_id: str,
+    now_utc: datetime,
+    component: str,
+    exc: Exception,
+) -> None:
+    """Book an order whose state at the broker is unknown: PENDING_NEW, open, no broker
+    id. Not best effort: if this cannot be written the error goes up with the original
+    as its cause, because an order that may be live must not go unrecorded quietly."""
+    logger.error(
+        "order_submission_job.order_state_unknown",
+        extra={
+            "run_id": str(run_id),
+            "intent_id": str(intent.intent_id),
+            "client_order_id": intent.client_order_id,
+            "symbol": intent.symbol,
+            "strategy_id": intent.strategy_id,
+            "side": intent.side.value,
+            "bar_timestamp": intent.bar_timestamp.isoformat(),
+            "error": str(exc),
+            "action": "kept_unconfirmed_until_the_broker_answers",
+        },
+    )
+    if order_status == OrderStatus.NEW:
+        execution_context.order_state_machine_service.apply_event(
+            order_id=intent.intent_id,
+            current_status=order_status,
+            event=OrderEvent.PENDING_SUBMIT,
+            event_timestamp=now_utc,
+            run_id=str(run_id),
+            metadata={
+                "symbol": intent.symbol,
+                "strategy_id": intent.strategy_id,
+                "client_order_id": intent.client_order_id,
+                "error": str(exc),
+            },
+        )
+    with SorUnitOfWork(session) as uow:
+        execution_context.order_runtime_state_service.record_unconfirmed_order(
+            uow=uow,
+            intent=intent,
+            run_id=run_id,
+            strategy_id=intent.strategy_id,
+            account_id=account_id,
+            now_utc=now_utc,
+        )
+    if hasattr(audit_logger, "record_event"):
+        audit_logger.record_event(
+            run_id=str(run_id),
+            event_type="ORDER_STATE_UNKNOWN",
+            component=component,
+            message=(
+                f"Order for {intent.symbol} may be live at the broker: submit and lookup "
+                "both failed; kept unconfirmed"
+            ),
+            metadata={
+                "intent_id": str(intent.intent_id),
+                "client_order_id": intent.client_order_id,
+                "symbol": intent.symbol,
+                "strategy_id": intent.strategy_id,
+                "side": intent.side.value,
+                "error": str(exc),
+                "severity": "critical",
+            },
         )
 
 
