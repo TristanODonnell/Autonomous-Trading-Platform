@@ -44,21 +44,6 @@ def _red_ticks(report: LedgerReplayReport) -> list:
     return [r.at for r in report.tick_rows if r.verdict is UNEXPLAINED]
 
 
-def _one_fill_per_run(recorded, tick) -> None:
-    """Leave ``tick`` applying at most one fill per submitting run.
-
-    A fill carried over from an earlier tick lands in a tick that also fills its
-    own orders at submit (the simulated broker does that; Alpaca does not). Two
-    fills of one run applied after a fill of another run is exactly the ledger
-    defect of ``test_fills_of_two_runs_in_one_tick``; these scenarios are about
-    something else, so the tick's own fills beyond the first are applied one
-    tick later, which is also what polling a real broker would do.
-    """
-    own = [f for f in recorded.fills_at(tick) if f.timestamp == tick]
-    for fill in own[1:]:
-        recorded.make_fill_late(fill.fill_id)
-
-
 def test_clean_history_has_no_differences(recorded, replay) -> None:
     report = replay(recorded)
 
@@ -149,7 +134,7 @@ def test_resync_that_holds_back_a_pending_fill_is_explained(recorded, replay) ->
     )
     recorded.hold_back_in_resync(fill.fill_id, resync_at=resync_at)
     first_tick_next_day = recorded.history.first_tick_of(LAST_DAY)
-    _one_fill_per_run(recorded, first_tick_next_day)
+    recorded.one_fill_per_run(first_tick_next_day)
 
     report = replay(recorded)
 
@@ -180,7 +165,7 @@ def test_resync_that_counts_a_pending_fill_twice(recorded, replay) -> None:
         executed_at=last_tick + timedelta(seconds=45),
         applied_at=first_tick_next_day,
     )
-    _one_fill_per_run(recorded, first_tick_next_day)
+    recorded.one_fill_per_run(first_tick_next_day)
 
     report = replay(recorded)
 

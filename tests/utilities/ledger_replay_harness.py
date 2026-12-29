@@ -295,6 +295,9 @@ class GeneratedHistory:
 
 def seed_two_strategy_platform(session: Session, monkeypatch: Any) -> None:
     seed_platform_state(session, monkeypatch)
+    # Orders must reach the (simulated) broker: outside pytest nothing else turns the
+    # default shadow mode off.
+    monkeypatch.setenv("SHADOW_MODE_ENABLED", "false")
     OperatorSettingsRepository(session).update_current(
         {
             "portfolio_mode_enabled": True,
@@ -760,6 +763,20 @@ class RecordedHistory:
                 return row
         raise LookupError(f"no fill at {tick} with side={side} qty>={min_qty}")
 
+    def one_fill_per_run(self, tick: datetime) -> None:
+        """Leave ``tick`` applying at most one fill per submitting run.
+
+        A fill carried over from an earlier tick lands in a tick that also fills its
+        own orders at submit (the simulated broker does that; Alpaca does not). Two
+        fills of one run applied after a fill of another run is the ledger defect of
+        the ``two_runs_one_tick`` scenario; the scenarios that call this are about
+        something else, so the tick's own fills beyond the first are applied one tick
+        later, which is also what polling a real broker would do.
+        """
+        own = [f for f in self.fills_at(tick) if _aware(f.timestamp) == tick]
+        for fill in own[1:]:
+            self.make_fill_late(fill.fill_id)
+
     def tick_after(self, tick: datetime) -> datetime:
         return min(t for t in self.history.ticks if t > tick)
 
@@ -1065,3 +1082,125 @@ class RecordedHistory:
         return next(
             (Decimal(i.quantity) for i in snapshot.positions if i.symbol == symbol), Decimal("0")
         )
+
+
+# ---------------------------------------------------------------------------
+# Named scenarios (used by the Postgres proof run)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ScenarioExpectation:
+    """What the replay must say about a scenario."""
+
+    passes: bool
+    # The first tick with an unexplained difference, and the classes named in the run.
+    first_red_tick: datetime | None = None
+    causes: frozenset[str] = frozenset()
+    describes: str = ""
+
+
+def apply_scenario(recorded: RecordedHistory, name: str) -> ScenarioExpectation:
+    """Rewrite ``recorded`` into the named scenario. Needs three sessions with the hand
+    resync after the second (``resync_night``); the session after it is ``next_day``."""
+    history = recorded.history
+    first_day, resync_night, next_day = history.session_days[:3]
+    last_tick = history.last_tick_of(resync_night)
+    next_open = history.first_tick_of(next_day)
+
+    if name == "clean":
+        return ScenarioExpectation(passes=True, describes="the history as recorded")
+
+    if name == "late_fill":
+        tick = recorded.ticks_with_fills(first_day)[3]
+        recorded.make_fill_late(recorded.pick_fill(tick, side=Side.BUY).fill_id)
+        return ScenarioExpectation(
+            passes=True, describes="a fill the broker made after the poll, applied a tick later"
+        )
+
+    if name == "missed_fill":
+        day_ticks = recorded.ticks_with_fills(resync_night)
+        tick = day_ticks[len(day_ticks) // 2]
+        recorded.drop_fill(recorded.pick_fill(tick, side=Side.SELL).fill_id)
+        return ScenarioExpectation(
+            passes=False,
+            first_red_tick=recorded.tick_after(tick),
+            causes=frozenset({"missed_fill"}),
+            describes="Finding 21: the broker filled an order, no tick applied the fill",
+        )
+
+    if name == "partial_fill_applied_as_full":
+        tick = recorded.ticks_with_fills(first_day)[5]
+        fill = recorded.pick_fill(tick, min_qty=4)
+        recorded.split_into_partial_fills(
+            fill.fill_id, first_qty=1, rest_delay=timedelta(minutes=7)
+        )
+        return ScenarioExpectation(
+            passes=False,
+            first_red_tick=tick,
+            causes=frozenset({"over_applied_fill"}),
+            describes="Finding 23: the whole order booked while the broker had filled part",
+        )
+
+    if name == "fill_the_ledger_refused":
+        tick = recorded.ticks_with_fills(next_day)[2]
+        symbol = PARITY_SYMBOLS[0]
+        held = recorded.ledger_quantity(symbol, at=tick)
+        recorded.add_oversell(
+            tick=tick, symbol=symbol, quantity=int(held) + 5, price=Decimal("101.25")
+        )
+        return ScenarioExpectation(
+            passes=False,
+            first_red_tick=tick,
+            causes=frozenset({"fill_not_booked"}),
+            describes="Finding 23 on Box A: a second sell filled, the ledger could not book it",
+        )
+
+    if name in ("resync_holds_back_pending_fill", "resync_counts_pending_fill_twice"):
+        fill = recorded.pick_fill(recorded.ticks_with_fills(resync_night)[-1], side=Side.BUY)
+        resync_at = next(at for at in history.resync_at if last_tick < at < next_open)
+        recorded.make_fill_late(
+            fill.fill_id, executed_at=last_tick + timedelta(seconds=45), applied_at=next_open
+        )
+        if name == "resync_holds_back_pending_fill":
+            recorded.hold_back_in_resync(fill.fill_id, resync_at=resync_at)
+            recorded.one_fill_per_run(next_open)
+            return ScenarioExpectation(
+                passes=True,
+                describes="the fixed resync: books written net of the fill still to apply",
+            )
+        recorded.one_fill_per_run(next_open)
+        return ScenarioExpectation(
+            passes=False,
+            first_red_tick=next_open,
+            causes=frozenset({"resync_double_count"}),
+            describes="Finding 25: resync copied the broker, the next tick applied the fill again",
+        )
+
+    if name == "two_runs_one_tick":
+        tick = next(
+            t
+            for t in recorded.ticks_with_fills(first_day)
+            if len(recorded.fills_at(recorded.tick_after(t))) >= 2
+        )
+        recorded.make_fill_late(recorded.pick_fill(tick).fill_id)
+        return ScenarioExpectation(
+            passes=False,
+            first_red_tick=recorded.tick_after(tick),
+            causes=frozenset({"ledger_drops_fill"}),
+            describes="new: a tick applying fills of two runs drops the later ones from cash",
+        )
+
+    raise KeyError(name)
+
+
+SCENARIOS: tuple[str, ...] = (
+    "clean",
+    "late_fill",
+    "resync_holds_back_pending_fill",
+    "missed_fill",
+    "partial_fill_applied_as_full",
+    "fill_the_ledger_refused",
+    "resync_counts_pending_fill_twice",
+    "two_runs_one_tick",
+)
