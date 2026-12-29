@@ -1,7 +1,7 @@
 """add runtime_gate_state table
 
 Revision ID: dd88ee99ff11
-Revises: cc77dd88ee99
+Revises: ee21ff32aa43
 Create Date: 2026-12-29 00:00:00.000000
 
 Adds the runtime_gate_state singleton table so the live-trading runtime arm
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "dd88ee99ff11"
-down_revision = "cc77dd88ee99"
+down_revision = "ee21ff32aa43"
 branch_labels = None
 depends_on = None
 
