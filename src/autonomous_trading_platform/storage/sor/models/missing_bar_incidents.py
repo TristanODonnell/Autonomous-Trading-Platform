@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import String
+from sqlalchemy import ForeignKeyConstraint, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from autonomous_trading_platform.contracts.common.types import UTCDateTime
@@ -11,6 +11,28 @@ from .helpers.sa_types import UTCDateTimeType
 
 class MissingBarIncidents(Base):
     __tablename__ = "missing_bar_incidents"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["dataset_version"],
+            ["dataset_versions.dataset_version_id"],
+            name="fk_missing_bar_incidents_dataset_version",
+        ),
+        ForeignKeyConstraint(
+            ["ingestion_run_id"],
+            ["ingestion_runs.ingestion_run_id"],
+            name="fk_missing_bar_incidents_ingestion_run_id",
+        ),
+        Index(
+            "ix_missing_bar_incidents_dataset_symbol_timestamp",
+            "dataset_version",
+            "symbol",
+            "bar_timestamp",
+        ),
+        Index("ix_missing_bar_incidents_dataset_version", "dataset_version"),
+        Index("ix_missing_bar_incidents_ingestion_run_id", "ingestion_run_id"),
+        Index("ix_missing_bar_incidents_resolved_flag", "resolved_flag"),
+    )
 
     incident_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)

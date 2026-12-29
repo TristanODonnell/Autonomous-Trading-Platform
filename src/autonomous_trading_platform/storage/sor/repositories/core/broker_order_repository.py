@@ -5,7 +5,10 @@ from sqlalchemy import desc, select
 
 from autonomous_trading_platform.contracts.common.enums import OrderStatus
 from autonomous_trading_platform.storage.sor.models.broker_orders import BrokerOrder
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 OPEN_STATUSES = {
     OrderStatus.NEW,
@@ -94,9 +97,7 @@ class BrokerOrderRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        # Update fields (explicit updates recommended)
-        for column in BrokerOrder.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

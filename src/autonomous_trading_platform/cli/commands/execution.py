@@ -13,6 +13,7 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import desc, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.cli.formatters import print_header, print_json
@@ -532,9 +533,12 @@ def _model_to_dict(obj) -> dict:
     if obj is None:
         return {}
 
+    # Keyed by database column name, read by attribute key: the two differ for the
+    # `metadata` column of fills and order intents (attribute `meta`).
     data: dict[str, object] = {}
-    for column in obj.__table__.columns:
-        data[column.name] = _serialize_value(getattr(obj, column.name))
+    for attr in sa_inspect(type(obj)).column_attrs:
+        (column,) = attr.columns
+        data[column.name] = _serialize_value(getattr(obj, attr.key))
     return data
 
 

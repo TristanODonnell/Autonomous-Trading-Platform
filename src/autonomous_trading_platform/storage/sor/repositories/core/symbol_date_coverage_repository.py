@@ -7,7 +7,10 @@ from sqlalchemy import func, select
 from autonomous_trading_platform.storage.sor.models.symbol_date_coverage import (
     SymbolDateCoverage,
 )
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class SymbolDateCoverageRepository(BaseRepository):
@@ -28,8 +31,7 @@ class SymbolDateCoverageRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in SymbolDateCoverage.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

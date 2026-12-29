@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import String
+from sqlalchemy import Index, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
@@ -13,6 +13,12 @@ from .helpers.sa_types import UTCDateTimeType
 
 class AuditLogRow(Base):
     __tablename__ = "audit_logs"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_audit_logs_event_timestamp", "event_timestamp"),
+        Index("ix_audit_logs_event_type", "event_type"),
+        Index("ix_audit_logs_run_id", "run_id"),
+    )
 
     event_id: Mapped[str] = mapped_column(String, primary_key=True)
     run_id: Mapped[str | None] = mapped_column(String, nullable=True)

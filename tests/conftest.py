@@ -35,7 +35,7 @@ _engine = create_engine(
     poolclass=StaticPool,
 )
 
-from autonomous_trading_platform.db import get_session  # noqa: E402
+from autonomous_trading_platform.db import get_request_session  # noqa: E402
 from tests.utilities.corporate_action_ingestion_cycle_fixture import (  # noqa: E402
     SeededCorporateActionIngestionCycleFixture,
     seed_corporate_action_ingestion_cycle_fixture,
@@ -144,7 +144,7 @@ def client(db_session: Session) -> TestClient:
     def override_get_session():
         yield db_session
 
-    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_request_session] = override_get_session
 
     return TestClient(app, raise_server_exceptions=True)
 

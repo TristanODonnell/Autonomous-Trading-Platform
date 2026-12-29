@@ -12,7 +12,7 @@ from autonomous_trading_platform.api.dependencies import (
 )
 from autonomous_trading_platform.api.envelope import SuccessEnvelope, success_response
 from autonomous_trading_platform.application.services.audit_log_service import AuditLogService
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session
 from autonomous_trading_platform.interfaces.rest.schemas.audit_log_schema import (
     AuditLogEventResponse,
     AuditLogListResponse,
@@ -22,7 +22,7 @@ from autonomous_trading_platform.interfaces.rest.schemas.audit_log_schema import
 router = APIRouter(prefix="/audit-log", tags=["audit-log"])
 
 _request_id_dependency = Depends(get_request_id)
-_session_dependency = Depends(get_session)
+_session_dependency = Depends(get_request_session)
 
 
 @router.get(
@@ -38,7 +38,7 @@ def get_audit_log(
     from_date: Annotated[datetime | None, Query()] = None,
     to_date: Annotated[datetime | None, Query()] = None,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[AuditLogListResponse]:
     service = AuditLogService(session=session)

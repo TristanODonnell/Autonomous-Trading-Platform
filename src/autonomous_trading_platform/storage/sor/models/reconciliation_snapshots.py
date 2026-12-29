@@ -3,7 +3,7 @@ from __future__ import annotations
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy import String
+from sqlalchemy import Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from autonomous_trading_platform.contracts.common.types import UTCDateTime
@@ -16,6 +16,13 @@ class ReconciliationSnapshot(Base):
     """One row per check per reconciliation run. Append-only — no upsert."""
 
     __tablename__ = "reconciliation_snapshots"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_reconciliation_snapshots_check_type", "check_type"),
+        Index("ix_reconciliation_snapshots_reconciled_at", "reconciled_at"),
+        Index("ix_reconciliation_snapshots_run_id", "run_id"),
+        Index("ix_reconciliation_snapshots_status", "status"),
+    )
 
     snapshot_id: Mapped[UUID] = mapped_column(UUID_PK, primary_key=True, default=uuid_pk_default)
 

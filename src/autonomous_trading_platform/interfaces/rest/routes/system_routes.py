@@ -22,7 +22,7 @@ from autonomous_trading_platform.config.settings import Settings
 from autonomous_trading_platform.contracts.runtime.detailed_health import (
     DetailedSystemHealthReport,
 )
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session
 from autonomous_trading_platform.interfaces.rest.schemas.system_schemas import (
     SystemHealthResponse,
     TradingModeUpdateRequest,
@@ -31,7 +31,7 @@ from autonomous_trading_platform.interfaces.rest.schemas.system_schemas import (
 
 router = APIRouter(prefix="/system", tags=["system"])
 _request_id_dependency = Depends(get_request_id)
-_session_dependency = Depends(get_session)
+_session_dependency = Depends(get_request_session)
 
 
 @router.get("/health", response_model=SuccessEnvelope[SystemHealthResponse])

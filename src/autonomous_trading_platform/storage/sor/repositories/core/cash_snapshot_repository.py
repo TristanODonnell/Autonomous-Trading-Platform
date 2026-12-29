@@ -5,7 +5,10 @@ from sqlalchemy import asc, case, desc, func, select
 
 from autonomous_trading_platform.contracts.common.enums import OrderSource
 from autonomous_trading_platform.storage.sor.models.cash_snapshots import CashSnapshot
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class CashSnapshotRepository(BaseRepository):
@@ -112,9 +115,7 @@ class CashSnapshotRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        # Update fields (explicit updates recommended)
-        for column in CashSnapshot.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

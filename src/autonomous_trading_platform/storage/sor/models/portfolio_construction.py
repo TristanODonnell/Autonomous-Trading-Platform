@@ -36,7 +36,7 @@ class PortfolioConstructionRunRow(Base):
     __tablename__ = "portfolio_construction_runs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    run_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
     batch_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     bar_timestamp: Mapped[UTCDateTime] = mapped_column(UTCDateTimeType(), nullable=False)
     constructed_at: Mapped[UTCDateTime] = mapped_column(UTCDateTimeType(), nullable=False)
