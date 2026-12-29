@@ -14,7 +14,8 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.contracts.common.enums import OrderSource, Side
@@ -255,6 +256,19 @@ def test_no_order_is_sent_while_a_saved_fill_is_not_in_the_books(session, servic
     service.apply_waiting(session=session, now_utc=_T0)
 
     assert trading_halt_reason(session=session, settings=_SETTINGS) is None
+
+
+def test_without_the_unapplied_fills_table_every_order_is_blocked(session, service) -> None:
+    """The new code on a database the migration has not reached: nothing can say that
+    no fill is waiting, so no order goes out and the tick's own pass fails."""
+    RuntimeControlStateRepository(session).get_or_create_global_state()
+    session.commit()
+    session.execute(text("DROP TABLE unapplied_fills"))
+    session.commit()
+
+    assert trading_halt_reason(session=session, settings=_SETTINGS) == "control_state_unreadable"
+    with pytest.raises(OperationalError):
+        service.apply_waiting(session=session, now_utc=_T0)
 
 
 def _sleeve_shares(session: Session, strategy_id: str) -> Decimal:
