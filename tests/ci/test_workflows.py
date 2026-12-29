@@ -213,3 +213,11 @@ def test_ci_runs_alembic_check_after_migrating() -> None:
     # Whether the step is enforced yet is the workflow's business (see its comment); that it
     # points at the migrated database is not.
     assert "DATABASE_URL" in steps[check]["env"]
+
+
+def test_ci_checks_the_layer_rules() -> None:
+    job = _ci_job("layers")
+    commands = _run_commands(job)
+
+    assert any(command.strip() == "lint-imports" for command in commands)
+    assert any("-c requirements-dev.txt" in command for command in commands)

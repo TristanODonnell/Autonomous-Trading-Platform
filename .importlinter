@@ -1,0 +1,277 @@
+# Import rules for the layered architecture (docs/architecture/layering.md, CLAUDE.md:
+# "Always flow inward: interfaces -> application -> domain -> storage -> contracts").
+#
+# Run:  lint-imports            (from the repository root, with the package installed
+#                                or PYTHONPATH=src; import-linter is in requirements-dev.txt)
+#
+# Every contract passes today. Where the code already breaks a rule, the existing imports
+# are listed under ignored_imports, one line per import. Those lists only shrink:
+#   - fix an import, and lint-imports fails until its line is removed (an ignore that
+#     matches nothing is an error), so the list cannot go stale;
+#   - a NEW import that breaks a rule fails lint-imports. Fix the import; do not add a line.
+#     tests/ci/test_import_contracts.py holds the size of each list as a ceiling, so a
+#     line added here fails the test suite as well.
+#
+# The rules check direct imports (allow_indirect_imports = true): what a module itself
+# imports, including imports inside functions and under TYPE_CHECKING.
+
+[importlinter]
+root_package = autonomous_trading_platform
+
+# contracts/ holds the data shapes every other layer shares. It may use common/ and nothing
+# else of ours: no storage, no services, no domain packages.
+[importlinter:contract:contracts-are-the-bottom]
+name = contracts/ imports no other layer
+type = forbidden
+allow_indirect_imports = true
+source_modules =
+    autonomous_trading_platform.contracts
+forbidden_modules =
+    autonomous_trading_platform.accounting
+    autonomous_trading_platform.api
+    autonomous_trading_platform.application
+    autonomous_trading_platform.backtesting
+    autonomous_trading_platform.cli
+    autonomous_trading_platform.config
+    autonomous_trading_platform.db
+    autonomous_trading_platform.execution
+    autonomous_trading_platform.feature_engineering
+    autonomous_trading_platform.governance
+    autonomous_trading_platform.ingestion
+    autonomous_trading_platform.interfaces
+    autonomous_trading_platform.observability
+    autonomous_trading_platform.platform
+    autonomous_trading_platform.portfolio
+    autonomous_trading_platform.research
+    autonomous_trading_platform.risk
+    autonomous_trading_platform.runtime
+    autonomous_trading_platform.safety
+    autonomous_trading_platform.scheduler
+    autonomous_trading_platform.storage
+    autonomous_trading_platform.strategy
+    autonomous_trading_platform.universe
+# 3 existing violations. Remove a line when its import is gone; never add one.
+ignored_imports =
+    autonomous_trading_platform.contracts.governance.strategy_governance -> autonomous_trading_platform.governance.models.governance_state
+    autonomous_trading_platform.contracts.runtime.run_manifest -> autonomous_trading_platform.governance.models.governance_state
+    autonomous_trading_platform.contracts.validators.dataset_version -> autonomous_trading_platform.storage.parquet.datasets
+
+# storage/ (ORM models, repositories, Parquet) is used by the application layer and never
+# the other way round.
+[importlinter:contract:storage-below-application]
+name = storage/ does not import the layers above it
+type = forbidden
+allow_indirect_imports = true
+source_modules =
+    autonomous_trading_platform.storage
+forbidden_modules =
+    autonomous_trading_platform.application
+    autonomous_trading_platform.interfaces
+    autonomous_trading_platform.api
+    autonomous_trading_platform.cli
+    autonomous_trading_platform.scheduler
+
+# Services are called by the REST API, the CLI and the scheduler; they do not call back up.
+[importlinter:contract:application-below-interfaces]
+name = application/ does not import interfaces, the CLI or the scheduler
+type = forbidden
+allow_indirect_imports = true
+source_modules =
+    autonomous_trading_platform.application
+forbidden_modules =
+    autonomous_trading_platform.interfaces
+    autonomous_trading_platform.api
+    autonomous_trading_platform.cli
+    autonomous_trading_platform.scheduler
+# 4 existing violations. Remove a line when its import is gone; never add one.
+ignored_imports =
+    autonomous_trading_platform.application.services.platform_replay.features_hooks -> autonomous_trading_platform.scheduler.cycles.run_feature_pipeline_cycle
+    autonomous_trading_platform.application.services.platform_replay.ingestion_hooks -> autonomous_trading_platform.scheduler.cycles.run_corporate_action_ingestion_cycle
+    autonomous_trading_platform.application.services.platform_replay.ingestion_hooks -> autonomous_trading_platform.scheduler.cycles.run_market_ingestion_cycle
+    autonomous_trading_platform.application.services.platform_replay.runtime_hooks -> autonomous_trading_platform.scheduler.cycles.run_trading_cycle
+
+# interfaces/ (REST) and cli/ are the outermost layer: nothing else depends on them.
+[importlinter:contract:nothing-imports-the-entry-points]
+name = no package below the entry points imports interfaces/ or cli/
+type = forbidden
+allow_indirect_imports = true
+source_modules =
+    autonomous_trading_platform.accounting
+    autonomous_trading_platform.backtesting
+    autonomous_trading_platform.common
+    autonomous_trading_platform.config
+    autonomous_trading_platform.db
+    autonomous_trading_platform.execution
+    autonomous_trading_platform.feature_engineering
+    autonomous_trading_platform.governance
+    autonomous_trading_platform.ingestion
+    autonomous_trading_platform.observability
+    autonomous_trading_platform.platform
+    autonomous_trading_platform.portfolio
+    autonomous_trading_platform.research
+    autonomous_trading_platform.risk
+    autonomous_trading_platform.runtime
+    autonomous_trading_platform.safety
+    autonomous_trading_platform.scheduler
+    autonomous_trading_platform.strategy
+    autonomous_trading_platform.universe
+forbidden_modules =
+    autonomous_trading_platform.interfaces
+    autonomous_trading_platform.cli
+# 1 existing violations. Remove a line when its import is gone; never add one.
+ignored_imports =
+    autonomous_trading_platform.scheduler.cycles.run_trading_cycle -> autonomous_trading_platform.cli.helpers
+
+# "Repositories follow the UnitOfWork pattern; never call the ORM directly from services"
+# (CLAUDE.md). A service imports a repository, and the repository imports the model.
+# This is the rule most often broken today: every line below is a service module importing
+# an ORM model directly (backlog [5.8 #5]). The list is the work still to do.
+[importlinter:contract:services-use-repositories-not-orm]
+name = application/services/ uses repositories, not ORM models
+type = forbidden
+allow_indirect_imports = true
+source_modules =
+    autonomous_trading_platform.application.services
+forbidden_modules =
+    autonomous_trading_platform.storage.sor.models
+# 139 existing violations. Remove a line when its import is gone; never add one.
+ignored_imports =
+    autonomous_trading_platform.application.services.active_portfolio_service -> autonomous_trading_platform.storage.sor.models.portfolio_memberships
+    autonomous_trading_platform.application.services.active_portfolio_service -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.active_portfolio_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.auto_demotion_service -> autonomous_trading_platform.storage.sor.models.allocation_overrides
+    autonomous_trading_platform.application.services.auto_demotion_service -> autonomous_trading_platform.storage.sor.models.audit_logs
+    autonomous_trading_platform.application.services.auto_demotion_service -> autonomous_trading_platform.storage.sor.models.metrics_summary
+    autonomous_trading_platform.application.services.auto_demotion_service -> autonomous_trading_platform.storage.sor.models.operator_settings
+    autonomous_trading_platform.application.services.auto_demotion_service -> autonomous_trading_platform.storage.sor.models.promotion_rules
+    autonomous_trading_platform.application.services.auto_demotion_service -> autonomous_trading_platform.storage.sor.models.risk_snapshots
+    autonomous_trading_platform.application.services.auto_demotion_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.auto_promotion_service -> autonomous_trading_platform.storage.sor.models.metrics_summary
+    autonomous_trading_platform.application.services.auto_promotion_service -> autonomous_trading_platform.storage.sor.models.operator_settings
+    autonomous_trading_platform.application.services.auto_promotion_service -> autonomous_trading_platform.storage.sor.models.promotion_rules
+    autonomous_trading_platform.application.services.auto_promotion_service -> autonomous_trading_platform.storage.sor.models.simulation_runs
+    autonomous_trading_platform.application.services.auto_promotion_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.bench_resim_inputs_service -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.bench_resimulation_service -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.bench_review_service -> autonomous_trading_platform.storage.sor.models.bench_evaluations
+    autonomous_trading_platform.application.services.bench_service -> autonomous_trading_platform.storage.sor.models.dataset_versions
+    autonomous_trading_platform.application.services.correlation_monitoring_service -> autonomous_trading_platform.storage.sor.models.correlation_snapshots
+    autonomous_trading_platform.application.services.correlation_monitoring_service -> autonomous_trading_platform.storage.sor.models.market_bars
+    autonomous_trading_platform.application.services.correlation_monitoring_service -> autonomous_trading_platform.storage.sor.models.strategy_live_performance_snapshots
+    autonomous_trading_platform.application.services.dataset_publish_service -> autonomous_trading_platform.storage.sor.models.dataset_versions
+    autonomous_trading_platform.application.services.dataset_publish_service -> autonomous_trading_platform.storage.sor.models.feature_dataset_versions
+    autonomous_trading_platform.application.services.dataset_pull_service -> autonomous_trading_platform.storage.sor.models.dataset_versions
+    autonomous_trading_platform.application.services.dataset_pull_service -> autonomous_trading_platform.storage.sor.models.feature_dataset_versions
+    autonomous_trading_platform.application.services.dataset_version_command_service -> autonomous_trading_platform.storage.sor.models.dataset_versions
+    autonomous_trading_platform.application.services.drawdown_governance_service -> autonomous_trading_platform.storage.sor.models.drawdown_governance_ladder_state
+    autonomous_trading_platform.application.services.drawdown_governance_service -> autonomous_trading_platform.storage.sor.models.drawdown_governance_ladder_transition
+    autonomous_trading_platform.application.services.drawdown_governance_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.factor_exposure_monitoring_service -> autonomous_trading_platform.storage.sor.models.factor_exposure_snapshots
+    autonomous_trading_platform.application.services.factor_exposure_monitoring_service -> autonomous_trading_platform.storage.sor.models.market_bars
+    autonomous_trading_platform.application.services.factor_neutralization_service -> autonomous_trading_platform.storage.sor.models.factor_neutralization_runs
+    autonomous_trading_platform.application.services.governance_audit_service -> autonomous_trading_platform.storage.sor.models.governance_audit_events
+    autonomous_trading_platform.application.services.ingestion_run_command_service -> autonomous_trading_platform.storage.sor.models.ingestion_runs
+    autonomous_trading_platform.application.services.live_performance_metrics_service -> autonomous_trading_platform.storage.sor.models.cash_snapshots
+    autonomous_trading_platform.application.services.live_performance_metrics_service -> autonomous_trading_platform.storage.sor.models.fills
+    autonomous_trading_platform.application.services.live_performance_metrics_service -> autonomous_trading_platform.storage.sor.models.order_intents
+    autonomous_trading_platform.application.services.live_performance_metrics_service -> autonomous_trading_platform.storage.sor.models.portfolio_memberships
+    autonomous_trading_platform.application.services.live_performance_metrics_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.live_performance_metrics_service -> autonomous_trading_platform.storage.sor.models.strategy_live_performance_snapshots
+    autonomous_trading_platform.application.services.live_performance_metrics_service -> autonomous_trading_platform.storage.sor.models.strategy_sleeves
+    autonomous_trading_platform.application.services.mean_variance_optimizer -> autonomous_trading_platform.storage.sor.models.optimizer_runs
+    autonomous_trading_platform.application.services.metric_lineage_service -> autonomous_trading_platform.storage.sor.models.blended_metrics_snapshots
+    autonomous_trading_platform.application.services.metric_lineage_service -> autonomous_trading_platform.storage.sor.models.metrics_summary
+    autonomous_trading_platform.application.services.operational_alert_service -> autonomous_trading_platform.storage.sor.models.operational_alerts
+    autonomous_trading_platform.application.services.platform_backtest_service -> autonomous_trading_platform.storage.sor.models.cash_snapshots
+    autonomous_trading_platform.application.services.platform_backtest_service -> autonomous_trading_platform.storage.sor.models.strategy_runtime_states
+    autonomous_trading_platform.application.services.platform_replay.bench_hooks -> autonomous_trading_platform.storage.sor.models.dataset_versions
+    autonomous_trading_platform.application.services.platform_replay.controls_hooks -> autonomous_trading_platform.storage.sor.models.strategy_control_states
+    autonomous_trading_platform.application.services.platform_replay.execution_hooks -> autonomous_trading_platform.storage.sor.models.fill_quality_metrics
+    autonomous_trading_platform.application.services.platform_replay.failure_injection -> autonomous_trading_platform.storage.sor.models.drawdown_governance_ladder_state
+    autonomous_trading_platform.application.services.platform_replay.failure_injection -> autonomous_trading_platform.storage.sor.models.feature_dataset_versions
+    autonomous_trading_platform.application.services.platform_replay.failure_injection -> autonomous_trading_platform.storage.sor.models.metrics_summary
+    autonomous_trading_platform.application.services.platform_replay.failure_injection -> autonomous_trading_platform.storage.sor.models.missing_bar_incidents
+    autonomous_trading_platform.application.services.platform_replay.failure_injection -> autonomous_trading_platform.storage.sor.models.risk_snapshots
+    autonomous_trading_platform.application.services.platform_replay.failure_injection -> autonomous_trading_platform.storage.sor.models.runtime_job_runs
+    autonomous_trading_platform.application.services.platform_replay.failure_injection -> autonomous_trading_platform.storage.sor.models.simulation_runs
+    autonomous_trading_platform.application.services.platform_replay.governance_hooks -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.platform_replay.governance_hooks -> autonomous_trading_platform.storage.sor.models.strategy_health_transitions
+    autonomous_trading_platform.application.services.platform_replay.initial_state_hooks -> autonomous_trading_platform.storage.sor.models.allocation_overrides
+    autonomous_trading_platform.application.services.platform_replay.initial_state_hooks -> autonomous_trading_platform.storage.sor.models.capital_allocation_policies
+    autonomous_trading_platform.application.services.platform_replay.initial_state_hooks -> autonomous_trading_platform.storage.sor.models.promotion_rules
+    autonomous_trading_platform.application.services.platform_replay.initial_state_hooks -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.platform_replay.initial_state_hooks -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.platform_replay.initial_state_hooks -> autonomous_trading_platform.storage.sor.models.strategy_runtime_states
+    autonomous_trading_platform.application.services.platform_replay.research_hooks -> autonomous_trading_platform.storage.sor.models.dataset_versions
+    autonomous_trading_platform.application.services.platform_replay.research_hooks -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.platform_replay.safety_hooks -> autonomous_trading_platform.storage.sor.models.kill_switch_state
+    autonomous_trading_platform.application.services.portfolio_analytics_service -> autonomous_trading_platform.storage.sor.models.cash_snapshots
+    autonomous_trading_platform.application.services.portfolio_analytics_service -> autonomous_trading_platform.storage.sor.models.fills
+    autonomous_trading_platform.application.services.portfolio_analytics_service -> autonomous_trading_platform.storage.sor.models.order_intents
+    autonomous_trading_platform.application.services.portfolio_analytics_service -> autonomous_trading_platform.storage.sor.models.position_snapshot_items
+    autonomous_trading_platform.application.services.portfolio_analytics_service -> autonomous_trading_platform.storage.sor.models.position_snapshots
+    autonomous_trading_platform.application.services.portfolio_equity_curve_service -> autonomous_trading_platform.storage.sor.models.cash_snapshots
+    autonomous_trading_platform.application.services.portfolio_review_service -> autonomous_trading_platform.storage.sor.models.portfolio_reviews
+    autonomous_trading_platform.application.services.portfolio_scorecard_service -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.portfolio_summary_service -> autonomous_trading_platform.storage.sor.models.cash_snapshots
+    autonomous_trading_platform.application.services.portfolio_summary_service -> autonomous_trading_platform.storage.sor.models.position_snapshots
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.allocation_overrides
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.allocation_rebalance_history
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.capital_allocation_policies
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.metrics_summary
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.operator_settings
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.simulation_runs
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.strategy_control_states
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.quality_based_reallocation_service -> autonomous_trading_platform.storage.sor.models.strategy_quality_score_history
+    autonomous_trading_platform.application.services.research_window_dataset_service -> autonomous_trading_platform.storage.sor.models.dataset_versions
+    autonomous_trading_platform.application.services.risk_budgeting_service -> autonomous_trading_platform.storage.sor.models.risk_budget_snapshots
+    autonomous_trading_platform.application.services.risk_budgeting_service -> autonomous_trading_platform.storage.sor.models.strategy_live_performance_snapshots
+    autonomous_trading_platform.application.services.rolling_raw_bars_service -> autonomous_trading_platform.storage.sor.models.dataset_versions
+    autonomous_trading_platform.application.services.rotation_dataset_service -> autonomous_trading_platform.storage.sor.models.bench_evaluations
+    autonomous_trading_platform.application.services.rotation_dataset_service -> autonomous_trading_platform.storage.sor.models.portfolio_memberships
+    autonomous_trading_platform.application.services.rotation_dataset_service -> autonomous_trading_platform.storage.sor.models.portfolio_reviews
+    autonomous_trading_platform.application.services.rotation_dataset_service -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.rotation_dataset_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.rotation_dataset_service -> autonomous_trading_platform.storage.sor.models.strategy_sleeves
+    autonomous_trading_platform.application.services.rotation_report_service -> autonomous_trading_platform.storage.sor.models.bench_evaluations
+    autonomous_trading_platform.application.services.rotation_report_service -> autonomous_trading_platform.storage.sor.models.fills
+    autonomous_trading_platform.application.services.rotation_report_service -> autonomous_trading_platform.storage.sor.models.portfolio_memberships
+    autonomous_trading_platform.application.services.rotation_report_service -> autonomous_trading_platform.storage.sor.models.portfolio_reviews
+    autonomous_trading_platform.application.services.rotation_report_service -> autonomous_trading_platform.storage.sor.models.strategy_sleeves
+    autonomous_trading_platform.application.services.runtime_control_service -> autonomous_trading_platform.storage.sor.models.strategy_control_states
+    autonomous_trading_platform.application.services.runtime_control_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.runtime_snapshot_service -> autonomous_trading_platform.storage.sor.models.feature_dataset_versions
+    autonomous_trading_platform.application.services.shadow_runtime_validation_service -> autonomous_trading_platform.storage.sor.models.shadow_comparison_snapshots
+    autonomous_trading_platform.application.services.shadow_runtime_validation_service -> autonomous_trading_platform.storage.sor.models.shadow_divergences
+    autonomous_trading_platform.application.services.shadow_runtime_validation_service -> autonomous_trading_platform.storage.sor.models.shadow_runs
+    autonomous_trading_platform.application.services.strategy_allocation_service -> autonomous_trading_platform.storage.sor.models.allocation_overrides
+    autonomous_trading_platform.application.services.strategy_allocation_service -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.strategy_allocation_service -> autonomous_trading_platform.storage.sor.models.strategy_control_states
+    autonomous_trading_platform.application.services.strategy_allocation_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.strategy_catalog_service -> autonomous_trading_platform.storage.sor.models.audit_logs
+    autonomous_trading_platform.application.services.strategy_catalog_service -> autonomous_trading_platform.storage.sor.models.experiments
+    autonomous_trading_platform.application.services.strategy_catalog_service -> autonomous_trading_platform.storage.sor.models.metrics_summary
+    autonomous_trading_platform.application.services.strategy_catalog_service -> autonomous_trading_platform.storage.sor.models.runtime_job_runs
+    autonomous_trading_platform.application.services.strategy_catalog_service -> autonomous_trading_platform.storage.sor.models.simulation_runs
+    autonomous_trading_platform.application.services.strategy_catalog_service -> autonomous_trading_platform.storage.sor.models.strategy_configs
+    autonomous_trading_platform.application.services.strategy_catalog_service -> autonomous_trading_platform.storage.sor.models.strategy_control_states
+    autonomous_trading_platform.application.services.strategy_catalog_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.strategy_control_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.strategy_governance_service -> autonomous_trading_platform.storage.sor.models.metrics_summary
+    autonomous_trading_platform.application.services.strategy_governance_service -> autonomous_trading_platform.storage.sor.models.operator_settings
+    autonomous_trading_platform.application.services.strategy_governance_service -> autonomous_trading_platform.storage.sor.models.simulation_runs
+    autonomous_trading_platform.application.services.strategy_governance_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.strategy_health_lifecycle_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.strategy_health_lifecycle_service -> autonomous_trading_platform.storage.sor.models.strategy_health_state
+    autonomous_trading_platform.application.services.strategy_health_lifecycle_service -> autonomous_trading_platform.storage.sor.models.strategy_health_transitions
+    autonomous_trading_platform.application.services.strategy_health_lifecycle_service -> autonomous_trading_platform.storage.sor.models.strategy_quality_score_history
+    autonomous_trading_platform.application.services.strategy_health_monitor -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.strategy_health_monitor -> autonomous_trading_platform.storage.sor.models.strategy_health_state
+    autonomous_trading_platform.application.services.strategy_health_monitor -> autonomous_trading_platform.storage.sor.models.strategy_quality_score_history
+    autonomous_trading_platform.application.services.system_health_service -> autonomous_trading_platform.storage.sor.models.strategy_governance
+    autonomous_trading_platform.application.services.universe_timeline_service -> autonomous_trading_platform.storage.sor.models.universe_rotation_records
+    autonomous_trading_platform.application.services.worker_result_apply_service -> autonomous_trading_platform.storage.sor.models.worker_result_submissions
+    autonomous_trading_platform.application.services.worker_result_gate_service -> autonomous_trading_platform.storage.sor.models.worker_result_submissions
+    autonomous_trading_platform.application.services.worker_state_reset_service -> autonomous_trading_platform.storage.sor.models.dataset_versions
