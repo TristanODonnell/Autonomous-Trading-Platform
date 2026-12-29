@@ -7,8 +7,8 @@ are the output. The older dashboards were written by hand and are not covered.
 import json
 import pathlib
 
-ROOT = pathlib.Path(r"C:\Users\Tristan\PycharmProjects\Autonomous-Trading-Platform")
-OUT = ROOT / "infra/observability/grafana/dashboards"
+# The dashboards directory beside this script, wherever the repo is checked out.
+OUT = pathlib.Path(__file__).resolve().parent / "dashboards"
 
 PROM = {"type": "prometheus", "uid": "prometheus"}
 PG = {"type": "postgres", "uid": "ratp-postgres"}
@@ -532,6 +532,20 @@ ORDER BY trading_date DESC, sequence_number""")
     refresh="1m",
 )
 
-for name, d in (("infra.json", infra), ("trading-ops.json", ops), ("eod-pipeline.json", eod)):
-    (OUT / name).write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
-    print("wrote", name, len(d["panels"]), "panels")
+DASHBOARDS = (("infra.json", infra), ("trading-ops.json", ops), ("eod-pipeline.json", eod))
+
+
+def write_dashboards(out_dir=OUT):
+    written = []
+    for name, d in DASHBOARDS:
+        path = pathlib.Path(out_dir) / name
+        # newline="\n": the same bytes on Windows and Linux
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(d, indent=2) + "\n")
+        print("wrote", name, len(d["panels"]), "panels")
+        written.append(path)
+    return written
+
+
+if __name__ == "__main__":
+    write_dashboards()
