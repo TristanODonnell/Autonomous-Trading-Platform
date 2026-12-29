@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
       # Frozen from 30 min before the NYSE open to 30 min after the close (09:00-16:30 ET
       # on a normal day); holidays and half days come from the exchange calendar.

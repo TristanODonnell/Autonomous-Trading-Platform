@@ -12,9 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Python 3.11, as in the Dockerfile (python:3.11-slim) and in the header of
+      # requirements.txt. tests/ci/test_workflows.py fails if these drift apart.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
       - name: Prepare env for CI
         run: |
@@ -29,10 +31,14 @@ jobs:
             sleep 1
           done
 
+      # The versions production runs: requirements.txt is what the Dockerfile installs.
+      # requirements-dev.txt is the same pins plus the test tools (compiled against it;
+      # tests/ci/test_requirements_files.py holds the two files together).
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[dev]
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install --no-deps -e .
 
       - name: Run tests
         env:
@@ -54,14 +60,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Python 3.11, as in the Dockerfile (python:3.11-slim) and in the header of
+      # requirements.txt. tests/ci/test_workflows.py fails if these drift apart.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
+      # The versions production runs: requirements.txt is what the Dockerfile installs.
+      # requirements-dev.txt is the same pins plus the test tools (compiled against it;
+      # tests/ci/test_requirements_files.py holds the two files together).
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[dev]
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install --no-deps -e .
 
       - name: Run Alpaca external smoke tests
         env:
