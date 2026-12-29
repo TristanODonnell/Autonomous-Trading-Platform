@@ -34,6 +34,15 @@ class DailyNotionalLimitExceededError(SafetyError):
     """Raised when a proposed order would exceed the configured daily notional traded limit."""
 
 
+class ExposureNotComputableError(SafetyError):
+    """Raised when an exposure cap cannot be computed and the order would add exposure.
+
+    A held position has nothing to value it by, or a percent-of-equity cap has no
+    equity to take a percentage of. Safety doctrine 5: caps that cannot be computed
+    reliably halt. Orders that only reduce a held position are not refused.
+    """
+
+
 class OrdersPerHourLimitExceededError(SafetyError):
     """Raised when the maximum number of orders per hour has been reached."""
 

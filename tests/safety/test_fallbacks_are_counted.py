@@ -96,15 +96,18 @@ def test_a_held_position_with_no_price_is_reported_not_just_counted_as_zero(
             total_equity=Decimal("100000"),
         )
 
-    # Unchanged: the caps still see $0 for it (reported as a finding, not altered here).
-    assert reader.get_symbol_exposure_usd("HALT") == Decimal("0")
+    # Safety N6: it has no value, price or cost, so its exposure is unknown. It is
+    # named as such (the pre-trade check then refuses orders that add exposure;
+    # tests/safety/test_exposure_caps_fail_closed.py) instead of passing as $0.
+    assert reader.get_unvalued_symbols() == frozenset({"HALT"})
     assert reader.get_gross_exposure_usd() == Decimal("2000")
     assert reader.get_symbol_quantity("HALT") == Decimal("500")
 
-    record = _record(caplog, "risk_state_reader.position_without_market_value")
+    record = _record(caplog, "risk_state_reader.position_exposure_unknown")
     assert record.symbols == ["HALT"]
+    assert record.levelno == logging.ERROR
     assert counter.adds[0][0] == 1
-    assert counter.events() == ["risk_state_reader.position_without_market_value"]
+    assert counter.events() == ["risk_state_reader.position_exposure_unknown"]
 
 
 def test_fully_priced_positions_report_nothing(counter: _Counter) -> None:
@@ -385,22 +388,25 @@ def _buy(symbol: str = "AAPL"):
     )
 
 
-def test_a_symbol_percent_cap_with_no_equity_is_reported_as_not_enforced(
+def test_a_symbol_percent_cap_with_no_equity_refuses_the_buy_and_counts_it(
     counter: _Counter, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """With equity at zero the percentage is taken as 0%, so a 20% cap passes anything."""
+    """With equity at zero the percentage was taken as 0%, so a 20% cap passed anything.
+    Safety N6: the buy is refused and the refusal is counted."""
+    from autonomous_trading_platform.safety.errors import ExposureNotComputableError
+
     service = _pct_cap_service(total_equity="0", max_portfolio_symbol_pct=0.20)
 
-    with caplog.at_level(logging.WARNING):
-        service.assert_order_allowed(_buy(), now=datetime.now(UTC))  # unchanged: allowed
+    with caplog.at_level(logging.WARNING), pytest.raises(ExposureNotComputableError):
+        service.assert_order_allowed(_buy(), now=datetime.now(UTC))
 
-    record = _record(caplog, "pre_trade_risk.percent_cap_not_enforced_no_equity")
+    record = _record(caplog, "pre_trade_risk.percent_cap_no_equity_order_blocked")
     assert record.cap == "max_portfolio_symbol_pct"
     assert record.symbol == "AAPL"
-    assert counter.events() == ["pre_trade_risk.percent_cap_not_enforced_no_equity"]
+    assert counter.events() == ["pre_trade_risk.percent_cap_no_equity_order_blocked"]
 
 
-def test_a_sector_percent_cap_with_no_equity_is_reported_as_not_enforced(
+def test_a_sector_percent_cap_with_no_equity_refuses_the_buy_and_counts_it(
     counter: _Counter, caplog: pytest.LogCaptureFixture
 ) -> None:
     from autonomous_trading_platform.safety.readers.sector_exposure_reader import (
@@ -417,13 +423,15 @@ def test_a_sector_percent_cap_with_no_equity_is_reported_as_not_enforced(
         default_max_sector_exposure_pct=0.30,
     )
 
-    with caplog.at_level(logging.WARNING):
-        service.assert_order_allowed(_buy(), now=datetime.now(UTC))  # unchanged: allowed
+    from autonomous_trading_platform.safety.errors import ExposureNotComputableError
 
-    record = _record(caplog, "pre_trade_risk.percent_cap_not_enforced_no_equity")
+    with caplog.at_level(logging.WARNING), pytest.raises(ExposureNotComputableError):
+        service.assert_order_allowed(_buy(), now=datetime.now(UTC))
+
+    record = _record(caplog, "pre_trade_risk.percent_cap_no_equity_order_blocked")
     assert record.cap == "max_sector_exposure_pct"
     assert record.sector == "Technology"
-    assert counter.events() == ["pre_trade_risk.percent_cap_not_enforced_no_equity"]
+    assert counter.events() == ["pre_trade_risk.percent_cap_no_equity_order_blocked"]
 
 
 def test_percent_caps_with_equity_report_nothing(counter: _Counter) -> None:

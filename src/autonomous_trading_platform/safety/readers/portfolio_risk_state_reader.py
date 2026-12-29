@@ -33,6 +33,7 @@ class PortfolioRiskStateReader:
         total_equity: Decimal,
         *,
         symbol_quantities: dict[str, Decimal] | None = None,
+        unvalued_symbols: Iterable[str] = (),
     ) -> None:
         self._symbol_exposures = {
             self._normalize_symbol(symbol): Decimal(value)
@@ -45,6 +46,10 @@ class PortfolioRiskStateReader:
             if Decimal(value) != ZERO
         }
         self._total_equity = Decimal(total_equity)
+        # Held, with no market value, no price and no cost: exposure not computable.
+        self._unvalued_symbols = frozenset(
+            self._normalize_symbol(symbol) for symbol in unvalued_symbols
+        )
 
     @classmethod
     def from_session(cls, session: Session) -> PortfolioRiskStateReader:
@@ -76,31 +81,55 @@ class PortfolioRiskStateReader:
     ) -> PortfolioRiskStateReader:
         exposures: dict[str, Decimal] = {}
         quantities: dict[str, Decimal] = {}
-        unpriced: list[str] = []
+        at_cost: list[str] = []
+        unvalued: list[str] = []
 
         for position in positions:
             symbol = cls._normalize_symbol(position.symbol)
             quantity = Decimal(position.quantity)
             market_value = cls._position_market_value(position)
-            if quantity == ZERO and market_value == ZERO:
+            if quantity == ZERO and (market_value is None or market_value == ZERO):
                 continue
-            if position.market_value is None and position.market_price is None:
-                # Held, but nothing to value it with: the exposure caps count it as $0.
-                unpriced.append(symbol)
+            if market_value is None:
+                # Held, with no market value and no price. Counting it as $0 (as this
+                # did) made every cap more permissive than the real book. With a cost
+                # it is counted at cost; with nothing at all its exposure is unknown
+                # and the pre-trade check refuses orders that add exposure.
+                avg_cost = getattr(position, "avg_cost", None)
+                if avg_cost is not None and Decimal(avg_cost) > ZERO:
+                    market_value = quantity * Decimal(avg_cost)
+                    at_cost.append(symbol)
+                else:
+                    market_value = ZERO
+                    unvalued.append(symbol)
             exposures[symbol] = exposures.get(symbol, ZERO) + abs(market_value)
             quantities[symbol] = quantities.get(symbol, ZERO) + quantity
 
-        if unpriced:
+        if at_cost:
             record_swallowed_fault(
                 logger,
                 "risk_state_reader.position_without_market_value",
                 component="safety.risk_state_reader",
-                count=len(unpriced),
-                symbols=sorted(unpriced),
-                counted_as_usd="0",
+                count=len(at_cost),
+                symbols=sorted(at_cost),
+                counted_as="avg_cost",
+            )
+        if unvalued:
+            record_swallowed_fault(
+                logger,
+                "risk_state_reader.position_exposure_unknown",
+                component="safety.risk_state_reader",
+                level=logging.ERROR,
+                count=len(unvalued),
+                symbols=sorted(unvalued),
+                effect="orders that add exposure are refused",
             )
 
-        return cls(exposures, total_equity, symbol_quantities=quantities)
+        return cls(exposures, total_equity, symbol_quantities=quantities, unvalued_symbols=unvalued)
+
+    def get_unvalued_symbols(self) -> frozenset[str]:
+        """Held symbols whose exposure cannot be computed (no value, price or cost)."""
+        return self._unvalued_symbols
 
     def get_symbol_exposure_usd(self, symbol: str) -> Decimal:
         return self._symbol_exposures.get(self._normalize_symbol(symbol), ZERO)
@@ -186,11 +215,12 @@ class PortfolioRiskStateReader:
         return symbol.strip().upper()
 
     @staticmethod
-    def _position_market_value(position: Any) -> Decimal:
+    def _position_market_value(position: Any) -> Decimal | None:
+        """Market value from the position's own value or price; None when it has neither."""
         if position.market_value is not None:
             return Decimal(position.market_value)
         if position.market_price is None:
-            return ZERO
+            return None
         return Decimal(position.quantity) * Decimal(position.market_price)
 
     @staticmethod

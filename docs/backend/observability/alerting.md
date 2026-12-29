@@ -26,10 +26,11 @@ not change: a gate that read "closed" still reads "closed".
 | `reconciliation.broker_account_fetch_failed`, `..._open_orders_fetch_failed`, `..._positions_fetch_failed` | The nightly broker reconciliation could not read the broker | The checks that needed it are recorded as FAILED and the report is FAILED |
 | `live_trading_gate.check_errored_gate_closed` | A live gate could not be read (an error, not a refusal) | The gate reads closed |
 | `risk_state_reader.broker_positions_unavailable` | Pre-trade caps could not read live positions | The caps use the ledger view, one tick old |
-| `risk_state_reader.position_without_market_value` | A held position has no market value and no price | The exposure caps count it as $0 |
-| `pre_trade_risk.percent_cap_not_enforced_no_equity` | A percent-of-equity cap (per symbol or per sector) is set and equity is zero or missing | The percentage is taken as 0% and the cap lets the order through |
+| `risk_state_reader.position_without_market_value` | A held position has no market value and no price, but has a cost | The exposure caps count it at cost |
+| `risk_state_reader.position_exposure_unknown`, `pre_trade_risk.order_blocked_exposure_unknown` | A held position has no market value, no price and no cost | Orders that add exposure are refused until it has a price; orders that reduce a held position pass |
+| `pre_trade_risk.percent_cap_no_equity_order_blocked` | A percent-of-equity cap (per symbol or per sector) is set and equity is zero or missing | An order that adds exposure is refused; one that reduces a held position passes |
 | `pre_trade_risk.sector_cap_configured_not_enforced` | A sector cap is configured and the safety context was built without a sector map | The sector check is skipped |
-| `portfolio_drawdown_governance.broker_equity_unavailable`, `..._unusable` | The drawdown breaker could not read a usable equity from the broker | It measures the ledger's equity |
+| `portfolio_drawdown_governance.broker_equity_unavailable`, `..._unusable` | The drawdown breaker could not read a usable equity from the broker | The trading cycle (or the rebalance) is skipped for that run; the ledger is not measured in the account's place |
 | `order_intent.skipped_missing_price` | An order (an exit included) had no price | The order is dropped for this bar |
 | `corporate_actions.price_fetch_failed` | Prices for due corporate actions could not be fetched | The actions are applied without those prices |
 | `stream_service.on_event_error` | A broker stream event could not be applied | The polling reconciliation books it later |
