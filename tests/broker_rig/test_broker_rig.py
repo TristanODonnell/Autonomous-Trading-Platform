@@ -574,7 +574,8 @@ def test_a_freeze_stops_the_next_ticks_orders() -> None:
     result = scenario.run()
 
     assert scenario.caught(result) == []
-    assert result.notes["freeze_calls"] >= 1
+    freeze_calls = result.notes["freeze_calls"]
+    assert isinstance(freeze_calls, int) and freeze_calls >= 1
     # Tick 0 traded; the freeze came at tick 1; tick 2 had an order to send and did not.
     assert result.notes["order_posts"] == {0: 1}
 
