@@ -291,6 +291,8 @@ class ScriptedBroker:
         # Called before a request is answered; scenarios use it to flip the kill switch
         # or kill the process at an exact point in the tick.
         self.on_request: Callable[[ScriptedBroker, httpx.Request], None] | None = None
+        # The highest equity the account has ever really had (marked at every change).
+        self.max_equity = self.cash
 
     # ------------------------------------------------------------------
     # Scripting and seeding
@@ -328,6 +330,7 @@ class ScriptedBroker:
         self._previous_prices.setdefault(symbol.upper(), Decimal(str(avg_entry_price)))
         if symbol.upper() not in self._symbols:
             self._symbols.append(symbol.upper())
+        self.mark_equity()
 
     def set_price(self, symbol: str, price: Decimal | str | float) -> None:
         key = symbol.upper()
@@ -335,6 +338,7 @@ class ScriptedBroker:
         self._prices[key] = Decimal(str(price))
         if key not in self._symbols:
             self._symbols.append(key)
+        self.mark_equity()
 
     def price(self, symbol: str) -> Decimal:
         return self._prices[symbol.upper()]
@@ -378,6 +382,7 @@ class ScriptedBroker:
                 _CENT, rounding=ROUND_HALF_UP
             )
             self._prices[symbol] = max(moved, Decimal("1.00"))
+        self.mark_equity()
 
     def open_market(self, at: datetime) -> None:
         """The session opens: orders queued while closed start to work."""
@@ -406,6 +411,12 @@ class ScriptedBroker:
 
     def position_quantities(self) -> dict[str, Decimal]:
         return {s: p.quantity for s, p in self.positions.items() if p.quantity != ZERO}
+
+    def mark_equity(self) -> Decimal:
+        equity = self.equity()
+        if equity > self.max_equity:
+            self.max_equity = equity
+        return equity
 
     def equity(self) -> Decimal:
         return self.cash + sum(
@@ -705,6 +716,7 @@ class ScriptedBroker:
             order.filled_at = at
         else:
             order.status = "partially_filled"
+        self.mark_equity()
 
     def _get_order(
         self, request: httpx.Request, order_id: str, record: RequestRecord

@@ -24,6 +24,7 @@ import io
 import json
 import logging
 import os
+import random
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -183,6 +184,7 @@ class RigWorld:
         self._saved_env: dict[str, str | None] = {}
         self._saved_engine: Engine | None = None
         self._tick_index = -1
+        self._id_stream = random.Random(f"broker-rig-ids:{self.config.seed}")
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -262,7 +264,8 @@ class RigWorld:
         outcome = TickOutcome(index=self._tick_index, at=at)
         self.broker.begin_tick(at, self._tick_index)
         try:
-            run_trading_cycle(now_utc=at, broker_client=self.client)
+            with self._seeded_ids():
+                run_trading_cycle(now_utc=at, broker_client=self.client)
         except SimulatedProcessDeath as death:
             outcome.error = death
             outcome.died = True
@@ -274,6 +277,15 @@ class RigWorld:
     @property
     def tick_index(self) -> int:
         return self._tick_index
+
+    def _seeded_ids(self) -> Any:
+        """Make the platform's random ids (run ids, order ids) follow the seed.
+
+        The platform's behaviour can depend on them (a tie between two snapshots is
+        broken by snapshot id), so a replay is only exact if they repeat. ``uuid4`` reads
+        ``os.urandom``; inside a tick that is a seeded stream.
+        """
+        return mock.patch.object(os, "urandom", self._id_stream.randbytes)
 
     # ------------------------------------------------------------------
     # Operator actions (the same services the CLI commands call)
@@ -331,7 +343,7 @@ class RigWorld:
         )
 
         self.broker.advance_to(at)
-        run_id = uuid4()
+        run_id = UUID(int=self._id_stream.getrandbits(128), version=4)
         session = self.session()
         try:
             service = BrokerRuntimeSyncService(

@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from autonomous_trading_platform.contracts.common.enums import OrderStatus
 from autonomous_trading_platform.execution.clients.scripted_broker_client import (
@@ -114,6 +114,8 @@ class _PlatformView:
     intents: dict[Any, Any]
     intents_by_client_id: dict[str, Any]
     applied: dict[str, Decimal]
+    applied_value: dict[str, Decimal]
+    fill_cash: dict[str, Decimal]
     running_jobs: list[str]
     drawdown_peak: float | None
 
@@ -127,6 +129,10 @@ class InvariantChecker:
     max_cash_gap: Decimal = ZERO
     max_broker_equity: Decimal = ZERO
     _requests_checked: int = 0
+    _last_cash_gap: Decimal = ZERO
+    _last_ledger_cash: Decimal | None = None
+    _fills_seen: set[str] = field(default_factory=set)
+    _operator_actions_seen: int = 0
     _warnings_checked: int = 0
     _orders_checked: set[str] = field(default_factory=set)
     _reported: set[tuple[str, str]] = field(default_factory=set)
@@ -143,14 +149,14 @@ class InvariantChecker:
                 self._reported.add(item.key)
                 found.append(item)
 
-        self.max_broker_equity = max(self.max_broker_equity, broker.equity())
+        self.max_broker_equity = max(broker.max_equity, broker.mark_equity())
         view = self._read_platform()
         if outcome.died:
             self._dead_runs.update(view.running_jobs)
 
         pending = self._pending_executions(view, report)
         if self.options.books:
-            self._check_books(view, pending, report)
+            self._check_books(view, pending, outcome.index, report)
         self._check_once(view, outcome, report)
         self._check_no_short(view, report)
         self._check_stops(report)
@@ -186,14 +192,15 @@ class InvariantChecker:
                     sleeves[str(row.symbol).upper()] += quantity
             tracked = list(session.scalars(select(TrackedOrder)).all())
             intents = {row.intent_id: row for row in session.scalars(select(OrderIntents)).all()}
-            applied = {
-                str(broker_order_id): Decimal(str(total))
-                for broker_order_id, total in session.execute(
-                    select(Fill.broker_order_id, func.sum(Fill.quantity)).group_by(
-                        Fill.broker_order_id
-                    )
-                ).all()
-            }
+            applied: dict[str, Decimal] = defaultdict(lambda: ZERO)
+            applied_value: dict[str, Decimal] = defaultdict(lambda: ZERO)
+            fill_cash: dict[str, Decimal] = {}
+            for fill in session.scalars(select(Fill)).all():
+                quantity = Decimal(str(fill.quantity))
+                value = quantity * Decimal(str(fill.price))
+                applied[str(fill.broker_order_id)] += quantity
+                applied_value[str(fill.broker_order_id)] += value
+                fill_cash[str(fill.fill_id)] = -value if fill.side.value == "buy" else value
             running = [
                 str(row.job_run_id)
                 for row in session.scalars(
@@ -210,7 +217,9 @@ class InvariantChecker:
                 tracked=tracked,
                 intents=intents,
                 intents_by_client_id={row.client_order_id: row for row in intents.values()},
-                applied=applied,
+                applied=dict(applied),
+                applied_value=dict(applied_value),
+                fill_cash=fill_cash,
                 running_jobs=running,
                 drawdown_peak=float(peak) if peak is not None else None,
             )
@@ -272,7 +281,7 @@ class InvariantChecker:
     # ------------------------------------------------------------------
 
     def _check_books(
-        self, view: _PlatformView, pending: list[BrokerExecution], report: Any
+        self, view: _PlatformView, pending: list[BrokerExecution], tick: int, report: Any
     ) -> None:
         broker = self.world.broker
         pending_cash = sum((e.cash_delta for e in pending), ZERO)
@@ -286,15 +295,21 @@ class InvariantChecker:
             expected = broker.cash - pending_cash
             gap = view.cash - expected
             self.max_cash_gap = max(self.max_cash_gap, abs(gap))
-            if abs(gap) > self.options.cash_tolerance:
-                report(
-                    "books",
-                    "cash_ledger_differs_from_broker",
-                    "cash",
-                    f"ledger cash {view.cash:.2f}, broker {broker.cash:.2f}"
-                    + (f" (less {pending_cash:.2f} of fills still to apply)" if pending else "")
-                    + f": off by {gap:+.2f}",
-                )
+            # Reported each time the gap moves, so every drift event has its own tick.
+            if abs(gap - self._last_cash_gap) > self.options.cash_tolerance:
+                moved = gap - self._last_cash_gap
+                self._last_cash_gap = gap
+                if abs(gap) > self.options.cash_tolerance:
+                    report(
+                        "books",
+                        "cash_ledger_differs_from_broker",
+                        f"tick{tick}",
+                        f"ledger cash {view.cash:.2f}, broker {broker.cash:.2f}"
+                        + (f" (less {pending_cash:.2f} of fills still to apply)" if pending else "")
+                        + f": off by {gap:+.2f} (moved {moved:+.2f} this tick)",
+                    )
+            self._check_cash_sums_own_fills(view, tick, report)
+        self._check_fill_prices(view, report)
 
         expected_quantities = {
             symbol: quantity - pending_quantity.get(symbol, ZERO)
@@ -314,6 +329,50 @@ class InvariantChecker:
                 "sleeves_differ_from_broker", "sleeves", view.sleeves, expected_quantities, report
             )
 
+    def _check_cash_sums_own_fills(self, view: _PlatformView, tick: int, report: Any) -> None:
+        """The cash ledger must move by exactly the fills the platform booked this tick.
+
+        Independent of the broker: when this breaks, the ledger lost its own thread
+        (chained from the wrong snapshot, or recorded a fill and did not book it).
+        """
+        assert view.cash is not None
+        new_fills = [fid for fid in view.fill_cash if fid not in self._fills_seen]
+        booked = sum((view.fill_cash[fid] for fid in new_fills), ZERO)
+        self._fills_seen.update(new_fills)
+        operator_acted = len(self.world.operator_log) != self._operator_actions_seen
+        self._operator_actions_seen = len(self.world.operator_log)
+        previous = self._last_ledger_cash
+        self._last_ledger_cash = view.cash
+        if previous is None or operator_acted:
+            return  # first look, or a resync rewrote the ledger on purpose
+        moved = view.cash - previous
+        if abs(moved - booked) > self.options.cash_tolerance:
+            report(
+                "books",
+                "cash_ledger_does_not_sum_its_own_fills",
+                f"tick{tick}",
+                f"the platform booked {len(new_fills)} fills worth {booked:+.2f} this tick but "
+                f"its cash ledger moved {moved:+.2f} ({previous:.2f} -> {view.cash:.2f})",
+            )
+
+    def _check_fill_prices(self, view: _PlatformView, report: Any) -> None:
+        """A fully booked order must be booked at what the broker actually executed."""
+        broker = self.world.broker
+        for order_id, booked_quantity in view.applied.items():
+            order = broker.orders.get(order_id)
+            if order is None or booked_quantity != order.filled_quantity:
+                continue
+            gap = view.applied_value[order_id] - order.filled_notional
+            if abs(gap) > self.options.cash_tolerance:
+                report(
+                    "books",
+                    "fill_booked_at_wrong_price",
+                    order_id,
+                    f"{order.symbol} {order.side} {order.quantity}: broker executed "
+                    f"{order.filled_notional:.2f} in {_execution_count(broker, order_id)} pieces, "
+                    f"platform booked {view.applied_value[order_id]:.2f} ({gap:+.2f})",
+                )
+
     @staticmethod
     def _compare_quantities(
         code: str,
@@ -329,7 +388,7 @@ class InvariantChecker:
                 report(
                     "books",
                     code,
-                    symbol,
+                    f"{symbol}:{_plain(have)}!={_plain(want)}",
                     f"{name} hold {_plain(have)} {symbol}, broker holds {_plain(want)} "
                     "(net of fills still to apply)",
                 )
@@ -640,6 +699,10 @@ def _tail(executions: list[BrokerExecution], quantity: Decimal) -> list[BrokerEx
             )
             remaining = ZERO
     return out
+
+
+def _execution_count(broker: Any, order_id: str) -> int:
+    return sum(1 for execution in broker.executions if execution.order_id == order_id)
 
 
 def _plain(value: Decimal) -> str:
