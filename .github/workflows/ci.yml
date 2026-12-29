@@ -84,6 +84,18 @@ jobs:
           DATABASE_URL: postgresql+psycopg://ratp:ratp_password@localhost:5433/ratp
         run: alembic -c infra/db/alembic.ini upgrade head
 
+      # `alembic check` fails when the models and the migrated schema differ, which is how a
+      # model change without its migration gets caught. NOT ENFORCED YET: when this step was
+      # added the two differed in 127 places (backlog, "found 2026-11-19, beside 5.8 #2"),
+      # so the step reports and does not fail the job. TO SWITCH ON: once `alembic check`
+      # exits 0 on main, delete the `continue-on-error` line below. Until then
+      # tests/storage/test_migrations_postgres.py keeps the differences from growing.
+      - name: Models match the migrations (alembic check)
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgresql+psycopg://ratp:ratp_password@localhost:5433/ratp
+        run: alembic -c infra/db/alembic.ini check
+
       # -n auto: one worker per CPU (pytest-xdist). --cov: line and branch coverage of the
       # package, written to coverage.xml (uploaded below) and summarised on the run's
       # summary page. No minimum is enforced yet.

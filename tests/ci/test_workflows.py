@@ -198,3 +198,18 @@ def test_every_pinned_action_says_which_release_it_is(path: Path) -> None:
             assert match["comment"] and re.match(r"v\d+\.\d+\.\d+", match["comment"]), (
                 f"{path.name}: `{line.strip()}` needs a trailing `# vX.Y.Z` comment"
             )
+
+
+def test_ci_runs_alembic_check_after_migrating() -> None:
+    steps = _ci_job("test")["steps"]
+    commands = [str(step.get("run", "")) for step in steps]
+
+    migrate = next(
+        i for i, command in enumerate(commands) if "alembic" in command and "upgrade" in command
+    )
+    check = next(i for i, command in enumerate(commands) if command.endswith("alembic.ini check"))
+
+    assert migrate < check
+    # Whether the step is enforced yet is the workflow's business (see its comment); that it
+    # points at the migrated database is not.
+    assert "DATABASE_URL" in steps[check]["env"]
