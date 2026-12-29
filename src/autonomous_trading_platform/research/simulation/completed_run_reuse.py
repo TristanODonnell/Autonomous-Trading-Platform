@@ -130,7 +130,7 @@ def reuse_fingerprint(
         "dividend_events": _plain(request.dividend_events),
         "cost_model": cost_model,
         "fill_model": fill_model,
-        "fill_settings": _plain(fill_settings),
+        "fill_settings": fill_settings,
     }
     canonical = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

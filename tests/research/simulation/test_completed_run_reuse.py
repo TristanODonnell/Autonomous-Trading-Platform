@@ -398,6 +398,33 @@ def test_the_code_and_the_models_change_the_fingerprint(changes: dict[str, Any])
     assert _fingerprint(_request(), **changes) != _fingerprint(_request())
 
 
+def test_a_stand_in_execution_service_does_not_send_the_fingerprint_round_in_circles() -> None:
+    """A runner built on a MagicMock execution service (many runner tests are) hands
+    the fingerprint a MagicMock for every summary. A mock answers ``model_dump`` with
+    another mock, so walking into it never ends: it took 13 GB before the kernel
+    stopped it. Summaries are taken as they come, like the cost and slippage ones."""
+
+    class _AnswersEverything:
+        walked = 0
+
+        def model_dump(self, mode: str | None = None) -> _AnswersEverything:
+            type(self).walked += 1
+            if type(self).walked > 3:
+                raise AssertionError("the fingerprint walked into the stand-in")
+            return self
+
+        def __str__(self) -> str:
+            return "stand-in"
+
+    stand_in = _AnswersEverything()
+    fingerprint = _fingerprint(
+        _request(), cost_model=stand_in, fill_model=stand_in, fill_settings=stand_in
+    )
+
+    assert len(fingerprint) == 64
+    assert _AnswersEverything.walked == 0
+
+
 # ── the code version ─────────────────────────────────────────────────────────
 
 
