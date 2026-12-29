@@ -23,12 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from uuid import UUID, uuid4, uuid5
-
-from sqlalchemy import JSON, String, Text, create_engine
-from sqlalchemy.dialects import sqlite as _sqlite
-from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
+from uuid import UUID, uuid5
 
 from autonomous_trading_platform.contracts.accounting.cash_snapshot import CashSnapshot
 from autonomous_trading_platform.contracts.accounting.position_snapshot import Position
@@ -36,7 +31,6 @@ from autonomous_trading_platform.contracts.accounting.strategy_sleeve import (
     SleeveEntrySource,
     SleeveLedgerEntry,
 )
-from autonomous_trading_platform.contracts.common.enums import OrderSource
 from autonomous_trading_platform.contracts.trading.fill import Fill
 from autonomous_trading_platform.execution.services.cash_ledger_service import CashLedgerService
 from autonomous_trading_platform.execution.services.position_ledger_service import (
@@ -48,31 +42,14 @@ from autonomous_trading_platform.execution.services.post_fill_accounting_service
 from autonomous_trading_platform.execution.services.strategy_sleeve_ledger_service import (
     StrategySleeveLedgerService,
 )
-from autonomous_trading_platform.storage.sor.models import Base
-from autonomous_trading_platform.storage.sor.models.cash_snapshots import (
-    CashSnapshot as CashSnapshotRow,
-)
-from autonomous_trading_platform.storage.sor.models.position_snapshot_items import (
-    PositionSnapshotItem,
-)
-from autonomous_trading_platform.storage.sor.models.position_snapshots import (
-    PositionSnapshot as PositionSnapshotRow,
-)
-from autonomous_trading_platform.storage.sor.models.strategy_sleeves import (
-    StrategySleeveLedgerRow,
-    StrategySleevePositionRow,
+from autonomous_trading_platform.storage.sor.services.scratch_ledger_store import (
+    open_scratch_ledger,
+    seed_recorded_books,
 )
 from autonomous_trading_platform.storage.sor.services.unit_of_work import SorUnitOfWork
 
 _SCRATCH_NS = UUID("5d2c1b7e-0f3a-4c69-9a51-3e7f2a8b6c10")
 _SEED_BEFORE = timedelta(microseconds=1)
-_TABLES = (
-    CashSnapshotRow.__table__,
-    PositionSnapshotRow.__table__,
-    PositionSnapshotItem.__table__,
-    StrategySleevePositionRow.__table__,
-    StrategySleeveLedgerRow.__table__,
-)
 
 
 @dataclass(frozen=True)
@@ -96,28 +73,12 @@ class TickReplay:
     refused: tuple[RefusedFill, ...]
 
 
-def _sqlite_shims() -> None:
-    # Same shims as db.get_engine: the models use PostgreSQL column types.
-    compiler = _sqlite.base.SQLiteTypeCompiler
-    shims = {
-        "visit_JSONB": lambda self, type_, **kw: self.visit_JSON(JSON(), **kw),
-        "visit_ARRAY": lambda self, type_, **kw: self.visit_TEXT(Text(), **kw),
-        "visit_UUID": lambda self, type_, **kw: self.visit_VARCHAR(String(36), **kw),
-    }
-    for name, shim in shims.items():
-        setattr(compiler, name, shim)
-
-
 class ScratchLedger:
     """Real ledger services over an in-memory database that is thrown away."""
 
     def __init__(self) -> None:
-        _sqlite_shims()
-        self._engine = create_engine(
-            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-        )
-        Base.metadata.create_all(bind=self._engine, tables=list(_TABLES))
-        self._session = Session(bind=self._engine, autoflush=False)
+        # The scratch database and its rows are made in the storage layer.
+        self._engine, self._session = open_scratch_ledger()
         self._accounting = PostFillAccountingService(PositionLedgerService(), CashLedgerService())
         self._sleeves = StrategySleeveLedgerService()
 
@@ -167,44 +128,13 @@ class ScratchLedger:
         # Stamped just before the tick, so it is what ``get_latest`` returns to the
         # first fill; later ticks seed later, so earlier scratch rows never win.
         seed_at = now_utc - _SEED_BEFORE
-        run_id = uuid4()
         with SorUnitOfWork(self._session) as uow:
-            if cash_before is not None:
-                uow.cash_snapshots.upsert(
-                    CashSnapshotRow(
-                        snapshot_id=uuid4(),
-                        run_id=run_id,
-                        timestamp=seed_at,
-                        currency=cash_before.currency,
-                        cash=cash_before.cash,
-                        buying_power=cash_before.buying_power,
-                        reserved_cash=cash_before.reserved_cash,
-                        equity=cash_before.equity,
-                        source=OrderSource.BROKER_RECONCILED,
-                        capital_bucket=cash_before.capital_bucket,
-                        settled_cash=cash_before.settled_cash,
-                        unsettled_cash=cash_before.unsettled_cash,
-                    )
-                )
-            snapshot = PositionSnapshotRow(
-                snapshot_id=uuid4(),
-                run_id=run_id,
-                timestamp=seed_at,
-                source=OrderSource.BROKER_RECONCILED,
+            seed_recorded_books(
+                uow,
+                cash_before=cash_before,
+                positions_before=positions_before,
+                seed_at=seed_at,
             )
-            snapshot.positions = [
-                PositionSnapshotItem(
-                    snapshot_id=snapshot.snapshot_id,
-                    symbol=position.symbol,
-                    quantity=position.quantity,
-                    avg_cost=position.avg_cost,
-                    market_price=position.market_price,
-                    market_value=position.market_value,
-                    unrealized_pnl=position.unrealized_pnl,
-                )
-                for position in positions_before
-            ]
-            uow.position_snapshots.upsert(snapshot)
 
     def _apply(self, fill: Fill, now_utc: datetime) -> str | None:
         try:
