@@ -102,6 +102,10 @@ echo "exit $?"
 Exit code: `0` no unexplained difference; `2` unexplained differences; `3` the inputs could
 not be used (file missing, a line that is not an activity, no ticks, cut-off refused).
 
+Run it where any other `atp` command runs (the app container, or a checkout with the
+project's `.env` loaded: importing the CLI needs `JWT_SECRET` set, to any value). The
+replay opens the database in a read-only transaction and never contacts the broker.
+
 `--from` is optional (default: the first recorded event). `--all-ticks` prints every tick;
 the CSV always has every tick.
 
@@ -245,6 +249,20 @@ python -m pytest tests/application/ledger_replay tests/execution/test_alpaca_acc
 DATABASE_URL=postgresql+psycopg://ratp:<password>@localhost:5433/ratp_replay \
   PYTHONPATH=src:. python -m tests.utilities.ledger_replay_proof --work-dir /var/tmp/ledger-proof
 ```
+
+The second command generates 312 ticks, copies the database once per scenario
+(`ratp_replay_0` .. `_7`, dropped afterwards), and prints one line per scenario:
+
+| Scenario | Must give |
+|---|---|
+| `clean` | exit 0, no difference on any tick |
+| `late_fill` (broker fills after the poll, next tick applies it) | exit 0, `pending_fill` |
+| `resync_holds_back_pending_fill` (the fixed resync) | exit 0 |
+| `missed_fill` (Finding 21) | exit 2, `missed_fill`, red from the first reconciling tick after the fill |
+| `partial_fill_applied_as_full` (Finding 23) | exit 2, `over_applied_fill`, red at that tick |
+| `fill_the_ledger_refused` (Finding 23, the second sell) | exit 2, `fill_not_booked`, red at that tick |
+| `resync_counts_pending_fill_twice` (Finding 25) | exit 2, `resync_double_count`, red at the next session's first tick |
+| `two_runs_one_tick` | exit 2, `ledger_drops_fill` |
 
 Generated data is for finding bugs in the replay. It is never a score for the paper account.
 

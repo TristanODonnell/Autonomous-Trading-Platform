@@ -763,6 +763,35 @@ class RecordedHistory:
                 return row
         raise LookupError(f"no fill at {tick} with side={side} qty>={min_qty}")
 
+    def tick_with_fill(
+        self, day: date, *, side: Side | None = None, min_qty: int = 1, start: int = 0
+    ) -> datetime:
+        """The first tick of ``day``, from its ``start``-th trading tick on, that applied
+        a fill of this side and size."""
+        for tick in self.ticks_with_fills(day)[start:]:
+            if any(
+                (side is None or row.side == side) and Decimal(row.quantity) >= min_qty
+                for row in self.fills_at(tick)
+            ):
+                return tick
+        raise LookupError(f"no tick on {day} with a fill side={side} qty>={min_qty}")
+
+    def last_buy_not_sold_again(self, day: date) -> FillRow:
+        """The session's last buy whose symbol is not sold later that session.
+
+        Such a fill can be moved to after the last tick (the broker fills it after the
+        final poll) without any other recorded fill of the day depending on its shares.
+        """
+        sold_later: set[str] = set()
+        for tick in reversed(self.ticks_with_fills(day)):
+            fills = self.fills_at(tick)
+            sold_here = {row.symbol for row in fills if row.side == Side.SELL}
+            for row in fills:
+                if row.side == Side.BUY and row.symbol not in sold_later | sold_here:
+                    return row
+            sold_later |= sold_here
+        raise LookupError(f"no buy on {day} that is not sold again later that session")
+
     def one_fill_per_run(self, tick: datetime) -> None:
         """Leave ``tick`` applying at most one fill per submitting run.
 
@@ -1112,15 +1141,15 @@ def apply_scenario(recorded: RecordedHistory, name: str) -> ScenarioExpectation:
         return ScenarioExpectation(passes=True, describes="the history as recorded")
 
     if name == "late_fill":
-        tick = recorded.ticks_with_fills(first_day)[3]
+        tick = recorded.tick_with_fill(first_day, side=Side.BUY, start=3)
         recorded.make_fill_late(recorded.pick_fill(tick, side=Side.BUY).fill_id)
         return ScenarioExpectation(
             passes=True, describes="a fill the broker made after the poll, applied a tick later"
         )
 
     if name == "missed_fill":
-        day_ticks = recorded.ticks_with_fills(resync_night)
-        tick = day_ticks[len(day_ticks) // 2]
+        halfway = len(recorded.ticks_with_fills(resync_night)) // 2
+        tick = recorded.tick_with_fill(resync_night, side=Side.SELL, start=halfway)
         recorded.drop_fill(recorded.pick_fill(tick, side=Side.SELL).fill_id)
         return ScenarioExpectation(
             passes=False,
@@ -1130,7 +1159,7 @@ def apply_scenario(recorded: RecordedHistory, name: str) -> ScenarioExpectation:
         )
 
     if name == "partial_fill_applied_as_full":
-        tick = recorded.ticks_with_fills(first_day)[5]
+        tick = recorded.tick_with_fill(first_day, min_qty=4, start=5)
         fill = recorded.pick_fill(tick, min_qty=4)
         recorded.split_into_partial_fills(
             fill.fill_id, first_qty=1, rest_delay=timedelta(minutes=7)
@@ -1157,7 +1186,7 @@ def apply_scenario(recorded: RecordedHistory, name: str) -> ScenarioExpectation:
         )
 
     if name in ("resync_holds_back_pending_fill", "resync_counts_pending_fill_twice"):
-        fill = recorded.pick_fill(recorded.ticks_with_fills(resync_night)[-1], side=Side.BUY)
+        fill = recorded.last_buy_not_sold_again(resync_night)
         resync_at = next(at for at in history.resync_at if last_tick < at < next_open)
         recorded.make_fill_late(
             fill.fill_id, executed_at=last_tick + timedelta(seconds=45), applied_at=next_open

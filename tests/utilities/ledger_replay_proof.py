@@ -104,6 +104,8 @@ def _replay(url: str, activity: Path, out_dir: Path, name: str, cutoff: str) -> 
         capture_output=True,
         text=True,
         check=False,
+        # Importing the CLI imports the REST app, which wants a JWT secret.
+        env={"JWT_SECRET": "proof-run-only-not-a-secret-0000000", **os.environ},
     )
     (out_dir / f"{name}.txt").write_text(process.stdout + process.stderr, encoding="utf-8")
     return process.returncode, (json.loads(report.read_text()) if report.is_file() else {})
