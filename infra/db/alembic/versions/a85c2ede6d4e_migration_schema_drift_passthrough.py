@@ -113,7 +113,12 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Reverse the runtime contract/ORM schema drift fixes."""
-    if not _has_column("ticker_lifecycle_events", "created_at"):
+    # ticker_lifecycle_events is created by a later revision, so at this point of a
+    # downgrade it is already gone; without the table check the ADD COLUMN failed with
+    # 'relation "ticker_lifecycle_events" does not exist'.
+    if _has_table("ticker_lifecycle_events") and not _has_column(
+        "ticker_lifecycle_events", "created_at"
+    ):
         op.add_column(
             "ticker_lifecycle_events",
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=True),
@@ -128,7 +133,9 @@ def downgrade() -> None:
             nullable=False,
         )
 
-    if not _has_column("ticker_lifecycle_events", "new_symbol"):
+    if _has_table("ticker_lifecycle_events") and not _has_column(
+        "ticker_lifecycle_events", "new_symbol"
+    ):
         op.add_column(
             "ticker_lifecycle_events",
             sa.Column("new_symbol", sa.String(), nullable=True),
@@ -208,6 +215,10 @@ def downgrade() -> None:
             existing_type=postgresql.JSONB(astext_type=sa.Text()),
             existing_nullable=True,
         )
+
+
+def _has_table(table_name: str) -> bool:
+    return table_name in inspect(op.get_bind()).get_table_names()
 
 
 def _has_column(table_name: str, column_name: str) -> bool:

@@ -6,6 +6,13 @@ from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+# Imports nothing from the app, so it is safe ahead of the env block below.
+from tests.utilities.network_guard import (
+    DUMMY_PAPER_BROKER_API_KEY,
+    DUMMY_PAPER_BROKER_API_SECRET,
+    NetworkGuard,
+)
+
 # ── Env vars required before any app import ──────────────────────────────────
 # Must run before anything imports autonomous_trading_platform: config.settings
 # calls load_dotenv() at import, and .env's DATABASE_URL points at the dev
@@ -20,6 +27,12 @@ os.environ.setdefault("NO_LIVE_TRADING", "true")
 os.environ.setdefault("SHADOW_MODE_ENABLED", "false")
 os.environ.setdefault("JWT_SECRET", "test-secret-do-not-use-in-prod-1234")
 os.environ.setdefault("JWT_ALGORITHM", "HS256")
+# Dummy broker credentials: config/broker_config_validator.py refuses to build Settings in
+# paper mode without them, so the suite needs some. Set here, before load_dotenv runs, they
+# also win over a developer's .env, so an unmarked test can never carry real paper keys.
+# An explicit shell value still wins (the external Alpaca smoke tests are run that way).
+os.environ.setdefault("PAPER_BROKER_API_KEY", DUMMY_PAPER_BROKER_API_KEY)
+os.environ.setdefault("PAPER_BROKER_API_SECRET", DUMMY_PAPER_BROKER_API_SECRET)
 
 import jwt
 import pytest
@@ -35,6 +48,9 @@ _engine = create_engine(
     poolclass=StaticPool,
 )
 
+from autonomous_trading_platform.api.dependencies import (  # noqa: E402
+    get_alpaca_broker_client,
+)
 from autonomous_trading_platform.db import get_request_session  # noqa: E402
 from tests.utilities.corporate_action_ingestion_cycle_fixture import (  # noqa: E402
     SeededCorporateActionIngestionCycleFixture,
@@ -108,6 +124,23 @@ JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGORITHM = os.environ["JWT_ALGORITHM"]
 
 
+@pytest.fixture(autouse=True)
+def network_guard(request: pytest.FixtureRequest) -> Generator[NetworkGuard | None, None, None]:
+    """Fail any test not marked ``external`` that opens a socket to a non-local host.
+
+    See tests/utilities/network_guard.py for what the guard sees and what it does not.
+    """
+    if request.node.get_closest_marker("external") is not None:
+        yield None
+        return
+    guard = NetworkGuard()
+    with guard.active():
+        yield guard
+    message = guard.failure_message()
+    if message is not None:
+        pytest.fail(message, pytrace=False)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def create_tables() -> None:
     """Create all ORM tables once for the test session."""
@@ -145,6 +178,13 @@ def client(db_session: Session) -> TestClient:
         yield db_session
 
     app.dependency_overrides[get_request_session] = override_get_session
+    # No broker in the unit suite. The real dependency builds an AlpacaBrokerClient, and
+    # /portfolio/summary, /holdings and /allocation then ask paper-api.alpaca.markets first
+    # and only fall back to the database when that call fails. So these routes' tests passed
+    # by a swallowed network error, and with real paper keys in the environment they would
+    # have answered from the real account instead of the seeded rows. A test that wants a
+    # broker sets its own override on `client.app`.
+    app.dependency_overrides[get_alpaca_broker_client] = lambda: None
 
     return TestClient(app, raise_server_exceptions=True)
 

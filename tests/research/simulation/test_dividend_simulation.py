@@ -333,10 +333,15 @@ class TestDividendCashApplication:
             ],
         )
 
-        if result.dividend_log.empty:
-            pytest.skip("No dividend log entry — position may not have been acquired in time")
+        # The scenario is guaranteed by the price sequence: bar 2 closes up (102 > 101), the
+        # BUY fills at bar 3's open, and bar 3 is the ex-date, so the position is held when
+        # the dividend is applied. This used to skip when the log was empty.
+        assert list(result.trade_logs["side"]) == ["buy"]
+        assert len(result.dividend_log) == 1, "one held position, one ex-date: one entry"
 
         row = result.dividend_log.iloc[0]
+        assert row["shares_held"] == pytest.approx(float(result.trade_logs["quantity"].iloc[0]))
+        assert row["shares_held"] > 0
         assert row["symbol"] == _SYMBOL
         assert row["dividend_per_share"] == pytest.approx(float(dividend_per_share))
         assert row["cash_applied"] == pytest.approx(row["shares_held"] * float(dividend_per_share))
@@ -507,13 +512,13 @@ class TestMultipleDividendEvents:
             ],
         )
 
-        # Up to 2 dividend log entries if position is held on both dates
-        if not result.dividend_log.empty:
-            assert len(result.dividend_log) <= 2
-            # Each row's cash_applied = shares × per_share
-            for _, row in result.dividend_log.iterrows():
-                expected = row["shares_held"] * row["dividend_per_share"]
-                assert row["cash_applied"] == pytest.approx(expected, abs=1e-6)
+        # At least one of the two ex-dates falls while the position is held.
+        assert not result.dividend_log.empty, "scenario did not happen: no dividend applied"
+        assert len(result.dividend_log) <= 2
+        # Each row's cash_applied = shares × per_share
+        for _, row in result.dividend_log.iterrows():
+            expected = row["shares_held"] * row["dividend_per_share"]
+            assert row["cash_applied"] == pytest.approx(expected, abs=1e-6)
 
     def test_two_events_different_symbols(self) -> None:
         prices_a = [100.0, 101.0, 102.0, 102.0, 102.0]
@@ -612,11 +617,11 @@ class TestEquityTotalReturn:
         base_equity = r_base.equity_curve["equity"].iloc[-1]
         div_equity = r_div.equity_curve["equity"].iloc[-1]
 
-        # If a position was held, dividend run must have higher final equity
-        if not r_div.dividend_log.empty:
-            assert div_equity > base_equity, (
-                f"dividend equity ({div_equity}) should exceed baseline ({base_equity})"
-            )
+        # The position is held on the ex-date, so the dividend run ends with more equity.
+        assert not r_div.dividend_log.empty, "scenario did not happen: no dividend applied"
+        assert div_equity > base_equity, (
+            f"dividend equity ({div_equity}) should exceed baseline ({base_equity})"
+        )
 
     def test_equity_equals_cash_plus_positions_value_at_every_bar(self) -> None:
         prices = [100.0, 101.0, 102.0, 102.0, 102.0]
@@ -1079,13 +1084,13 @@ class TestDividendDeterministicReplay:
             ],
         )
 
-        # If positions were held, the large dividend run must show higher total dividend cash
+        # The position is held on the ex-date in both runs, so the larger dividend pays more.
         total_small = r_small.equity_curve["dividend_cash_bar"].sum()
         total_large = r_large.equity_curve["dividend_cash_bar"].sum()
-        if not r_small.dividend_log.empty:
-            assert total_large > total_small, (
-                "larger dividend per share must produce more dividend cash"
-            )
+        assert not r_small.dividend_log.empty, "scenario did not happen: no dividend applied"
+        assert total_large > total_small, (
+            "larger dividend per share must produce more dividend cash"
+        )
 
     def test_no_dividend_events_produces_empty_dividend_log(self) -> None:
         prices = [100.0, 101.0, 102.0, 102.0, 102.0]

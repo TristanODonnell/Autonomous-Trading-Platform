@@ -15,5 +15,8 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
+      # Not the frontend (ESLint's job, `npm run lint`) and not the IDE's own files.
       - id: end-of-file-fixer
+        exclude: ^(frontend/|\.idea/)
       - id: trailing-whitespace
+        exclude: ^(frontend/|\.idea/)

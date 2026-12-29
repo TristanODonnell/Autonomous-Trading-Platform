@@ -24,11 +24,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.12"
+          python-version: "3.11"
 
       # Frozen from 30 min before the NYSE open to 30 min after the close (09:00-16:30 ET
       # on a normal day); holidays and half days come from the exchange calendar.
@@ -74,7 +73,7 @@ jobs:
 
       - name: Deploy via SSH
         if: github.event_name == 'workflow_dispatch' || steps.window.outputs.frozen == 'false'
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
         env:
           DEPLOY_TRIGGER: ${{ steps.trigger.outputs.trigger }}
           DEPLOY_ACTOR: ${{ github.actor }}

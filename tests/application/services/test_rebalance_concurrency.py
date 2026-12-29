@@ -525,10 +525,15 @@ def test_rebalance_id_embedded_in_override_reason(db_session: Session) -> None:
     fixed_id = "trace-rebalance-001"
 
     result = _make_service(db_session).rebalance(actor="test", rebalance_run_id=fixed_id)
-    if result.noop:
-        pytest.skip("No overrides written in noop scenario")
+
+    # The seed guarantees a real change: one approved strategy and no override yet, so the
+    # rebalance moves it from nothing to an allocation. This used to skip on a no-op, which
+    # would have hidden a rebalance that stopped writing overrides at all.
+    assert result.noop is False
+    assert result.skipped_reason is None
 
     overrides = db_session.query(AllocationOverrides).filter_by(is_active=True).all()
+    assert [override.strategy_id for override in overrides] == ["alpha"]
     for override in overrides:
         assert fixed_id in override.override_reason
 
