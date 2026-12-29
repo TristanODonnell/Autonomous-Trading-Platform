@@ -127,6 +127,18 @@ markers = [
   "asyncio: mark test as async"
 ]
 
+# --- coverage (pytest --cov=autonomous_trading_platform; CI reports it, no minimum yet) ---
+[tool.coverage.run]
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+show_missing = false
+exclude_also = [
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+]
+
 # --- mypy ---
 [tool.mypy]
 python_version = "3.11"

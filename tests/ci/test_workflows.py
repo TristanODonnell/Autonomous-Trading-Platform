@@ -104,3 +104,45 @@ def test_ci_installs_the_pinned_requirements_not_open_ranges() -> None:
             "production runs"
         )
     assert any("-r requirements.txt" in command for command in install_commands)
+
+
+def _ci_job(name: str) -> dict[str, Any]:
+    jobs = _load(WORKFLOWS_DIR / "ci.yml")["jobs"]
+    assert name in jobs, f"ci.yml has no `{name}` job"
+    job = jobs[name]
+    assert isinstance(job, dict)
+    return job
+
+
+def _run_commands(job: dict[str, Any]) -> list[str]:
+    return [str(step["run"]) for step in job["steps"] if "run" in step]
+
+
+def test_ci_tests_run_in_parallel_with_coverage_and_a_pip_cache() -> None:
+    job = _ci_job("test")
+    commands = _run_commands(job)
+
+    (pytest_command,) = [command for command in commands if "-m pytest" in command]
+    assert "-n auto" in pytest_command, "pytest-xdist is not used"
+    assert "--cov=autonomous_trading_platform" in pytest_command
+    assert "--cov-report=xml" in pytest_command
+    assert '-m "not external"' in pytest_command, "external tests must stay out of CI"
+
+    (setup_python,) = [
+        step
+        for step in job["steps"]
+        if str(step.get("uses", "")).startswith("actions/setup-python@")
+    ]
+    assert setup_python["with"]["cache"] == "pip"
+    assert "requirements-dev.txt" in setup_python["with"]["cache-dependency-path"]
+
+
+def test_ci_migrates_the_database_once_before_the_parallel_tests() -> None:
+    # Workers that each ran `alembic upgrade head` on an empty database would race.
+    commands = _run_commands(_ci_job("test"))
+
+    migrate = next(i for i, command in enumerate(commands) if "alembic" in command)
+    tests = next(i for i, command in enumerate(commands) if "-m pytest" in command)
+
+    assert "upgrade head" in commands[migrate]
+    assert migrate < tests

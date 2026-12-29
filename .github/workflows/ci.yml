@@ -17,6 +17,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Prepare env for CI
         run: |
@@ -40,6 +44,17 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
           pip install --no-deps -e .
 
+      # Once, before the tests. The schema-drift tests also run `alembic upgrade head`; with
+      # the suite split across workers they would otherwise race each other to create the
+      # same tables in an empty database. Done here first, theirs is a no-op.
+      - name: Migrate the CI database
+        env:
+          DATABASE_URL: postgresql+psycopg://ratp:ratp_password@localhost:5433/ratp
+        run: alembic -c infra/db/alembic.ini upgrade head
+
+      # -n auto: one worker per CPU (pytest-xdist). --cov: line and branch coverage of the
+      # package, written to coverage.xml (uploaded below) and summarised on the run's
+      # summary page. No minimum is enforced yet.
       - name: Run tests
         env:
           APP_ENV: test
@@ -47,7 +62,29 @@ jobs:
           TRADING_ENVIRONMENT: paper
           PAPER_BROKER_API_KEY: ci-paper-key
           PAPER_BROKER_API_SECRET: ci-paper-secret
-        run: python -m pytest -m "not external"
+        run: >-
+          python -m pytest -m "not external" -n auto
+          --cov=autonomous_trading_platform --cov-report=xml
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f .coverage ]; then
+            {
+              echo "### Coverage"
+              echo '```'
+              python -m coverage report --skip-covered --sort=cover | tail -n 40
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: warn
 
       - name: Tear down
         if: always()
@@ -65,6 +102,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       # The versions production runs: requirements.txt is what the Dockerfile installs.
       # requirements-dev.txt is the same pins plus the test tools (compiled against it;

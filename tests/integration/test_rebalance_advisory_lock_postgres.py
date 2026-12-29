@@ -28,13 +28,27 @@ pytestmark = pytest.mark.integration
 _try_lock = QualityBasedReallocationService._try_acquire_advisory_lock
 
 
+# The rebalance lock is one lock per database, so two of these tests running at the same
+# time against the same Postgres (pytest-xdist workers, two developers, two CI jobs) would
+# see each other's locks. Each test therefore holds this second, unrelated advisory lock for
+# its whole duration, which makes them take turns whatever runs them.
+_TEST_MUTEX_KEY = _REBALANCE_ADVISORY_LOCK_KEY ^ 0x5EED_7E57
+
+
 @pytest.fixture()
 def engine() -> Iterator[Engine]:
     engine = create_engine(require_postgres_url(), pool_size=4, max_overflow=0)
+    mutex = create_engine(require_postgres_url(), isolation_level="AUTOCOMMIT")
     try:
-        yield engine
+        with mutex.connect() as turn:
+            turn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _TEST_MUTEX_KEY})
+            try:
+                yield engine
+            finally:
+                turn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _TEST_MUTEX_KEY})
     finally:
         engine.dispose()
+        mutex.dispose()
 
 
 @pytest.fixture()
