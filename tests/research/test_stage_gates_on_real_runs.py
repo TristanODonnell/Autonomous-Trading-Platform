@@ -219,6 +219,20 @@ def test_monte_carlo_drops_on_the_paths_and_on_the_base_run(runs) -> None:
         assert _filter_reasons(rising, family) == []
 
 
+def test_monte_carlo_paths_differ_from_one_another_on_the_real_engine(runs) -> None:
+    """Backlog [7.10 #1], the box as written: a Monte Carlo of the real engine's run
+    has a spread. Before plan R1 every "trial" was the same simulation again and the
+    spread of Sharpe was exactly 0.0, so the pass rate could only be 0 or 1."""
+    for dataset in ("rises_then_falls", "falls_then_rises"):
+        stage = runs.stage(dataset, MONTE_CARLO)
+        for family in ("mean_reversion", "momentum"):
+            paths = _evidence(stage, family).mc_aggregation
+            # Not "> 0": paths that are all one path still differ in the last bit
+            # (1e-14, seen with the resampling switched off).
+            assert paths.sharpe_dist.std > 1e-6
+            assert paths.sharpe_dist.p05 < paths.sharpe_dist.p95
+
+
 def test_regime_gate_reports_as_the_hook_has_it_and_drops_when_enforced(runs) -> None:
     reported = runs.stage(
         "rises_then_falls", REGIME, after=(MONTE_CARLO,), adjust=_regime_sized_for_daily_bars
