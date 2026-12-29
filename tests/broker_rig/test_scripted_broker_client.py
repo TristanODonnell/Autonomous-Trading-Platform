@@ -152,16 +152,17 @@ def test_a_timeout_after_the_broker_took_the_order() -> None:
     assert found is not None and found["symbol"] == "SPY"
 
 
-def test_the_documented_lookup_route_switch_hides_the_route_the_client_uses() -> None:
+def test_the_documented_lookup_route_switch_hides_the_route_the_client_used_to_ask() -> None:
+    """Since backlog [3.8 #2] the client asks the documented route, so with the switch
+    on it still finds the order; the route it asked before is the one that is gone."""
     broker = _broker(faults=BrokerFaultMix(documented_lookup_route_only=True))
     client = ScriptedBrokerClient(broker)
     client.submit_order(_order())
 
-    assert client.get_order_by_client_order_id("c-1") is None
-    documented = client.client.get(
-        "/v2/orders:by_client_order_id", params={"client_order_id": "c-1"}
-    )
-    assert documented.status_code == 200
+    found = client.get_order_by_client_order_id("c-1")
+    assert found is not None and found["client_order_id"] == "c-1"
+    undocumented = client.client.get("/v2/orders/c-1", params={"by": "client_order_id"})
+    assert undocumented.status_code == 404
 
 
 def test_a_refusal_is_the_clients_rejection_error() -> None:

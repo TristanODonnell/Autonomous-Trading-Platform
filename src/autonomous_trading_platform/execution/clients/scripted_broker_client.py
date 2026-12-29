@@ -85,10 +85,11 @@ class BrokerFaultMix:
     missing_quote: float = 0.0  # a symbol is absent from latest trades
     stale_quote: float = 0.0  # a symbol's latest trade is the previous bar's
     # --- the client-order-id lookup route --------------------------------------------
-    # The platform asks GET /v2/orders/{client_order_id}?by=client_order_id. Alpaca's
-    # documented route is GET /v2/orders:by_client_order_id?client_order_id=... When
-    # true the stand-in answers only the documented one (backlog [3.8 #2]: unverified
-    # on a real account, so this is a switch, not the default).
+    # Alpaca's documented route is GET /v2/orders:by_client_order_id?client_order_id=...
+    # and the platform asks that one since backlog [3.8 #2]; before, it asked
+    # GET /v2/orders/{client_order_id}?by=client_order_id. When true the stand-in
+    # answers only the documented one (which of the two a real account serves is
+    # unverified, so this is a switch, not the default).
     documented_lookup_route_only: bool = False
 
     def enabled(self) -> dict[str, float]:

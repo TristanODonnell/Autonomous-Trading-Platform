@@ -530,8 +530,8 @@ def finding_25_resync_with_open_fill(sabotage: Sequence[Sabotage] = ()) -> Scena
 
 def open_5xx_where_the_order_landed(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The broker answers 504 to a submit it did accept. The platform must end up
-    tracking that order (backlog [3.8 #8]: it retries blind, the broker refuses the
-    copy, and the live order is recorded REJECTED)."""
+    tracking that order (backlog [3.8 #8], fixed: it retried blind, the broker refused
+    the copy, and the live order was recorded REJECTED; now it looks the order up)."""
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_5xx_where_the_order_landed"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -543,8 +543,9 @@ def open_5xx_where_the_order_landed(sabotage: Sequence[Sabotage] = ()) -> Scenar
 
 def open_timeout_documented_lookup_route(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """A submit times out after the broker took the order, and the broker serves only
-    Alpaca's documented lookup route (backlog [3.8 #2]: the client asks a different
-    one, unverified against a real account)."""
+    Alpaca's documented lookup route (backlog [3.8 #2], fixed: the client asked a
+    different one; it now asks the documented one. Which route the real paper API
+    serves still needs the owner's key to settle)."""
     config = _config(faults=BrokerFaultMix(documented_lookup_route_only=True))
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_timeout_documented_lookup_route"
@@ -829,7 +830,6 @@ SCENARIOS: dict[str, Scenario] = {
             "a 5xx on a submit the broker accepted ends with the order tracked",
             ("live_order_recorded_as_rejected", "order_sent_again_after_broker_had_it", *_BOOKS),
             open_5xx_where_the_order_landed,
-            open_defect="known: backlog [3.8 #8]",
         ),
         Scenario(
             "open_timeout_documented_lookup_route",
@@ -837,7 +837,6 @@ SCENARIOS: dict[str, Scenario] = {
             "a timed-out submit is found again when the broker serves the documented route",
             ("live_order_recorded_as_rejected", "broker_order_unknown_to_platform", *_BOOKS),
             open_timeout_documented_lookup_route,
-            open_defect="known: backlog [3.8 #2] (needs the owner's paper key to settle)",
         ),
         Scenario(
             "open_partial_fill_prices",
