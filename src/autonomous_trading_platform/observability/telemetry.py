@@ -4,6 +4,7 @@ import atexit
 import logging
 import os
 import socket
+from collections.abc import Sequence
 
 from opentelemetry import metrics, trace
 from opentelemetry._logs import set_logger_provider
@@ -12,11 +13,67 @@ from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExport
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics import Histogram, MeterProvider
+from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+# Every duration in observability/metrics.py is recorded in seconds with unit="s".
+# The SDK's default histogram boundaries (0, 5, 10, 25 ... 10000) are sized for
+# milliseconds: a 200 ms broker call landed in (0, 5] and p95 read about 4.75 s
+# whatever the real latency was. The first eleven boundaries are the usual
+# second-scale latency set; the tail keeps cycle, job and research-stage
+# durations (minutes to hours) out of the +Inf bucket, where a quantile would
+# read a flat 10 s.
+SECONDS_UNIT = "s"
+SECONDS_HISTOGRAM_BOUNDARIES: tuple[float, ...] = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1,
+    2.5,
+    5,
+    10,
+    30,
+    60,
+    120,
+    300,
+    600,
+    1800,
+    3600,
+    7200,
+)
+
+
+def metric_views() -> list[View]:
+    """Views applied to every MeterProvider this platform builds.
+
+    Selects on the instrument unit, not the name, so histograms of dollars,
+    counts and ratios keep the default boundaries.
+    """
+    return [
+        View(
+            instrument_type=Histogram,
+            instrument_unit=SECONDS_UNIT,
+            aggregation=ExplicitBucketHistogramAggregation(boundaries=SECONDS_HISTOGRAM_BOUNDARIES),
+        )
+    ]
+
+
+def build_meter_provider(
+    resource: Resource, metric_readers: Sequence[MetricReader]
+) -> MeterProvider:
+    return MeterProvider(
+        resource=resource,
+        metric_readers=list(metric_readers),
+        views=metric_views(),
+    )
 
 
 def setup_telemetry(service_name: str) -> None:
@@ -49,10 +106,7 @@ def setup_telemetry(service_name: str) -> None:
         OTLPMetricExporter(endpoint=grpc_endpoint, insecure=True),
         export_interval_millis=5000,
     )
-    meter_provider = MeterProvider(
-        resource=resource,
-        metric_readers=[metric_reader],
-    )
+    meter_provider = build_meter_provider(resource, [metric_reader])
     metrics.set_meter_provider(meter_provider)
 
     # Logs
