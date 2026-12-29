@@ -16,6 +16,7 @@ from autonomous_trading_platform.contracts.trading.fill import Fill
 from autonomous_trading_platform.contracts.trading.order_intent import OrderIntent
 from autonomous_trading_platform.contracts.trading.slippage_measurement import SlippageMeasurement
 from autonomous_trading_platform.observability.logging import get_logger
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.storage.sor.models.fill_quality_metrics import FillQualityMetrics
 from autonomous_trading_platform.storage.sor.repositories.core.fill_quality_metrics_repository import (
     FillQualityMetricsRepository,
@@ -360,8 +361,18 @@ class RealisedSlippageService:
             if raw is not None:
                 try:
                     return Decimal(str(raw))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # Stored but not a number: say so, the fallback log below reads
+                    # "absent" and would hide a corrupt record.
+                    record_swallowed_fault(
+                        logger,
+                        "fill_quality.adverse_threshold_unreadable",
+                        component="execution.fill_quality",
+                        exc=exc,
+                        intent_id=existing.intent_id,
+                        raw_value=str(raw),
+                        fallback_bps=str(_FALLBACK_ADVERSE_THRESHOLD_BPS),
+                    )
 
         logger.warning(
             "fill_quality.adverse_threshold_fallback",

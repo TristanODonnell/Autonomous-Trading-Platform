@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
+
 logger = logging.getLogger(__name__)
+
+_COMPONENT = "execution.portfolio_drawdown_governance"
 
 
 def fetch_broker_equity(broker_client: Any) -> float | None:
@@ -25,14 +30,24 @@ def fetch_broker_equity(broker_client: Any) -> float | None:
     try:
         value = get_account().get("equity")
         equity = float(value) if value is not None else None
-    except Exception:
-        logger.warning(
+    except Exception as exc:
+        record_swallowed_fault(
+            logger,
             "portfolio_drawdown_governance.broker_equity_unavailable",
-            extra={"fallback": "ledger_cash_snapshot"},
-            exc_info=True,
+            component=_COMPONENT,
+            exc=exc,
+            fallback="ledger_cash_snapshot",
         )
         return None
-    if equity is None or equity <= 0.0:
+    if equity is None or math.isnan(equity) or equity <= 0.0:
+        # The broker answered, with nothing the breaker can measure a drawdown from.
+        record_swallowed_fault(
+            logger,
+            "portfolio_drawdown_governance.broker_equity_unusable",
+            component=_COMPONENT,
+            fallback="ledger_cash_snapshot",
+            broker_equity=str(value),
+        )
         return None
     return equity
 
@@ -113,6 +128,11 @@ class PortfolioDrawdownConfig:
     max_drawdown_pct: drawdown threshold in [0, 1].  A value of 0.15 means the
         circuit breaker fires when the portfolio is more than 15% below its
         all-time peak equity.  Defaults to 0.15 (conservative but not hair-trigger).
+        from_settings() takes the tighter of the operator's ``max_drawdown_limit``
+        and ``portfolio_max_drawdown_pct``.
+
+    threshold_source: the operator setting that supplied max_drawdown_pct, so a
+        breach event says which limit fired.
 
     action: governance response to take when the threshold is breached.
 
@@ -131,6 +151,7 @@ class PortfolioDrawdownConfig:
     action: PortfolioDrawdownAction = PortfolioDrawdownAction.PAUSE_NEW_TRADING
     recovery_mode: PortfolioRecoveryMode = PortfolioRecoveryMode.MANUAL_RESUME_REQUIRED
     auto_kill_switch: bool = False
+    threshold_source: str = "portfolio_max_drawdown_pct"
 
     @classmethod
     def from_settings(cls, settings_row) -> PortfolioDrawdownConfig:
@@ -140,6 +161,16 @@ class PortfolioDrawdownConfig:
         service degrades gracefully if a column has not yet been migrated.
         """
         max_dd = float(getattr(settings_row, "portfolio_max_drawdown_pct", None) or 0.15)
+        threshold_source = "portfolio_max_drawdown_pct"
+
+        # The operator-facing "max drawdown limit" (settings page, replay fixtures) is a
+        # portfolio limit too. Nothing on the trading path read it before [9.8 #5], so a
+        # run traded on through a drawdown the operator had ruled out. The tighter of
+        # the two limits is the threshold; an unset or unusable limit changes nothing.
+        operator_limit = _usable_drawdown_limit(getattr(settings_row, "max_drawdown_limit", None))
+        if operator_limit is not None and operator_limit < max_dd:
+            max_dd = operator_limit
+            threshold_source = "max_drawdown_limit"
 
         action_str = str(
             getattr(settings_row, "portfolio_drawdown_action", None) or "pause_new_trading"
@@ -175,7 +206,52 @@ class PortfolioDrawdownConfig:
             action=action,
             recovery_mode=recovery,
             auto_kill_switch=auto_ks,
+            threshold_source=threshold_source,
         )
+
+
+def _usable_drawdown_limit(raw: Any) -> float | None:
+    """A drawdown limit as a fraction in (0, 1], or None when it is not one."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(value) or value <= 0.0 or value > 1.0:
+        return None
+    return value
+
+
+def _kill_switch_for(governance_repo: Any) -> Any | None:
+    """
+    The real kill switch on the governance repository's session, or None.
+
+    No caller on the trading or rebalance path hands this service a kill switch,
+    so ``activate_kill_switch`` used to pause trading without enabling the switch
+    ([8.8 #1]). The switch is built here from the same session, so it is written
+    in the same transaction as the breach.
+    """
+    from sqlalchemy.orm import Session
+
+    session = getattr(governance_repo, "session", None)
+    if not isinstance(session, Session):
+        return None
+
+    from autonomous_trading_platform.safety.services.kill_switch_service import (
+        KillSwitchService,
+    )
+    from autonomous_trading_platform.storage.sor.repositories.core.kill_switch_state_repository import (
+        KillSwitchStateRepository,
+    )
+    from autonomous_trading_platform.storage.sor.repositories.core.runtime_control_state_repository import (
+        RuntimeControlStateRepository,
+    )
+
+    return KillSwitchService(
+        repository=KillSwitchStateRepository(session=session),
+        runtime_control_repo=RuntimeControlStateRepository(session=session),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -247,7 +323,11 @@ class PortfolioDrawdownGovernanceService:
     ) -> None:
         self._repo = governance_repo
         self._audit = audit_repo
-        self._kill_switch = kill_switch_service
+        self._kill_switch = (
+            kill_switch_service
+            if kill_switch_service is not None
+            else _kill_switch_for(governance_repo)
+        )
 
     # ------------------------------------------------------------------
     # Primary evaluation entry point
@@ -402,6 +482,7 @@ class PortfolioDrawdownGovernanceService:
                     "peak_equity": current_peak,
                     "drawdown_pct": round(drawdown_pct, 6),
                     "threshold_pct": config.max_drawdown_pct,
+                    "threshold_source": config.threshold_source,
                     "drawdown_utilization": round(drawdown_utilization, 4),
                     "triggered_action": config.action.value,
                     "kill_switch_activated": kill_switch_activated,
@@ -625,6 +706,7 @@ class PortfolioDrawdownGovernanceService:
                 "peak_equity_usd": peak_equity,
                 "drawdown_pct": round(drawdown_pct, 6),
                 "threshold_pct": config.max_drawdown_pct,
+                "threshold_source": config.threshold_source,
                 "drawdown_utilization": round(drawdown_utilization, 4),
                 "triggered_action": config.action.value,
                 "recovery_mode": config.recovery_mode.value,

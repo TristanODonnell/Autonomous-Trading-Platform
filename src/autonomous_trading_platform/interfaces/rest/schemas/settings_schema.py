@@ -53,6 +53,9 @@ class OperatorSettingsResponse(BaseModel):
     # single-strategy cycle / no bench tier.
     portfolio_mode_enabled: bool = False
     bench_management_enabled: bool = False
+    # Per-strategy drawdown ladder: observe = events only; enforce = store the ladder
+    # state and apply the allocation scalars.
+    drawdown_ladder_mode: Literal["observe", "enforce"] = "observe"
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -111,6 +114,7 @@ class OperatorSettingsUpdateRequest(BaseModel):
     # `atp settings set` so the change lands with an OPERATOR_SETTINGS_UPDATED audit row.
     portfolio_mode_enabled: bool | None = None
     bench_management_enabled: bool | None = None
+    drawdown_ladder_mode: Literal["observe", "enforce"] | None = None
     reason: str | None = Field(default=None, max_length=500)
 
 

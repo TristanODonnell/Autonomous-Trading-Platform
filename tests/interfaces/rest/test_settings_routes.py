@@ -44,6 +44,7 @@ def test_get_settings_returns_default_operator_settings(client: TestClient) -> N
         "worker_result_require_matching_git_sha": True,
         "portfolio_mode_enabled": False,
         "bench_management_enabled": False,
+        "drawdown_ladder_mode": "observe",
         "metadata": {
             "source_of_truth": {
                 "automation_controls_source": "settings",
@@ -375,3 +376,40 @@ def test_put_settings_flips_portfolio_mode_with_an_audit_row(
         "previous": False,
         "new": True,
     }
+
+
+def test_put_settings_sets_the_drawdown_ladder_mode_and_audits_it(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    """[9.8 #2] The ladder mode is an explicit, audited operator setting."""
+    response = client.put(
+        "/api/v1/settings",
+        json={"drawdown_ladder_mode": "enforce", "reason": "enforce the ladder"},
+        headers=auth_headers(role="admin"),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["drawdown_ladder_mode"] == "enforce"
+
+    row = db_session.query(OperatorSettingsRow).one()
+    assert row.drawdown_ladder_mode == "enforce"
+    audit = (
+        db_session.query(AuditLogRow)
+        .filter(AuditLogRow.event_type == "OPERATOR_SETTINGS_UPDATED")
+        .order_by(AuditLogRow.event_timestamp.desc())
+        .first()
+    )
+    assert audit is not None
+    assert "drawdown_ladder_mode" in str(audit.metadata_)
+
+
+def test_put_settings_refuses_an_unknown_drawdown_ladder_mode(client: TestClient) -> None:
+    response = client.put(
+        "/api/v1/settings",
+        json={"drawdown_ladder_mode": "enforced", "reason": "typo"},
+        headers=auth_headers(role="admin"),
+    )
+
+    assert response.status_code == 422
+    assert "drawdown_ladder_mode" in response.text

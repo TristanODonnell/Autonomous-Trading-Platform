@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 from uuid import uuid4
@@ -18,6 +18,7 @@ from autonomous_trading_platform.contracts.common.enums import (
     Side,
     TimeInForce,
 )
+from autonomous_trading_platform.safety.services.runtime_gate_service import RuntimeGateService
 from autonomous_trading_platform.storage.sor.models.audit_logs import AuditLogRow
 from autonomous_trading_platform.storage.sor.models.broker_orders import BrokerOrder
 from autonomous_trading_platform.storage.sor.models.kill_switch_state import (
@@ -26,6 +27,9 @@ from autonomous_trading_platform.storage.sor.models.kill_switch_state import (
 )
 from autonomous_trading_platform.storage.sor.models.runtime_control_state import (
     RuntimeControlState,
+)
+from autonomous_trading_platform.storage.sor.repositories.core.runtime_gate_state_repository import (
+    RuntimeGateStateRepository,
 )
 
 
@@ -78,7 +82,16 @@ def test_safety_commands_are_registered() -> None:
             "--price",
             "100",
         ],
-        ["safety", "arm-live", "--reason", "window", "--armed-by", "operator"],
+        [
+            "safety",
+            "arm-live",
+            "--reason",
+            "window",
+            "--armed-by",
+            "operator",
+            "--expires-at",
+            "2099-01-01T00:00:00Z",
+        ],
         ["safety", "disarm-live"],
         ["safety", "enable-kill-switch", "--reason", "halt", "--updated-by", "operator"],
         [
@@ -252,13 +265,14 @@ def test_arm_live_accepts_expires_at(
 ) -> None:
     _patch_cli_env(monkeypatch)
     monkeypatch.setattr(safety, "get_session", _session_factory(db_session))
+    expires_at = datetime.now(UTC) + timedelta(hours=1)
 
     assert (
         safety.handle_arm_live(
             argparse.Namespace(
                 reason="supervised window",
                 armed_by="operator",
-                expires_at="2099-01-01T00:00:00Z",
+                expires_at=expires_at.isoformat(),
             )
         )
         == 0
@@ -266,8 +280,101 @@ def test_arm_live_accepts_expires_at(
     payload = _extract_json(capsys.readouterr().out)
 
     assert payload["armed"] is True
-    assert payload["expires_at"] == "2099-01-01T00:00:00+00:00"
-    assert payload["persistence"] == "process_local_only"
+    assert payload["expires_at"] == expires_at.isoformat()
+    assert payload["persistence"] == "system_of_record"
+
+
+def test_arm_live_requires_expires_at_on_the_command_line() -> None:
+    """[9.8 #3] The arm is stored, so the command refuses an arm with no end."""
+    parser = build_parser()
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["safety", "arm-live", "--reason", "window", "--armed-by", "operator"])
+
+
+def test_arm_live_is_stored_and_read_by_another_gate_service(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    """[9.8 #3] What `arm-live` writes is what the trading process reads."""
+    _patch_cli_env(monkeypatch)
+    monkeypatch.setattr(safety, "get_session", _session_factory(db_session))
+
+    def _trading_process_gate() -> RuntimeGateService:
+        return RuntimeGateService(repository=RuntimeGateStateRepository(session=db_session))
+
+    assert _trading_process_gate().is_armed() is False
+
+    assert (
+        safety.handle_arm_live(
+            argparse.Namespace(
+                reason="supervised window",
+                armed_by="operator",
+                expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            )
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert _trading_process_gate().is_armed() is True
+    armed_events = (
+        db_session.query(AuditLogRow)
+        .filter(AuditLogRow.event_type == "LIVE_RUNTIME_GATE_ARMED")
+        .all()
+    )
+    assert len(armed_events) == 1
+
+    assert safety.handle_disarm_live(argparse.Namespace()) == 0
+    payload = _extract_json(capsys.readouterr().out)
+
+    assert payload["armed"] is False
+    assert _trading_process_gate().is_armed() is False
+    assert (
+        db_session.query(AuditLogRow)
+        .filter(AuditLogRow.event_type == "LIVE_RUNTIME_GATE_DISARMED")
+        .count()
+        == 1
+    )
+
+
+def test_arm_live_longer_than_the_allowed_window_is_refused(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored arm is a short-lived token: `--expires-at 2099-...` must not arm for good."""
+    _patch_cli_env(monkeypatch)
+    monkeypatch.setenv("RUNTIME_GATE_MAX_ARM_HOURS", "8")
+    monkeypatch.setattr(safety, "get_session", _session_factory(db_session))
+
+    with pytest.raises(ValueError, match="longest allowed arm"):
+        safety.handle_arm_live(
+            argparse.Namespace(
+                reason="supervised window",
+                armed_by="operator",
+                expires_at="2099-01-01T00:00:00Z",
+            )
+        )
+
+    gate = RuntimeGateService(repository=RuntimeGateStateRepository(session=db_session))
+    assert gate.is_armed() is False
+
+
+def test_arm_live_without_expiry_is_refused_and_stores_nothing(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_cli_env(monkeypatch)
+    monkeypatch.setattr(safety, "get_session", _session_factory(db_session))
+
+    with pytest.raises(ValueError, match="expires-at"):
+        safety.handle_arm_live(
+            argparse.Namespace(reason="supervised window", armed_by="operator", expires_at=None)
+        )
+
+    gate = RuntimeGateService(repository=RuntimeGateStateRepository(session=db_session))
+    assert gate.is_armed() is False
 
 
 def test_audit_log_lists_safety_events(

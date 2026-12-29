@@ -169,6 +169,7 @@ BACKTEST_STATE_TABLES: tuple[str, ...] = (
     "allocation_overrides",
     "runtime_control_state",
     "kill_switch_state",
+    "runtime_gate_state",
     "strategy_health_states",
     "portfolio_drawdown_governance_state",
     "drawdown_governance_ladder_states",

@@ -36,7 +36,10 @@ from autonomous_trading_platform.safety.services.order_throttle_service import (
 from autonomous_trading_platform.safety.services.pre_trade_risk_service import (
     PreTradeRiskService,
 )
-from autonomous_trading_platform.safety.services.runtime_gate_service import RuntimeGateService
+from autonomous_trading_platform.safety.services.runtime_gate_service import (
+    RuntimeGateService,
+    max_arm_window_from_settings,
+)
 from autonomous_trading_platform.storage.sor.models.kill_switch_state import (
     KILL_SWITCH_SINGLETON_ID,
     KillSwitchState,
@@ -52,6 +55,9 @@ from autonomous_trading_platform.storage.sor.repositories.core.kill_switch_state
 )
 from autonomous_trading_platform.storage.sor.repositories.core.runtime_control_state_repository import (
     RuntimeControlStateRepository,
+)
+from autonomous_trading_platform.storage.sor.repositories.core.runtime_gate_state_repository import (
+    RuntimeGateStateRepository,
 )
 
 _SAFETY_AUDIT_COMPONENTS = {"safety", "controls", "safety.order_idempotency", "pre_trade_risk"}
@@ -190,10 +196,20 @@ def register(subparsers) -> None:
     pre_trade_parser.add_argument("--bar-timestamp")
     pre_trade_parser.set_defaults(func=handle_pre_trade_check)
 
-    arm_parser = safety_subparsers.add_parser("arm-live", help="Arm live trading")
+    arm_parser = safety_subparsers.add_parser(
+        "arm-live",
+        help="Arm live trading until --expires-at (stored; read by the process that trades)",
+    )
     arm_parser.add_argument("--reason", required=True)
     arm_parser.add_argument("--armed-by", required=True)
-    arm_parser.add_argument("--expires-at")
+    arm_parser.add_argument(
+        "--expires-at",
+        required=True,
+        help=(
+            "UTC time the arm ends, e.g. 2027-03-01T21:00:00Z. The arm is stored, so it must "
+            "end, no later than RUNTIME_GATE_MAX_ARM_HOURS (default 24) from now."
+        ),
+    )
     arm_parser.set_defaults(func=handle_arm_live)
 
     disarm_parser = safety_subparsers.add_parser("disarm-live", help="Disarm live trading")
@@ -224,12 +240,18 @@ def register(subparsers) -> None:
     gate_status_parser.set_defaults(func=handle_gate_status)
 
 
+_RUNTIME_GATE_PERSISTENCE = "system_of_record"
+
+
 def build_dependencies() -> SafetyDependencies:
     settings = Settings()
     environment_policy = EnvironmentSafetyPolicy(settings)
     session = get_session()
 
-    runtime_gate_service = RuntimeGateService()
+    runtime_gate_service = RuntimeGateService(
+        repository=RuntimeGateStateRepository(session=session),
+        max_arm_window=max_arm_window_from_settings(settings),
+    )
     runtime_control_repository = RuntimeControlStateRepository(session=session)
     kill_switch_repository = KillSwitchStateRepository(session=session)
     audit_log_repository = AuditLogRepository(session=session)
@@ -299,23 +321,42 @@ def handle_assert_gate(args: argparse.Namespace) -> int:
 def handle_arm_live(args: argparse.Namespace) -> int:
     deps = build_dependencies()
     try:
-        expires_at = parse_datetime(args.expires_at) if args.expires_at else None
+        if not args.expires_at:
+            raise ValueError("--expires-at is required: a stored arm must end")
+        reason = _require_text(args.reason, "--reason")
+        armed_by = _require_text(args.armed_by, "--armed-by")
+        expires_at = parse_datetime(args.expires_at)
         deps.runtime_gate_service.arm(
-            reason=_require_text(args.reason, "--reason"),
-            armed_by=_require_text(args.armed_by, "--armed-by"),
+            reason=reason,
+            armed_by=armed_by,
             expires_at=expires_at,
         )
+        status = deps.runtime_gate_service.get_status()
+        deps.audit_log_repository.record_operator_action(
+            action="LIVE_RUNTIME_GATE_ARMED",
+            actor=armed_by,
+            reason=reason,
+            occurred_at=datetime.now(UTC),
+            metadata={"expires_at": status["expires_at"]},
+            component="safety",
+        )
+        deps.session.commit()
         print_header("Arm Live")
         print_json(
             {
-                **deps.runtime_gate_service.get_status(),
-                "persistence": "process_local_only",
-                "warning": (
-                    "Runtime gate arming is not durable across separate CLI/runtime processes."
+                **status,
+                "persistence": _RUNTIME_GATE_PERSISTENCE,
+                "note": (
+                    "The arm is stored and read by the process that trades. It ends at "
+                    "expires_at or on disarm-live. It is one of four gates: config, "
+                    "build, account allowlist and kill switch are checked separately."
                 ),
             }
         )
         return 0
+    except Exception:
+        deps.session.rollback()
+        raise
     finally:
         deps.session.close()
 
@@ -324,14 +365,26 @@ def handle_disarm_live(_args: argparse.Namespace) -> int:
     deps = build_dependencies()
     try:
         deps.runtime_gate_service.disarm()
+        deps.audit_log_repository.record_operator_action(
+            action="LIVE_RUNTIME_GATE_DISARMED",
+            actor="operator-cli",
+            reason="disarm-live",
+            occurred_at=datetime.now(UTC),
+            metadata={},
+            component="safety",
+        )
+        deps.session.commit()
         print_header("Disarm Live")
         print_json(
             {
                 **deps.runtime_gate_service.get_status(),
-                "persistence": "process_local_only",
+                "persistence": _RUNTIME_GATE_PERSISTENCE,
             }
         )
         return 0
+    except Exception:
+        deps.session.rollback()
+        raise
     finally:
         deps.session.close()
 
@@ -579,7 +632,7 @@ def _build_status_payload(
         "runtime_control": controls,
         "gate_status": gate,
         "notes": [
-            "Runtime live gate is process-local in the current implementation.",
+            "Runtime live gate is stored: arm-live/disarm-live reach the process that trades.",
             "Use emergency-halt/release-kill-switch for durable protection changes.",
         ],
     }

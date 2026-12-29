@@ -1,0 +1,42 @@
+# Alert routing overlay (opt-in). Not part of the default Box A deployment: the
+# pre-launch plan launches "dashboard only", so docker-compose.yml alone evaluates the
+# alert rules and notifies nobody.
+#
+#   1. Put the address alerts go to in .env:   OWNER_ALERT_WEBHOOK_URL=https://...
+#   2. docker compose -f docker-compose.yml -f docker-compose.alerting.yml up -d alertmanager lgtm
+#
+# Compose refuses to start this overlay while OWNER_ALERT_WEBHOOK_URL is unset, so
+# Alertmanager never runs without a contact point. Runbook: docs/backend/observability/alerting.md
+services:
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: ratp_alertmanager
+    restart: unless-stopped
+    environment:
+      OWNER_ALERT_WEBHOOK_URL: ${OWNER_ALERT_WEBHOOK_URL:?Set OWNER_ALERT_WEBHOOK_URL in .env (the address alerts are sent to)}
+    # The URL is written to a file the config reads (`url_file`), so it never appears in
+    # the config, in `docker inspect` of the command line, or in the repository.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        mkdir -p /etc/alertmanager/contact &&
+        printf '%s' "$$OWNER_ALERT_WEBHOOK_URL" > /etc/alertmanager/contact/OWNER_ALERT_WEBHOOK_URL &&
+        exec /bin/alertmanager
+        --config.file=/etc/alertmanager/alertmanager.yml
+        --storage.path=/alertmanager
+    user: "0:0"
+    volumes:
+      - ./infra/observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ratp_alertmanager_data:/alertmanager
+    # Not published: Prometheus reaches it on the compose network as alertmanager:9093.
+    expose:
+      - "9093"
+
+  lgtm:
+    volumes:
+      # Same target path as the base file's prometheus config, so this replaces it.
+      - ./infra/observability/prometheus-config.alerting.yaml:/otel-lgtm/prometheus.yaml:ro
+
+volumes:
+  ratp_alertmanager_data:

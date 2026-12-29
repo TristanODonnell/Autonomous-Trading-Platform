@@ -20,6 +20,7 @@ from autonomous_trading_platform.contracts.governance.drawdown_governance import
     DrawdownGovernanceLadderEvaluation,
     DrawdownGovernanceLadderRunResult,
     DrawdownGovernanceState,
+    DrawdownLadderMode,
     ladder_severity,
     ladder_state_one_step_better,
 )
@@ -458,7 +459,7 @@ class DrawdownGovernanceService:
 
             return DrawdownGovernanceLadderConfig(
                 enabled=getattr(settings, "drawdown_ladder_enabled", True),
-                mode=getattr(settings, "drawdown_ladder_mode", "observe"),
+                mode=self._resolve_mode(getattr(settings, "drawdown_ladder_mode", None)),
                 warning_threshold=getattr(settings, "drawdown_ladder_warning_threshold", 0.50),
                 probation_threshold=getattr(settings, "drawdown_ladder_probation_threshold", 0.75),
                 suspension_threshold=getattr(
@@ -486,7 +487,21 @@ class DrawdownGovernanceService:
                 ),
             )
         except Exception:
+            # The defaults (observe) are kept so the ladder still reports, but an
+            # operator who chose "enforce" must be able to see that it did not apply.
+            logger.exception("drawdown_governance_ladder.config_load_failed")
             return DrawdownGovernanceLadderConfig()
+
+    @staticmethod
+    def _resolve_mode(stored_mode: object) -> str:
+        try:
+            return DrawdownLadderMode(str(stored_mode)).value
+        except ValueError:
+            logger.warning(
+                "drawdown_governance_ladder.invalid_mode",
+                extra={"stored_mode": str(stored_mode), "mode_used": "observe"},
+            )
+            return DrawdownLadderMode.OBSERVE.value
 
     def _evaluate_strategy(
         self,

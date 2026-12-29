@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from autonomous_trading_platform.observability.logging import get_logger
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 
 logger = get_logger(__name__)
 
@@ -149,11 +151,15 @@ class BrokerEventStreamService:
 
         try:
             await self._on_event(event_payload)
-        except Exception:
-            logger.exception(
+        except Exception as exc:
+            # The event is lost to the stream path; the polling reconciliation is
+            # what still books it. Counted so that a handler failing on every fill shows.
+            record_swallowed_fault(
+                logger,
                 "stream_service.on_event_error",
-                extra={
-                    "event_type": event_type,
-                    "broker_order_id": broker_order_id,
-                },
+                component="execution.broker_event_stream",
+                level=logging.ERROR,
+                exc=exc,
+                event_type=event_type,
+                broker_order_id=broker_order_id,
             )

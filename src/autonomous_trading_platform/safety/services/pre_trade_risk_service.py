@@ -6,6 +6,7 @@ from autonomous_trading_platform.config.settings import Settings
 from autonomous_trading_platform.contracts.common.enums import Side
 from autonomous_trading_platform.contracts.trading.order_intent import OrderIntent
 from autonomous_trading_platform.observability import metrics
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.safety.errors import (
     DailyNotionalLimitExceededError,
     GrossExposureLimitExceededError,
@@ -69,6 +70,31 @@ class PreTradeRiskService:
             )
         self._unknown_sector_policy = unknown_sector_policy
         self._audit_log_repo = audit_log_repo
+        self._report_sector_cap_without_sector_data()
+
+    def _report_sector_cap_without_sector_data(self) -> None:
+        """A sector cap is configured and this service was given no sector data.
+
+        `_assert_sector_concentration` returns at once without a sector reader, so
+        the configured cap checks nothing. Whether to trade is unchanged; the gap is
+        reported each time the service is built.
+        """
+        if self._sector_reader is not None:
+            return
+        per_sector = self._max_sector_exposure_pct
+        sectors = sorted(per_sector) if isinstance(per_sector, dict) else []
+        default = self._default_max_sector_exposure_pct
+        has_default = isinstance(default, int | float) and not isinstance(default, bool)
+        if not sectors and not has_default:
+            return
+        record_swallowed_fault(
+            logger,
+            "pre_trade_risk.sector_cap_configured_not_enforced",
+            component="safety.pre_trade_risk",
+            sectors=sectors,
+            default_limit_pct=default if has_default else None,
+            reason="no sector map was given to the safety context",
+        )
 
     def assert_order_allowed(self, order_intent: OrderIntent, now: datetime) -> None:
         order_notional = self._estimate_order_notional(order_intent)
@@ -133,6 +159,27 @@ class PreTradeRiskService:
             order_intent=order_intent,
             order_notional=order_notional,
             now=now,
+        )
+
+    @staticmethod
+    def _report_percent_cap_not_enforced(
+        order_intent: OrderIntent, *, cap: str, total_equity: float, sector: str | None = None
+    ) -> None:
+        """A percent-of-equity cap is set and equity is zero, missing or not a number.
+
+        The percentage is then taken as 0%, which is under any cap, so the cap lets
+        the order through. That decision is unchanged here; it is no longer silent.
+        """
+        record_swallowed_fault(
+            logger,
+            "pre_trade_risk.percent_cap_not_enforced_no_equity",
+            component="safety.pre_trade_risk",
+            cap=cap,
+            total_equity=total_equity,
+            symbol=order_intent.symbol,
+            strategy_id=order_intent.strategy_id,
+            run_id=str(order_intent.run_id),
+            sector=sector,
         )
 
     def _estimate_order_notional(self, order_intent: OrderIntent) -> float:
@@ -244,6 +291,10 @@ class PreTradeRiskService:
         total_equity = float(self._portfolio_reader.total_equity)
         current_pct = (current_usd / total_equity) if total_equity > 0 else 0.0
         projected_pct = (projected_usd / total_equity) if total_equity > 0 else 0.0
+        if self._max_portfolio_symbol_pct is not None and not total_equity > 0:
+            self._report_percent_cap_not_enforced(
+                order_intent, cap="max_portfolio_symbol_pct", total_equity=total_equity
+            )
 
         if projected_usd <= current_usd:
             logger.debug(
@@ -433,6 +484,13 @@ class PreTradeRiskService:
 
         current_sector_pct = (current_sector_usd / total_equity) if total_equity > 0 else 0.0
         projected_sector_pct = (projected_sector_usd / total_equity) if total_equity > 0 else 0.0
+        if not total_equity > 0:
+            self._report_percent_cap_not_enforced(
+                order_intent,
+                cap="max_sector_exposure_pct",
+                total_equity=total_equity,
+                sector=sector,
+            )
 
         metrics.sector_exposure_pct.record(current_sector_pct, {"sector": sector})
         if sector_limit > 0:

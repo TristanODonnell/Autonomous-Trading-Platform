@@ -40,6 +40,7 @@ from autonomous_trading_platform.observability.metrics import (
     ratp_position_scaling_applied_total,
     ratp_vol_scalar_value,
 )
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.portfolio.exceptions import (
     AllocationDeniedError,
     InsufficientCapitalError,
@@ -170,9 +171,16 @@ class PortfolioConstructionService:
                     now=now,
                 )
             except KeyError:
-                logger.warning(
+                # The order is dropped, exits included: a held name with no price
+                # stays held. Counted so that it does not pass as a quiet bar.
+                record_swallowed_fault(
+                    logger,
                     "order_intent.skipped_missing_price",
-                    extra={"symbol": symbol, "run_id": str(run_id)},
+                    component="execution.portfolio_construction",
+                    symbol=symbol,
+                    run_id=str(run_id),
+                    strategy_id=strategy_id,
+                    delta_qty=delta.get("delta_qty"),
                 )
                 continue
             combined_metadata: dict[str, Any] = {}
