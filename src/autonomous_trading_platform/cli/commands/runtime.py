@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from autonomous_trading_platform.cli.commands.runtime_broker_rig import register_broker_rig
 from autonomous_trading_platform.cli.commands.runtime_eod_step import register_run_eod_step
 from autonomous_trading_platform.cli.commands.runtime_soak_loop import register_soak_loop_commands
 from autonomous_trading_platform.cli.formatters import print_error, print_header, print_json
@@ -374,6 +375,7 @@ def register(subparsers) -> None:
     register_soak_loop_commands(soak_loop_subparsers)
 
     register_run_eod_step(runtime_subparsers)
+    register_broker_rig(runtime_subparsers)
 
 
 # ---------------------------------------------------------------------------
