@@ -9,6 +9,7 @@ import httpx
 from opentelemetry.trace import StatusCode
 
 from autonomous_trading_platform.contracts.trading.order_intent import OrderIntent
+from autonomous_trading_platform.execution.errors import BrokerOrderRejectedError
 from autonomous_trading_platform.execution.services.paper_runtime_order_safeguard_service import (
     PaperRuntimeOrderSafeguardService,
 )
@@ -73,6 +74,8 @@ class OrderExecutionService:
 
         attempt = 0
         backoff = self.initial_backoff_seconds
+        # Set once an attempt failed in a way that may have reached the broker.
+        earlier_attempt_may_have_landed = False
 
         while True:
             attempt += 1
@@ -98,10 +101,30 @@ class OrderExecutionService:
                     span.set_attribute("ratp.broker.status", "submitted")
                     span.set_attribute("ratp.retry_succeeded", attempt > 1)
                     return response
+                except BrokerOrderRejectedError:
+                    # A refusal on the first attempt is final. On a retry after an
+                    # ambiguous failure it can also mean the earlier attempt was booked
+                    # (the broker refuses a repeated client_order_id): look before
+                    # recording a live order as rejected.
+                    if not earlier_attempt_may_have_landed:
+                        raise
+                    existing = self._lookup_after_final_failure(intent, attempt, span)
+                    if existing is not None:
+                        return existing
+                    raise
                 except httpx.HTTPError as exc:
                     span.record_exception(exc)
                     span.set_status(StatusCode.ERROR, str(exc))
+                    ambiguous = _may_have_reached_broker(exc)
                     if attempt >= self.max_attempts:
+                        # No retry left. If this or an earlier attempt may have reached
+                        # the broker, look once more: an order that is live must come
+                        # back as submitted, not as a failure the caller books as
+                        # rejected.
+                        if ambiguous or earlier_attempt_may_have_landed:
+                            existing = self._lookup_after_final_failure(intent, attempt, span)
+                            if existing is not None:
+                                return existing
                         span.set_attribute("ratp.retry_exhausted", True)
                         span.set_attribute("ratp.broker.status", "error")
                         logger.warning(
@@ -120,7 +143,8 @@ class OrderExecutionService:
                     # Ambiguous failures (transport errors, 5xx answers) may have reached
                     # the broker. Check whether the broker already accepted the order
                     # before retrying to prevent duplicate submission.
-                    if _may_have_reached_broker(exc):
+                    if ambiguous:
+                        earlier_attempt_may_have_landed = True
                         logger.warning(
                             "ambiguous_submit_failure",
                             extra={
@@ -227,6 +251,33 @@ class OrderExecutionService:
             },
         )
         return None
+
+    def _lookup_after_final_failure(
+        self,
+        intent: OrderIntent,
+        attempt: int,
+        span: Any,
+    ) -> dict[str, Any] | None:
+        """Last look for the order when no further attempt will be made.
+
+        Returns the broker's order if it has one. A lookup that fails returns None so
+        the caller raises the submit error it already holds; the broker's state is then
+        unknown and that is logged as such.
+        """
+        try:
+            return self._lookup_existing_broker_order(intent, attempt, span)
+        except Exception:
+            logger.error(
+                "order_state_unknown_after_submit_failure",
+                extra={
+                    "client_order_id": intent.client_order_id,
+                    "symbol": intent.symbol,
+                    "side": intent.side.value,
+                    "attempt": attempt,
+                    "broker": "alpaca",
+                },
+            )
+            return None
 
     def get_order(self, broker_order_id: str) -> dict[str, Any]:
         return cast(dict[str, Any], self.client.get_order_by_id(broker_order_id))
