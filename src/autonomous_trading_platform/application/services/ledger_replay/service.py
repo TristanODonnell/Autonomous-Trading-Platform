@@ -281,6 +281,7 @@ class _Replay:
         self._not_reproduced: dict[tuple[ReplayBook, str | None], Decimal] = defaultdict(
             lambda: ZERO
         )
+        self._ledger_error: dict[tuple[ReplayBook, str | None], Decimal] = defaultdict(lambda: ZERO)
         self._rounding_pool = ZERO
         self._rounding_orders = 0
         self._non_trade_base = ZERO
@@ -479,8 +480,8 @@ class _Replay:
                 return DifferenceCause.RESYNC_DOUBLE_COUNT
             return DifferenceCause.OVER_APPLIED_FILL
         if book is ReplayBook.SLEEVES:
-            account_gap, _ = self._gaps(order, ReplayBook.POSITIONS, at)
-            if account_gap >= -self._qty_tol:
+            executed, _ = self._broker.executed(order.order_id, at)
+            if order.books[ReplayBook.POSITIONS].quantity >= executed - self._qty_tol:
                 return DifferenceCause.SLEEVE_FILL_NOT_APPLIED
         if not order.known:
             return DifferenceCause.UNKNOWN_BROKER_ORDER
@@ -547,6 +548,7 @@ class _Replay:
                 state.absorbed_unapplied = True
         key = (book, symbol)
         self._not_reproduced.pop(key, None)
+        self._ledger_error.pop(key, None)
         if held is None and abs(raw) > tolerance:
             unit = "$" if book is ReplayBook.CASH else "shares"
             self._carry[key] = _Carry(
@@ -589,6 +591,7 @@ class _Replay:
         symbols = set(quantities) | self._broker.symbols()
         symbols |= {s for (book, s) in self._carry if book is ReplayBook.POSITIONS and s}
         symbols |= {s for (book, s) in self._not_reproduced if book is ReplayBook.POSITIONS and s}
+        symbols |= {s for (book, s) in self._ledger_error if book is ReplayBook.POSITIONS and s}
         symbols |= {self._orders[o].symbol for o in self._active}
         for symbol in sorted(symbols):
             self._anchor(
@@ -704,6 +707,30 @@ class _Replay:
                 model_quantity_change[symbol] = replayed.books.quantities.get(
                     symbol, ZERO
                 ) - previous_quantities.get(symbol, ZERO)
+            # What the booked fills add up to, against what the ledger code made of them.
+            fills_cash = ZERO
+            fills_quantity: dict[str, Decimal] = defaultdict(lambda: ZERO)
+            for fill in replayed.booked:
+                sign = Decimal(1) if fill.side is Side.BUY else Decimal(-1)
+                fills_cash -= sign * fill.quantity * fill.price
+                fills_quantity[fill.symbol] += sign * fill.quantity
+            if previous_cash is not None and replayed.books.cash is not None:
+                self._ledger_error[(ReplayBook.CASH, None)] += model_cash_change - fills_cash
+            for symbol in set(model_quantity_change) | set(fills_quantity):
+                error = model_quantity_change[symbol] - fills_quantity[symbol]
+                if error:
+                    self._ledger_error[(ReplayBook.POSITIONS, symbol)] += error
+                    notes.append(
+                        f"the ledger code books this tick's {symbol} fills as "
+                        f"{model_quantity_change[symbol]:+f} shares, they add up to "
+                        f"{fills_quantity[symbol]:+f}"
+                    )
+            cash_error = model_cash_change - fills_cash
+            if previous_cash is not None and abs(cash_error) > self._cash_tol:
+                notes.append(
+                    f"the ledger code books this tick's fills as {model_cash_change:+.2f} cash, "
+                    f"they add up to {fills_cash:+.2f}"
+                )
         elif event.fills:
             notes.append(
                 f"{len(event.fills)} fill(s) recorded at the instant of a rewrite: not replayed"
@@ -1025,6 +1052,31 @@ class _Replay:
                     )
                 )
 
+        # Fills the ledger code accepted and then did not carry into the books.
+        for (book, symbol), amount in sorted(
+            self._ledger_error.items(), key=lambda kv: (kv[0][0].value, kv[0][1] or "")
+        ):
+            tolerance = self._cash_tol if book is ReplayBook.CASH else self._qty_tol
+            if book is ReplayBook.CASH:
+                explained_cash += amount
+            else:
+                assert symbol is not None
+                explained[(book, symbol)] += amount
+            if abs(amount) > tolerance:
+                items.append(
+                    DifferenceItem(
+                        book=book,
+                        symbol=symbol,
+                        cause=DifferenceCause.LEDGER_DROPS_FILL,
+                        verdict=DifferenceVerdict.UNEXPLAINED,
+                        amount=amount,
+                        detail=(
+                            "re-booking the recorded fills with the ledger code moves the books "
+                            "by this much more than the fills add up to (since the last rewrite)"
+                        ),
+                    )
+                )
+
         if cash_difference is not None:
             # Broker cash that moved without a trade; the account book never books it.
             non_trade = self._broker.non_trade_cash_before(next_at) - self._non_trade_base
@@ -1100,11 +1152,14 @@ class _Replay:
     def _order_detail(self, order: _Order, book: ReplayBook, at: datetime) -> str:
         executed, _ = self._broker.executed(order.order_id, at)
         state = order.books[book]
-        text = f"{order.side.value} {order.symbol}: broker executed {executed}, booked {state.quantity}"
+        text = (
+            f"{order.side.value} {order.symbol}: broker executed {_plain(executed)}, "
+            f"booked {_plain(state.quantity)}"
+        )
         if order.refused_quantity:
-            text += f", ledger refused {order.refused_quantity}"
+            text += f", ledger refused {_plain(order.refused_quantity)}"
         if state.base_quantity:
-            text += f" (a rewrite absorbed {-state.base_quantity})"
+            text += f" (a rewrite absorbed {_plain(-state.base_quantity)})"
         first = self._first_unapplied(order, book)
         if first is not None:
             text += f"; first unapplied execution {first.isoformat()}"
@@ -1219,6 +1274,10 @@ class _Replay:
             warnings=tuple(self._warnings),
             inputs=inputs,
         )
+
+
+def _plain(value: Decimal) -> str:
+    return f"{value.normalize():f}"
 
 
 def _describe(observation: RecordedBrokerObservation | None) -> str | None:

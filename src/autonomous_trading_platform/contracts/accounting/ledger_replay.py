@@ -115,6 +115,9 @@ class DifferenceCause(enum.StrEnum):
     RESYNC_RESIDUAL = "resync_residual"
     # The books differed from the broker before the first replayed tick.
     OPENING_DIFFERENCE = "opening_difference"
+    # The ledger code itself, given a tick's fills, ends on books that are not the
+    # books before plus those fills: a ledger bug the current code still has.
+    LEDGER_DROPS_FILL = "ledger_drops_fill"
     # The recorded books moved differently from what the ledger code makes of the
     # recorded fills (older code, a hand edit, a change with no fill behind it).
     LEDGER_NOT_REPRODUCED = "ledger_not_reproduced"

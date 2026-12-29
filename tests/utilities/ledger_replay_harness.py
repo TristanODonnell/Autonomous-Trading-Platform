@@ -59,6 +59,9 @@ from autonomous_trading_platform.execution.services.strategy_sleeve_ledger_servi
 )
 from autonomous_trading_platform.storage.parquet.datasets import RAW_BARS_DATASET
 from autonomous_trading_platform.storage.parquet.writer import write_table
+from autonomous_trading_platform.storage.sor.models.broker_account_snapshots import (
+    BrokerAccountSnapshot,
+)
 from autonomous_trading_platform.storage.sor.models.broker_orders import (
     BrokerOrder as BrokerOrderRow,
 )
@@ -68,6 +71,9 @@ from autonomous_trading_platform.storage.sor.models.position_snapshot_items impo
     PositionSnapshotItem,
 )
 from autonomous_trading_platform.storage.sor.models.position_snapshots import PositionSnapshot
+from autonomous_trading_platform.storage.sor.models.reconciliation_snapshots import (
+    ReconciliationSnapshot,
+)
 from autonomous_trading_platform.storage.sor.models.runtime_job_runs import RuntimeJobRuns
 from autonomous_trading_platform.storage.sor.models.strategy_sleeves import (
     StrategySleeveLedgerRow,
@@ -557,12 +563,15 @@ def rebuild_account_ledger(session: Session, *, from_time: datetime) -> list[str
     return refused
 
 
-def rebuild_sleeves(session: Session) -> None:
+def rebuild_sleeves(session: Session, *, resync_at: tuple[datetime, ...] = ()) -> None:
     """Rebuild sleeve positions and ledger from the recorded sleeve events, real code.
 
     Entries are re-applied in recorded order through ``StrategySleeveLedgerService``;
     a fill entry whose fill row is gone is dropped, a fill or cross the sleeve can no
     longer take is dropped as the cycle drops it (``sleeve_ledger.fill_not_applied``).
+    At each time in ``resync_at`` the real sleeve resync runs against the
+    broker-reconciled position snapshot of that night, as ``sync-sleeves`` did: on
+    the rewritten history it may have something to write down.
     """
     ledger = StrategySleeveLedgerService()
     entries = list(
@@ -585,12 +594,21 @@ def rebuild_sleeves(session: Session) -> None:
     def _applied_at(entry: dict[str, Any]) -> datetime:
         if entry["source"] == "broker_fill" and entry["fill_id"] in fills:
             return _received_at(fills[entry["fill_id"]])
-        return entry["timestamp"]
+        return _aware(entry["timestamp"])
 
     _source_order = {"adoption": 0, "internal_cross": 1, "broker_fill": 2, "resync": 3}
-    recorded.sort(key=lambda e: (_applied_at(e), _source_order.get(e["source"], 9), e["entry_id"]))
+    steps: list[tuple[datetime, int, str, dict[str, Any] | None]] = [
+        (_applied_at(e), _source_order.get(e["source"], 9), e["entry_id"], e)
+        for e in recorded
+        if not (e["source"] in ("resync", "adoption") and _aware(e["timestamp"]) in resync_at)
+    ]
+    steps += [(at, 99, "", None) for at in resync_at]
+    steps.sort(key=lambda s: s[:3])
     crosses_done: set[str] = set()
-    for entry in recorded:
+    for at, _, _, entry in steps:
+        if entry is None:
+            _run_sleeve_resync(session, at=at)
+            continue
         try:
             with SorUnitOfWork(session) as uow:
                 if entry["source"] == "broker_fill":
@@ -642,12 +660,11 @@ def rebuild_sleeves(session: Session) -> None:
     session.commit()
 
 
-def rerun_sleeve_resync(session: Session, *, at: datetime) -> None:
-    """Run the real sleeve resync against the broker-reconciled position snapshot at ``at``.
+def _aware(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
-    Used after a mutation changed what the sleeves held on a resync night: the
-    recorded resync had nothing to write then, the mutated history does.
-    """
+
+def _run_sleeve_resync(session: Session, *, at: datetime) -> None:
     snapshot = session.scalars(
         select(PositionSnapshot)
         .where(PositionSnapshot.source == OrderSource.BROKER_RECONCILED)
@@ -666,6 +683,53 @@ def rerun_sleeve_resync(session: Session, *, at: datetime) -> None:
     session.commit()
 
 
+def shift_recorded_broker_balances(
+    session: Session,
+    *,
+    after: datetime,
+    cash_delta: Decimal,
+    symbol: str,
+    quantity_delta: Decimal,
+) -> None:
+    """The broker's account moved at ``after``: every broker balance the platform
+    recorded later (account snapshots, end-of-day reconciliation rows) saw it."""
+    for account in session.scalars(
+        select(BrokerAccountSnapshot).where(BrokerAccountSnapshot.observed_at > after)
+    ).all():
+        if account.cash is not None:
+            account.cash = Decimal(account.cash) + cash_delta
+    reports: dict[tuple[str, datetime], list[ReconciliationSnapshot]] = defaultdict(list)
+    for check in session.scalars(
+        select(ReconciliationSnapshot).where(ReconciliationSnapshot.reconciled_at > after)
+    ).all():
+        reports[(check.run_id, check.reconciled_at)].append(check)
+    for (run_id, reconciled_at), checks in reports.items():
+        seen = False
+        for check in checks:
+            if check.check_type == "cash" and check.actual_value is not None:
+                check.actual_value = Decimal(check.actual_value) + cash_delta
+            if check.check_type == "positions" and check.symbol == symbol:
+                check.actual_value = Decimal(check.actual_value or 0) + quantity_delta
+                seen = True
+        if not seen:
+            session.add(
+                ReconciliationSnapshot(
+                    run_id=run_id,
+                    reconciled_at=reconciled_at,
+                    check_type="positions",
+                    symbol=symbol,
+                    expected_value=Decimal("0"),
+                    actual_value=quantity_delta,
+                    delta=quantity_delta,
+                    tolerance=Decimal("0"),
+                    severity="critical",
+                    status="failed",
+                    detail="fixture: position the ledger does not hold",
+                )
+            )
+    session.commit()
+
+
 class RecordedHistory:
     """A generated database (already copied for this scenario) plus its activity list."""
 
@@ -680,7 +744,11 @@ class RecordedHistory:
         rows = [
             row for row in self.session.scalars(select(FillRow)).all() if _received_at(row) == tick
         ]
-        return sorted(rows, key=lambda r: r.fill_id)
+        # Fill ids are random; order by what the fill is, so a scenario picks the
+        # same fill on every run.
+        return sorted(
+            rows, key=lambda r: (r.symbol, r.side.value, Decimal(r.quantity), Decimal(r.price))
+        )
 
     def ticks_with_fills(self, day: date) -> list[datetime]:
         applied = {_received_at(row) for row in self.session.scalars(select(FillRow)).all()}
@@ -701,21 +769,29 @@ class RecordedHistory:
     # -- mutations ----------------------------------------------------------
 
     def make_fill_late(
-        self, fill_id: str, *, broker_delay: timedelta = timedelta(seconds=45)
+        self,
+        fill_id: str,
+        *,
+        executed_at: datetime | None = None,
+        applied_at: datetime | None = None,
     ) -> tuple[datetime, datetime]:
-        """The broker fills the order just after its tick; the next tick applies it.
+        """The broker fills the order after its tick's poll; a later tick applies it.
 
-        Not a bug: the books trail the broker by one tick. Returns (tick, next tick).
+        Not a bug: the books trail the broker until that tick. By default the broker
+        executes 45 seconds after the submitting tick and the next tick applies the
+        fill. Returns (broker execution time, applying tick).
         """
         row = self.session.get(FillRow, fill_id)
         assert row is not None
         tick = _received_at(row)
-        next_tick = self.tick_after(tick)
-        broker_time = tick + broker_delay
+        applied = applied_at or self.tick_after(tick)
+        broker_time = executed_at or tick + timedelta(seconds=45)
+        assert tick < broker_time < applied
         activity = self._activity_for(row.broker_order_id)
         activity["transaction_time"] = broker_time.isoformat()
+        self.activities.sort(key=lambda a: (a.get("transaction_time") or a.get("date"), a["id"]))
         meta = dict(row.meta or {})
-        meta["received_at"] = next_tick.isoformat()
+        meta["received_at"] = applied.isoformat()
         meta["broker_update_timestamp"] = broker_time.isoformat()
         row.meta = meta
         row.timestamp = broker_time
@@ -724,8 +800,9 @@ class RecordedHistory:
         ).all():
             entry.timestamp = broker_time
         self.session.commit()
-        rebuild_account_ledger(self.session, from_time=tick)
-        return tick, next_tick
+        refused = rebuild_account_ledger(self.session, from_time=tick)
+        assert not refused, "a later fill no longer books; pick a different fill"
+        return broker_time, applied
 
     def hold_back_in_resync(self, fill_id: str, *, resync_at: datetime) -> None:
         """Rewrite the resync snapshots as the fixed code writes them: net of this fill."""
@@ -765,7 +842,7 @@ class RecordedHistory:
                 ),
             ]
         self.session.commit()
-        rebuild_account_ledger(self.session, from_time=_received_at(row) - timedelta(days=1))
+        rebuild_account_ledger(self.session, from_time=resync_at)
 
     def drop_fill(
         self, fill_id: str, *, broker_delay: timedelta = timedelta(seconds=2)
@@ -793,8 +870,14 @@ class RecordedHistory:
         )
         self.session.delete(row)
         self.session.commit()
-        rebuild_account_ledger(self.session, from_time=tick)
-        rebuild_sleeves(self.session)
+        refused = rebuild_account_ledger(self.session, from_time=tick)
+        assert not refused, "a later fill no longer books; pick a different fill"
+        rebuild_sleeves(
+            self.session,
+            resync_at=tuple(
+                at + timedelta(seconds=20) for at in self.history.resync_at if at > tick
+            ),
+        )
         return tick
 
     def split_into_partial_fills(
@@ -926,6 +1009,59 @@ class RecordedHistory:
             }
         )
         self.activities.sort(key=lambda a: (a.get("transaction_time") or a.get("date"), a["id"]))
+        shift_recorded_broker_balances(
+            self.session,
+            after=filled_at,
+            cash_delta=qty * price,
+            symbol=symbol,
+            quantity_delta=-qty,
+        )
         refused = rebuild_account_ledger(self.session, from_time=tick)
         assert refused, "the ledger booked the oversell; pick a symbol the books do not hold"
         return broker_order_id
+
+    def add_broker_only_trade(
+        self, *, at: datetime, symbol: str, side: Side, quantity: int, price: Decimal
+    ) -> str:
+        """A trade made at the broker directly (the dashboard): no platform record at all."""
+        broker_order_id = str(uuid4())
+        qty = Decimal(quantity)
+        sign = Decimal(1) if side == Side.BUY else Decimal(-1)
+        self.activities.append(
+            {
+                "id": f"{at.strftime('%Y%m%d%H%M%S%f')[:17]}::{uuid4()}",
+                "activity_type": "FILL",
+                "transaction_time": at.isoformat(),
+                "type": "fill",
+                "price": str(price),
+                "qty": str(qty),
+                "side": side.value,
+                "symbol": symbol,
+                "leaves_qty": "0",
+                "order_id": broker_order_id,
+                "cum_qty": str(qty),
+                "order_status": "filled",
+            }
+        )
+        self.activities.sort(key=lambda a: (a.get("transaction_time") or a.get("date"), a["id"]))
+        shift_recorded_broker_balances(
+            self.session,
+            after=at,
+            cash_delta=-sign * qty * price,
+            symbol=symbol,
+            quantity_delta=sign * qty,
+        )
+        return broker_order_id
+
+    def ledger_quantity(self, symbol: str, *, at: datetime) -> Decimal:
+        snapshot = self.session.scalars(
+            select(PositionSnapshot)
+            .where(PositionSnapshot.timestamp <= at)
+            .order_by(PositionSnapshot.timestamp.desc(), PositionSnapshot.recorded_at.desc())
+            .limit(1)
+        ).first()
+        if snapshot is None:
+            return Decimal("0")
+        return next(
+            (Decimal(i.quantity) for i in snapshot.positions if i.symbol == symbol), Decimal("0")
+        )

@@ -88,12 +88,12 @@ def _event(row: ReplayRow) -> str:
 
 def _item_text(item: DifferenceItem) -> str:
     where = item.book.value + (f" {item.symbol}" if item.symbol else "")
-    unit = "$" if item.book.value == "cash" else "sh"
+    if item.book.value == "cash":
+        amount = f"{item.amount.quantize(Decimal('0.01')):+,} $"
+    else:
+        amount = f"{item.amount.normalize():+f} sh"
     order = f" order {item.broker_order_id}" if item.broker_order_id else ""
-    return (
-        f"{item.verdict.value}: {item.cause.value} [{where}] {item.amount.normalize():+f} "
-        f"{unit}{order} - {item.detail}"
-    )
+    return f"{item.verdict.value}: {item.cause.value} [{where}] {amount}{order} - {item.detail}"
 
 
 def render_text(report: LedgerReplayReport, *, all_ticks: bool = False) -> str:
