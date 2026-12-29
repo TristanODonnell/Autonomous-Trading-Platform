@@ -2,8 +2,12 @@
 
 - one head, so two branches cannot both add "the next" migration unnoticed;
 - downgrade and upgrade again ends on the same schema, so a rollback is possible and a
-  migration's downgrade is not left to rot;
-- the differences between the models and the migrated schema do not grow.
+  migration's downgrade is not left to rot.
+
+That the models and the migrated schema agree (`alembic check` reports nothing) is tested in
+tests/integration/test_migrated_schema_postgres.py and enforced by the `alembic check` step
+in .github/workflows/ci.yml. The count was 127 differences at head cc77dd88ee99; it is zero
+since migration ee21ff32aa43, so the ceiling that used to live here is gone.
 
 The round trip runs in a scratch database that the test creates and drops: a downgrade never
 touches a database that holds anything.
@@ -11,36 +15,17 @@ touches a database that holds anything.
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from alembic.autogenerate import compare_metadata
 from alembic.config import Config
-from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import Engine
 
 from autonomous_trading_platform.storage.sor.models import Base
 from tests.utilities.postgres import ALEMBIC_INI, run_alembic, scratch_database
-
-# What `alembic check` reports at head cc77dd88ee99 (2026-12-29): 127 differences between
-# the models and the migrated schema, none of them a table or a column. They are being
-# triaged (backlog, "found 2026-11-19, beside 5.8 #2"). Until they are gone `alembic check`
-# cannot be a CI gate, so this holds the line instead: no kind of difference may grow.
-# These numbers only go down. When they are all zero, delete this ceiling, assert the list is
-# empty, and switch on the `alembic check` step in .github/workflows/ci.yml.
-MODEL_SCHEMA_DIFFERENCE_CEILINGS: dict[str, int] = {
-    "modify_type": 62,
-    "remove_index": 50,
-    "add_index": 6,
-    "remove_fk": 5,
-    "remove_constraint": 3,
-    "add_constraint": 1,
-}
-
 
 # How far down the round trip goes. Everything above this revision downgrades and upgrades
 # again cleanly; the three revisions at and below it do not (see the xfail test). The floor
@@ -157,34 +142,3 @@ def test_downgrade_all_the_way_to_base() -> None:
     with scratch_database("ratp_migration_to_base") as url:
         run_alembic("upgrade", "head", database_url=url)
         run_alembic("downgrade", "base", database_url=url)
-
-
-@pytest.mark.integration
-def test_model_schema_differences_do_not_grow(scratch_engine: tuple[str, Engine]) -> None:
-    url, engine = scratch_engine
-    run_alembic("upgrade", "head", database_url=url)
-    engine.dispose()
-
-    with engine.connect() as connection:
-        raw = compare_metadata(MigrationContext.configure(connection), Base.metadata)
-    # Column changes arrive grouped in a list per column; flatten to one entry per change.
-    differences = [d for entry in raw for d in (entry if isinstance(entry, list) else [entry])]
-    counts = Counter(str(difference[0]) for difference in differences)
-
-    table_or_column = sorted(
-        kind for kind in counts if kind.endswith(("_table", "_column")) or kind == "modify_nullable"
-    )
-    assert not table_or_column, (
-        f"the models and the migrations disagree on a table or column: {dict(counts)}. "
-        "Write the migration (alembic revision --autogenerate) and read it line by line."
-    )
-
-    grown = {
-        kind: (count, MODEL_SCHEMA_DIFFERENCE_CEILINGS.get(kind, 0))
-        for kind, count in counts.items()
-        if count > MODEL_SCHEMA_DIFFERENCE_CEILINGS.get(kind, 0)
-    }
-    assert not grown, (
-        "new differences between the models and the migrated schema, as (now, ceiling): "
-        f"{grown}. A model changed without its migration, or a migration without its model."
-    )

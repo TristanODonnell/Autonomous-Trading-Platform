@@ -10,9 +10,9 @@
    59 by migration ``ee21ff32aa43``.
 
 Runs in a scratch database that it creates and drops. It never touches a database that
-holds anything. (The scratch-database helper is local to this file; after the testing-ci
-stream's ``tests/utilities/postgres.py`` is merged it can use that one, and its
-difference ceilings in ``tests/storage/test_migrations_postgres.py`` can go to zero.)
+holds anything. This is the one test of model/schema agreement: the difference ceilings
+that ``tests/storage/test_migrations_postgres.py`` held while the count was above zero are
+gone, and the ``alembic check`` step in ``.github/workflows/ci.yml`` is enforced.
 """
 
 from __future__ import annotations
