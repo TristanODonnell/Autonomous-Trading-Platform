@@ -336,6 +336,9 @@ class RigWorld:
         self.operator_log.append((self._tick_index, "kill_switch_on"))
 
     def kill_switch_off(self, reason: str = "rig") -> None:
+        """The operator's release, as ``atp safety release-kill-switch`` makes it: the
+        kill switch goes off; a trading freeze is not touched (``clear_freeze`` is its
+        own action)."""
         from autonomous_trading_platform.application.services.runtime_control_service import (  # noqa: PLC0415
             RuntimeControlService,
         )
@@ -343,7 +346,7 @@ class RigWorld:
         session = self.session()
         try:
             RuntimeControlService(session=session).resume_trading(
-                updated_by="rig-operator", rationale=reason
+                updated_by="rig-operator", rationale=reason, clear_freeze=False
             )
         finally:
             session.close()

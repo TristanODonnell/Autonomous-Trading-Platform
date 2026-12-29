@@ -428,9 +428,13 @@ def handle_release_kill_switch(args: argparse.Namespace) -> int:
 
     deps = build_dependencies()
     try:
+        # This command releases the kill switch and nothing else. A trading freeze the
+        # platform set on itself is cleared by `atp controls clear-freeze` (or resume),
+        # also when the kill switch turns out not to be on.
         result = deps.app_runtime_control_service.resume_trading(
             updated_by=_require_text(args.updated_by, "--updated-by"),
             rationale=_require_text(args.reason, "--reason"),
+            clear_freeze=False,
         )
         print_header("Release Kill Switch")
         print_json(_control_action_result_to_dict(result))

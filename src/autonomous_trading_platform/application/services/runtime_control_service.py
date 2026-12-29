@@ -390,7 +390,7 @@ class RuntimeControlService:
             reason = (
                 f"{rationale} (trading is still frozen"
                 + (f" by {freeze.source}: {freeze.reason}" if freeze is not None else "")
-                + "; resume again to clear the freeze)"
+                + "; clear it with `atp controls clear-freeze` or Resume on the controls page)"
             )
         return ControlActionResult(
             status="resumed",

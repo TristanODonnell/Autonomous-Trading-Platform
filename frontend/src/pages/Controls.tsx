@@ -336,7 +336,7 @@ function KillSwitchCard() {
               <p className="font-mono text-[10px] text-[var(--text2)] mt-1">
                 Frozen by {controlsState?.frozen_by ?? 'the platform'}
                 {controlsState?.freeze_reason ? `: ${controlsState.freeze_reason}` : ''}
-                {killSwitchActive ? ' (stays frozen after the kill switch is released; resume again to clear it)' : ''}
+                {killSwitchActive ? ' (stays frozen after the kill switch is released; resume once more to clear it)' : ''}
               </p>
             )}
           </div>

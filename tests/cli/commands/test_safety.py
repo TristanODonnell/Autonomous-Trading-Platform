@@ -266,6 +266,49 @@ def test_release_kill_switch_clears_state(
     assert kill_state.is_enabled is False
 
 
+def test_release_kill_switch_never_clears_a_trading_freeze(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    """Found by the broker rig soak: the release command, run when the kill switch was
+    not on, went down the plain resume path and cleared a freeze nobody had looked at."""
+    from autonomous_trading_platform.execution.services.trading_freeze_service import (
+        TradingFreezeService,
+    )
+
+    _patch_cli_env(monkeypatch)
+    monkeypatch.setattr(safety, "get_session", _session_factory(db_session))
+    freeze = TradingFreezeService(session=db_session)
+    freeze.freeze_trading(reason="reconciliation_failure: 503", source="scheduler")
+    release = argparse.Namespace(reason="clear", updated_by="operator", confirm_release=True)
+
+    # The kill switch is not on: nothing to release, and the freeze stays.
+    assert safety.handle_release_kill_switch(release) == 0
+    payload = _extract_json(capsys.readouterr().out)
+    assert freeze.is_trading_frozen() is True
+    assert payload["trading_paused"] is True
+    assert "still frozen" in payload["reason"]
+
+    # The kill switch is on: it is released, and the freeze stays.
+    assert (
+        safety.handle_emergency_halt(argparse.Namespace(reason="halt", triggered_by="operator"))
+        == 0
+    )
+    capsys.readouterr()
+    assert safety.handle_release_kill_switch(release) == 0
+    capsys.readouterr()
+    control_state = db_session.get(RuntimeControlState, "global")
+    assert control_state is not None
+    assert control_state.kill_switch_enabled is False
+    assert freeze.is_trading_frozen() is True
+
+    status = safety._build_status_payload(deps=safety.build_dependencies(), account_id=None)
+    assert status["overall_ok"] is False
+    assert status["trading_freeze"]["trading_frozen"] is True
+    assert status["trading_freeze"]["frozen_by"] == "scheduler"
+
+
 def test_assert_gate_returns_nonzero_when_runtime_gate_is_closed(
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
