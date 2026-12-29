@@ -370,3 +370,21 @@ def test_shares_of_an_unconfirmed_order_are_not_adopted_as_orphans() -> None:
         "order_stacked_on_own_open_order",
         "order_sent_again_after_broker_had_it",
     }
+
+
+def test_a_later_piece_booked_at_the_running_average_is_flagged() -> None:
+    """Put the old pricing back (every piece at the order's running average): the
+    second piece of a two-piece fill moves cash by the wrong amount and the rig says so."""
+    from autonomous_trading_platform.execution.mappers.broker_order_mapper import (
+        BrokerOrderMapper,
+    )
+
+    def running_average(_world: RigWorld):
+        return mock.patch.object(
+            BrokerOrderMapper,
+            "_incremental_fill_price",
+            lambda self, *, broker_order, **_: broker_order.avg_fill_price,
+        )
+
+    codes = _red("open_partial_fill_prices", running_average)
+    assert codes == {"fill_booked_at_wrong_price", "cash_ledger_differs_from_broker"}

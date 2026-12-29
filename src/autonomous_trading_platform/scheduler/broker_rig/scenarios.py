@@ -558,8 +558,8 @@ def open_timeout_documented_lookup_route(sabotage: Sequence[Sabotage] = ()) -> S
 
 def open_partial_fill_prices(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """One order fills in two pieces at two prices. The ledger must move by what the
-    broker executed (new: the second piece is booked at the order's running average
-    price, so cash drifts by the difference on every partial fill)."""
+    broker executed (fixed: the second piece was booked at the order's running average
+    price, so cash drifted by the difference on every partial fill)."""
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_partial_fill_prices"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -913,7 +913,6 @@ SCENARIOS: dict[str, Scenario] = {
             "a two-piece fill moves the cash ledger by what the broker executed",
             ("fill_booked_at_wrong_price", "cash_ledger_differs_from_broker"),
             open_partial_fill_prices,
-            open_defect="new",
         ),
         Scenario(
             "open_two_runs_fill_in_one_tick",
