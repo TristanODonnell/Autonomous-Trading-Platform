@@ -9,7 +9,11 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
+
 logger = logging.getLogger(__name__)
+
+_COMPONENT = "execution.portfolio_drawdown_governance"
 
 
 def fetch_broker_equity(broker_client: Any) -> float | None:
@@ -26,14 +30,24 @@ def fetch_broker_equity(broker_client: Any) -> float | None:
     try:
         value = get_account().get("equity")
         equity = float(value) if value is not None else None
-    except Exception:
-        logger.warning(
+    except Exception as exc:
+        record_swallowed_fault(
+            logger,
             "portfolio_drawdown_governance.broker_equity_unavailable",
-            extra={"fallback": "ledger_cash_snapshot"},
-            exc_info=True,
+            component=_COMPONENT,
+            exc=exc,
+            fallback="ledger_cash_snapshot",
         )
         return None
-    if equity is None or equity <= 0.0:
+    if equity is None or math.isnan(equity) or equity <= 0.0:
+        # The broker answered, with nothing the breaker can measure a drawdown from.
+        record_swallowed_fault(
+            logger,
+            "portfolio_drawdown_governance.broker_equity_unusable",
+            component=_COMPONENT,
+            fallback="ledger_cash_snapshot",
+            broker_equity=str(value),
+        )
         return None
     return equity
 

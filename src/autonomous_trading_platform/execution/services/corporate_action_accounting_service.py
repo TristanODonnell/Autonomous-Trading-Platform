@@ -47,6 +47,7 @@ from autonomous_trading_platform.execution.services.strategy_sleeve_ledger_servi
     StrategySleeveLedgerService,
 )
 from autonomous_trading_platform.observability.logging import get_logger
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.storage.sor.models.cash_snapshots import (
     CashSnapshot as OrmCashSnapshot,
 )
@@ -187,9 +188,12 @@ class CorporateActionAccountingService:
                 try:
                     fetched = price_provider(missing)
                 except Exception as exc:
-                    logger.warning(
+                    record_swallowed_fault(
+                        logger,
                         "corporate_actions.price_fetch_failed",
-                        extra={"symbols": missing, "error": str(exc)},
+                        component="execution.corporate_actions",
+                        exc=exc,
+                        symbols=missing,
                     )
                     fetched = {}
                 price_map.update(

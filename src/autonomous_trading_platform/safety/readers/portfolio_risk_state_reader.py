@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from decimal import Decimal
 from typing import Any, cast
@@ -8,8 +9,11 @@ from sqlalchemy import asc, case, desc, select
 from sqlalchemy.orm import Session, selectinload
 
 from autonomous_trading_platform.contracts.common.enums import OrderSource
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.storage.sor.models.cash_snapshots import CashSnapshot
 from autonomous_trading_platform.storage.sor.models.position_snapshots import PositionSnapshot
+
+logger = logging.getLogger(__name__)
 
 ZERO = Decimal("0")
 
@@ -72,6 +76,7 @@ class PortfolioRiskStateReader:
     ) -> PortfolioRiskStateReader:
         exposures: dict[str, Decimal] = {}
         quantities: dict[str, Decimal] = {}
+        unpriced: list[str] = []
 
         for position in positions:
             symbol = cls._normalize_symbol(position.symbol)
@@ -79,8 +84,21 @@ class PortfolioRiskStateReader:
             market_value = cls._position_market_value(position)
             if quantity == ZERO and market_value == ZERO:
                 continue
+            if position.market_value is None and position.market_price is None:
+                # Held, but nothing to value it with: the exposure caps count it as $0.
+                unpriced.append(symbol)
             exposures[symbol] = exposures.get(symbol, ZERO) + abs(market_value)
             quantities[symbol] = quantities.get(symbol, ZERO) + quantity
+
+        if unpriced:
+            record_swallowed_fault(
+                logger,
+                "risk_state_reader.position_without_market_value",
+                component="safety.risk_state_reader",
+                count=len(unpriced),
+                symbols=sorted(unpriced),
+                counted_as_usd="0",
+            )
 
         return cls(exposures, total_equity, symbol_quantities=quantities)
 
