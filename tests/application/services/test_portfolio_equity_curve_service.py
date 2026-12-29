@@ -42,7 +42,7 @@ class FakeCashSnapshotRepository:
 
 def test_returns_equity_curve_points() -> None:
     repo = FakeCashSnapshotRepository()
-    service = PortfolioEquityCurveService(session=None, repo=repo)
+    service = PortfolioEquityCurveService(session=None, repo=repo)  # type: ignore[arg-type]
 
     result = service.get_equity_curve(period="1w")
 
@@ -75,7 +75,7 @@ def test_filters_out_snapshots_without_equity() -> None:
             equity=None,
         ),
     ]
-    service = PortfolioEquityCurveService(session=None, repo=repo)
+    service = PortfolioEquityCurveService(session=None, repo=repo)  # type: ignore[arg-type]
 
     result = service.get_equity_curve(period="1w")
 
@@ -90,7 +90,7 @@ def test_filters_out_snapshots_without_equity() -> None:
 def test_returns_empty_points_when_no_snapshots_exist() -> None:
     repo = FakeCashSnapshotRepository()
     repo.snapshots = []
-    service = PortfolioEquityCurveService(session=None, repo=repo)
+    service = PortfolioEquityCurveService(session=None, repo=repo)  # type: ignore[arg-type]
 
     result = service.get_equity_curve(period="1w")
 
@@ -100,7 +100,7 @@ def test_returns_empty_points_when_no_snapshots_exist() -> None:
 
 def test_passes_resolved_start_timestamp_to_repository() -> None:
     repo = FakeCashSnapshotRepository()
-    service = PortfolioEquityCurveService(session=None, repo=repo)
+    service = PortfolioEquityCurveService(session=None, repo=repo)  # type: ignore[arg-type]
 
     service.get_equity_curve(period="1w")
 
@@ -110,7 +110,7 @@ def test_passes_resolved_start_timestamp_to_repository() -> None:
 
 def test_invalid_period_raises_value_error() -> None:
     repo = FakeCashSnapshotRepository()
-    service = PortfolioEquityCurveService(session=None, repo=repo)
+    service = PortfolioEquityCurveService(session=None, repo=repo)  # type: ignore[arg-type]
 
     with pytest.raises(ValueError, match="Invalid period"):
         service.get_equity_curve(period="all")

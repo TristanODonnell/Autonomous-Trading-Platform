@@ -260,7 +260,7 @@ def _patch_parquet_paths(data_root: Path) -> None:
         ctx.simulation_runner.dataset_resolver.base_path = data_root
         return ctx
 
-    ctx_mod.build_simulation_context = _patched_build
+    ctx_mod.build_simulation_context = _patched_build  # type: ignore[assignment]
 
 
 def _register_dataset(session: Session, start: date, end: date, interval: BarInterval) -> None:
@@ -543,7 +543,7 @@ def main() -> int:
                 exp, staged_pipeline_config=StagedPipelineConfig(stages=[stage1, stage2, stage3])
             )
 
-        rh_mod._build_replay_experiment_definition = _controlled_experiment
+        rh_mod._build_replay_experiment_definition = _controlled_experiment  # type: ignore[assignment]
 
         # 6 — Run the research tick
         from autonomous_trading_platform.application.services.platform_replay.research_hooks import (

@@ -43,7 +43,7 @@ def test_workflow_parses_and_has_the_shape_actions_expects(path: Path) -> None:
 
     assert isinstance(document.get("name"), str)
     # YAML 1.1 reads the bare key `on` as the boolean True; PyYAML follows it.
-    assert "on" in document or True in document, "no trigger"
+    assert {"on", True} & set(document), "no trigger"
     assert isinstance(document.get("jobs"), dict) and document["jobs"]
     for job_name, job in document["jobs"].items():
         assert "runs-on" in job, f"{job_name} has no runs-on"
@@ -146,3 +146,11 @@ def test_ci_migrates_the_database_once_before_the_parallel_tests() -> None:
 
     assert "upgrade head" in commands[migrate]
     assert migrate < tests
+
+
+def test_ci_runs_pre_commit_on_all_files() -> None:
+    commands = _run_commands(_ci_job("lint"))
+
+    assert any("pre-commit run --all-files" in command for command in commands)
+    # The version comes from the pinned file, not from whatever is newest.
+    assert any("requirements-dev.txt" in command for command in commands)

@@ -187,8 +187,8 @@ class NetworkGuard:
                 raise guard.block(f"DNS lookup of {host!r}")
             return real_getaddrinfo(host, *args, **kwargs)
 
-        socket.socket.connect = guarded_connect  # type: ignore[method-assign]
-        socket.socket.connect_ex = guarded_connect_ex  # type: ignore[method-assign]
+        socket.socket.connect = guarded_connect  # type: ignore[method-assign, assignment]
+        socket.socket.connect_ex = guarded_connect_ex  # type: ignore[method-assign, assignment]
         socket.getaddrinfo = guarded_getaddrinfo
         try:
             yield self
