@@ -91,6 +91,25 @@ So full reconciliation failure handling is largely deferred.
 
 ---
 
+## A Filled Quantity Reported Without A Price
+
+A broker update can show a filled quantity and no average price. There is nothing to
+book a fill at, so none of that update is taken: the tracked order keeps its status and
+its booked quantity and stays open, the stored broker order is not overwritten, and the
+next reconciliation reads the order again and books the whole quantity when the price is
+there. Until 2026-12-29 the broker's quantity and status were stored anyway, so an order
+the broker called filled was closed with nothing in positions and cash, for good.
+
+It is loud each time: `fill.quantity_reported_without_price` and
+`reconciliation.filled_quantity_without_price` (ERROR, counted as a swallowed fault) per
+order, and `order_reconciliation_job.filled_quantity_without_price` (ERROR) plus a
+`FILLED_QUANTITY_WITHOUT_PRICE` audit event per reconciliation. The submit step and the
+stream processor follow the same rule. The tick is not failed and trading is not frozen;
+the order's symbol is held by its open order as usual. An order that keeps coming back
+without a price needs a person to look at it at the broker.
+
+---
+
 ## A Fill That Cannot Be Applied To The Books
 
 A fill is saved (`fills`) and then applied to positions, cash and its sleeve. Until

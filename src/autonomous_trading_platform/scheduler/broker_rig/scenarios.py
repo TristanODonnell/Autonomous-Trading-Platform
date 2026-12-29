@@ -619,6 +619,27 @@ def submit_answer_already_filled(sabotage: Sequence[Sabotage] = ()) -> ScenarioR
     return stage.result
 
 
+def fill_reported_without_a_price(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The first read of a filled order says ``filled``, the quantity, and no average
+    price. Without a price there is no fill to book; the order must stay open and be
+    booked when the price is there (it used to be closed as FILLED with the broker's
+    quantity recorded and nothing booked, for good)."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_reversion": [("QQQ", "buy")]},
+    }
+    name = "fill_reported_without_a_price"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(OrderScript(reads_without_price=1), symbol="SPY")
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["reads_without_price"] = stage.world.broker.fault_counts.get(
+            "read_without_price", 0
+        )
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
 def ledger_update_fails_once_in_reconciliation(
     sabotage: Sequence[Sabotage] = (),
 ) -> ScenarioResult:
@@ -1216,6 +1237,19 @@ SCENARIOS: dict[str, Scenario] = {
                 "cash_ledger_differs_from_broker",
             ),
             submit_answer_already_filled,
+        ),
+        Scenario(
+            "fill_reported_without_a_price",
+            (),
+            "a filled quantity reported without a price is booked when the price comes",
+            (
+                "fill_never_booked",
+                "cash_ledger_differs_from_broker",
+                "position_ledger_differs_from_broker",
+                "sleeves_differ_from_broker",
+                "fill_booked_twice",
+            ),
+            fill_reported_without_a_price,
         ),
         Scenario(
             "ledger_update_fails_once_in_reconciliation",

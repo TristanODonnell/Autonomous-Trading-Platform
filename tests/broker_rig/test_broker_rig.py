@@ -689,6 +689,115 @@ def test_with_the_old_submit_step_a_partly_filled_answer_is_never_booked() -> No
 
 
 # ----------------------------------------------------------------------
+# A filled quantity reported without a price
+# ----------------------------------------------------------------------
+
+
+def test_a_fill_reported_without_a_price_is_booked_when_the_price_comes() -> None:
+    result = SCENARIOS["fill_reported_without_a_price"].run(())
+
+    assert result.breaks == [], [b.line() for b in result.breaks]
+    assert result.notes["reads_without_price"] == 1
+    assert result.notes["order_posts"] == {0: 1, 1: 1}
+
+
+def test_the_order_stays_open_with_nothing_booked_until_the_price_comes() -> None:
+    """The broker goes on answering without a price for two ticks: the order is still
+    open on the platform with zero booked after each, and the first answer with a
+    price books all of it, once."""
+    from decimal import Decimal
+
+    from autonomous_trading_platform.contracts.common.enums import OrderStatus
+    from autonomous_trading_platform.execution.clients.scripted_broker_client import OrderScript
+    from autonomous_trading_platform.scheduler.broker_rig.scenarios import (
+        _config,
+        _order_posts_by_tick,
+        _Stage,
+    )
+    from autonomous_trading_platform.storage.sor.models.audit_logs import AuditLogRow
+    from autonomous_trading_platform.storage.sor.models.fills import Fill as FillRow
+    from autonomous_trading_platform.storage.sor.models.tracked_orders import TrackedOrder
+
+    def look(stage) -> tuple[list[tuple[OrderStatus, Decimal, bool]], list[Decimal]]:
+        session = stage.world.session()
+        try:
+            orders = [
+                (row.current_status, Decimal(str(row.previous_filled_qty)), bool(row.is_open))
+                for row in session.query(TrackedOrder).filter(TrackedOrder.symbol == "SPY")
+            ]
+            fills = [
+                Decimal(str(row.quantity))
+                for row in session.query(FillRow).filter(FillRow.symbol == "SPY")
+            ]
+        finally:
+            session.close()
+        return orders, fills
+
+    def audit_events(stage) -> int:
+        session = stage.world.session()
+        try:
+            return (
+                session.query(AuditLogRow)
+                .filter(AuditLogRow.event_type == "FILLED_QUANTITY_WITHOUT_PRICE")
+                .count()
+            )
+        finally:
+            session.close()
+
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    with _Stage("no_price_for_two_ticks", _config(), plan=plan) as stage:
+        # Tick 0 reads the order once (after the submit); tick 1 reads it twice
+        # (before evaluation and after): three reads without a price.
+        stage.world.broker.script_order(OrderScript(reads_without_price=3), symbol="SPY")
+        seen = []
+        loud = []
+        for index in range(3):
+            before = audit_events(stage)
+            stage.tick(index)
+            seen.append(look(stage))
+            loud.append(min(audit_events(stage) - before, 1))
+        without_price = stage.world.broker.fault_counts.get("read_without_price", 0)
+        posts = _order_posts_by_tick(stage)
+
+    assert without_price == 3
+    assert loud == [1, 1, 0], "each tick that could not book says so in the audit log"
+    for orders, fills in seen[:2]:
+        assert orders == [(OrderStatus.SUBMITTED, Decimal("0"), True)]
+        assert fills == []
+    orders, fills = seen[2]
+    assert orders == [(OrderStatus.FILLED, Decimal("150"), False)]
+    assert fills == [Decimal("150")]
+    assert posts == {0: 1}, "the open order is not sent again"
+    assert stage.result.breaks == [], [b.line() for b in stage.result.breaks]
+
+
+def _take_a_quantity_without_a_price_as_booked(_world: RigWorld):
+    """Put the old rule back: with no price there is no fill, and the broker's quantity
+    and status are stored on the order all the same."""
+    from autonomous_trading_platform.execution.mappers.broker_order_mapper import (
+        BrokerOrderMapper,
+        FillExtractionResult,
+    )
+
+    real_extract = BrokerOrderMapper.extract_incremental_fill
+
+    def extract(self, **kwargs):
+        result = real_extract(self, **kwargs)
+        if result.unpriced_qty > 0:
+            return FillExtractionResult(fill=None, new_filled_qty=kwargs["broker_order"].filled_qty)
+        return result
+
+    return mock.patch.object(BrokerOrderMapper, "extract_incremental_fill", extract)
+
+
+def test_with_the_old_rule_the_filled_order_is_closed_with_nothing_booked() -> None:
+    codes = _red("fill_reported_without_a_price", _take_a_quantity_without_a_price_as_booked)
+
+    assert "fill_never_booked" in codes
+    assert {"cash_ledger_differs_from_broker", "position_ledger_differs_from_broker"} <= codes
+
+
+# ----------------------------------------------------------------------
 # A fill whose ledger update fails
 # ----------------------------------------------------------------------
 

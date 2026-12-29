@@ -44,6 +44,9 @@ class OrderReconciliationJobResult:
     # Fills saved and still not in the books when the job ended (after its own retry).
     # Above zero the books are short of the broker and no order may be sent.
     unapplied_fill_count: int
+    # Orders the broker reports a filled quantity for with no price to book it at.
+    # They are left open, untouched, and read again by the next reconciliation.
+    unpriced_order_count: int = 0
 
 
 def run_order_reconciliation_job(
@@ -102,6 +105,7 @@ def run_order_reconciliation_job(
                 )
 
             mismatch_count = 0
+            unpriced_order_count = 0
             fill_application = execution_context.fill_application_service
             # Once an application has failed in this run, later fills are saved and
             # left waiting behind it (the ledgers are chains) until the retry at the end.
@@ -131,7 +135,7 @@ def run_order_reconciliation_job(
             _apply_waiting_fills()
 
             def _reconcile(tracked_order) -> None:
-                nonlocal mismatch_count
+                nonlocal mismatch_count, unpriced_order_count
                 try:
                     result = execution_context.order_reconciliation_service.reconcile_order(
                         tracked_order,
@@ -164,8 +168,14 @@ def run_order_reconciliation_job(
                         f"reconciliation connection error: {exc}"
                     ) from exc
 
+                if result.unpriced_filled_qty:
+                    unpriced_order_count += 1
+
                 with SorUnitOfWork(session) as uow:
-                    if result.broker_order is not None:
+                    # An update that reports a filled quantity without a price is not
+                    # stored: the platform's view of the order stays where it was until
+                    # the fill can be booked.
+                    if result.broker_order is not None and not result.unpriced_filled_qty:
                         uow.broker_orders.upsert(
                             execution_context.broker_order_mapper.to_orm_row(result.broker_order)
                         )
@@ -293,6 +303,33 @@ def run_order_reconciliation_job(
                     },
                 )
 
+            if unpriced_order_count:
+                logger.error(
+                    "order_reconciliation_job.filled_quantity_without_price",
+                    extra={
+                        "run_id": run_id,
+                        "component": component,
+                        "unpriced_order_count": unpriced_order_count,
+                        "consequence": (
+                            "the broker holds shares that are not in the books; the "
+                            "orders stay open and are read again next reconciliation"
+                        ),
+                    },
+                )
+                audit_logger.record_event(
+                    run_id=run_id,
+                    event_type="FILLED_QUANTITY_WITHOUT_PRICE",
+                    component=component,
+                    message=(
+                        f"{unpriced_order_count} order(s) reported filled with no price; "
+                        "nothing booked, orders left open"
+                    ),
+                    metadata={
+                        "unpriced_order_count": unpriced_order_count,
+                        "severity": "error",
+                    },
+                )
+
             job_span.set_attribute("ratp.reconciliation.mismatch_count", mismatch_count)
             audit_logger.record_event(
                 run_id=run_id,
@@ -302,6 +339,7 @@ def run_order_reconciliation_job(
                 metadata={
                     "mismatch_count": mismatch_count,
                     "unapplied_fill_count": unapplied_fill_count,
+                    "unpriced_order_count": unpriced_order_count,
                     "severity": "info",
                 },
             )
@@ -317,6 +355,7 @@ def run_order_reconciliation_job(
         return OrderReconciliationJobResult(
             mismatch_count=mismatch_count,
             unapplied_fill_count=unapplied_fill_count,
+            unpriced_order_count=unpriced_order_count,
         )
 
     except Exception as exc:

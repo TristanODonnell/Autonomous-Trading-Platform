@@ -54,7 +54,7 @@ def _make_broker_payload(
     *,
     status: str = "filled",
     filled_qty: str = "100",
-    avg_fill_price: str = "150.00",
+    avg_fill_price: str | None = "150.00",
 ) -> dict:
     return {
         "id": _BROKER_ORDER_ID,
@@ -323,3 +323,68 @@ def test_reconcile_duplicate_broker_update_produces_no_fill() -> None:
 
     assert result.fill is None
     assert result.next_status == OrderStatus.PARTIALLY_FILLED
+
+
+# ---------------------------------------------------------------------------
+# A filled quantity reported without a price
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("broker_status", ["filled", "partially_filled", "canceled"])
+def test_a_filled_quantity_without_a_price_changes_nothing(
+    broker_status: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No fill can be booked from it, so the order is not advanced and not closed."""
+    service, execution_svc, audit_logger = _make_service()
+    execution_svc.get_order.return_value = _make_broker_payload(
+        status=broker_status, filled_qty="100", avg_fill_price=None
+    )
+    tracked = _make_tracked(current_status=OrderStatus.SUBMITTED, previous_filled_qty="0")
+
+    with caplog.at_level("ERROR"):
+        result = service.reconcile_order(tracked, now=_NOW)
+
+    assert result.fill is None
+    assert result.unpriced_filled_qty == Decimal("100")
+    assert result.next_status == OrderStatus.SUBMITTED, "the order stays open"
+    assert result.event_applied is None
+    audit_logger.add.assert_not_called()
+    assert any(r.message == "reconciliation.filled_quantity_without_price" for r in caplog.records)
+
+
+def test_the_part_already_booked_stays_and_the_rest_waits_for_its_price() -> None:
+    service, execution_svc, _ = _make_service()
+    execution_svc.get_order.return_value = _make_broker_payload(
+        status="filled", filled_qty="100", avg_fill_price=None
+    )
+    tracked = _make_tracked(
+        current_status=OrderStatus.PARTIALLY_FILLED,
+        previous_filled_qty="30",
+        previous_avg_fill_price="149.00",
+    )
+
+    result = service.reconcile_order(tracked, now=_NOW)
+
+    assert result.fill is None
+    assert result.unpriced_filled_qty == Decimal("70")
+    assert result.next_status == OrderStatus.PARTIALLY_FILLED
+
+
+def test_the_next_read_with_the_price_books_the_fill_and_closes_the_order() -> None:
+    service, execution_svc, _ = _make_service()
+    tracked = _make_tracked(current_status=OrderStatus.SUBMITTED, previous_filled_qty="0")
+    execution_svc.get_order.return_value = _make_broker_payload(
+        status="filled", filled_qty="100", avg_fill_price=None
+    )
+    first = service.reconcile_order(tracked, now=_NOW)
+    assert first.fill is None and first.next_status == OrderStatus.SUBMITTED
+
+    execution_svc.get_order.return_value = _make_broker_payload(
+        status="filled", filled_qty="100", avg_fill_price="150.00"
+    )
+    second = service.reconcile_order(tracked, now=_NOW)
+
+    assert second.next_status == OrderStatus.FILLED
+    assert second.fill is not None
+    assert second.fill.quantity == Decimal("100")
+    assert second.unpriced_filled_qty == Decimal("0")
