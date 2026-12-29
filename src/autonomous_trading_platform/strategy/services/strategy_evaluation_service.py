@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
 
 from autonomous_trading_platform.contracts.trading.signal import Signal
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 
 from ..contracts.strategy_context import StrategyContext
 from ..contracts.strategy_evaluation_result import StrategyEvaluationResult
 from ..implementations.base_strategy import BaseStrategy
+
+logger = logging.getLogger(__name__)
+
+# Names listed in one log line; the count is always exact.
+_MAX_SKIPPED_SYMBOLS_LOGGED = 50
 
 
 class MarketBarReaderProtocol(Protocol):
@@ -62,6 +69,7 @@ class StrategyEvaluationService:
     ) -> StrategyEvaluationResult:
         symbols = self.universe_reader.get_symbols_for_timestamp(bar_timestamp)
         signals: list[Signal] = []
+        skipped_no_context: list[str] = []
 
         for symbol in symbols:
             context = self.context_builder.build(
@@ -73,12 +81,29 @@ class StrategyEvaluationService:
             )
 
             if context is None:
+                # No signal for this name on this bar, which for a held name also
+                # means no exit signal. Reported once per evaluation, below.
+                skipped_no_context.append(symbol)
                 continue
 
             signal = self.strategy.evaluate_symbol(context)
 
             if signal is not None:
                 signals.append(signal)
+
+        if skipped_no_context:
+            record_swallowed_fault(
+                logger,
+                "strategy_evaluation.symbols_skipped_no_context",
+                component="strategy.evaluation",
+                level=logging.INFO,
+                count=len(skipped_no_context),
+                strategy_id=self.strategy.strategy_id,
+                bar_timestamp=bar_timestamp.isoformat(),
+                skipped_count=len(skipped_no_context),
+                universe_count=len(symbols),
+                skipped_symbols=skipped_no_context[:_MAX_SKIPPED_SYMBOLS_LOGGED],
+            )
 
         return StrategyEvaluationResult(
             strategy_id=self.strategy.strategy_id,
