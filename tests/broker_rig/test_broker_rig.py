@@ -698,7 +698,7 @@ def test_with_the_old_submit_step_a_partly_filled_answer_is_never_booked() -> No
 def test_a_fill_reported_without_a_price_is_booked_when_the_price_comes() -> None:
     result = SCENARIOS["fill_reported_without_a_price"].run(())
 
-    assert result.breaks == [], [b.line() for b in result.breaks]
+    assert result.breaks == [], [(b.code, b.subject, b.detail) for b in result.breaks]
     assert result.notes["reads_without_price"] == 1
     assert result.notes["order_posts"] == {0: 1, 1: 1}
 
@@ -738,7 +738,7 @@ def test_the_order_stays_open_with_nothing_booked_until_the_price_comes() -> Non
     def audit_events(stage) -> int:
         session = stage.world.session()
         try:
-            return (
+            return int(
                 session.query(AuditLogRow)
                 .filter(AuditLogRow.event_type == "FILLED_QUANTITY_WITHOUT_PRICE")
                 .count()
@@ -770,7 +770,7 @@ def test_the_order_stays_open_with_nothing_booked_until_the_price_comes() -> Non
     assert orders == [(OrderStatus.FILLED, Decimal("150"), False)]
     assert fills == [Decimal("150")]
     assert posts == {0: 1}, "the open order is not sent again"
-    assert stage.result.breaks == [], [b.line() for b in stage.result.breaks]
+    assert stage.result.breaks == [], [(b.code, b.subject, b.detail) for b in stage.result.breaks]
 
 
 def _take_a_quantity_without_a_price_as_booked(_world: RigWorld):
@@ -817,7 +817,9 @@ def test_a_fill_whose_ledger_update_failed_once_still_reaches_the_books(name: st
     scenario = SCENARIOS[name]
     result = scenario.run()
 
-    assert len(result.notes["ledger_faults"]) == 1, "the scripted failure happened"
+    ledger_faults = result.notes["ledger_faults"]
+    assert isinstance(ledger_faults, list)
+    assert len(ledger_faults) == 1, "the scripted failure happened"
     assert scenario.caught(result) == []
     assert result.breaks == []
     # The order planned for the next tick went out: the block lifted with the fill.
@@ -916,10 +918,13 @@ def test_while_the_ledger_cannot_take_a_fill_nothing_is_sent_and_then_it_is_appl
         stage.tick(4)
         session = stage.world.session()
         try:
-            ledger_cash = Decimal(str(CashSnapshotRepository(session).get_latest().cash))
+            cash_snapshot = CashSnapshotRepository(session).get_latest()
+            position_snapshot = PositionSnapshotRepository(session).get_latest()
+            assert cash_snapshot is not None and position_snapshot is not None
+            ledger_cash = Decimal(str(cash_snapshot.cash))
             ledger_positions = {
                 str(item.symbol): Decimal(str(item.quantity))
-                for item in PositionSnapshotRepository(session).get_latest().positions
+                for item in position_snapshot.positions
                 if Decimal(str(item.quantity)) != 0
             }
         finally:

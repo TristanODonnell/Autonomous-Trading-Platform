@@ -103,7 +103,9 @@ def _seed(engine: Engine) -> Fill:
 
 def _cash(engine: Engine) -> Decimal:
     with Session(engine) as session:
-        return Decimal(str(CashSnapshotRepository(session).get_latest().cash))
+        latest = CashSnapshotRepository(session).get_latest()
+        assert latest is not None
+        return Decimal(str(latest.cash))
 
 
 def test_the_mark_and_the_ledger_move_in_one_transaction(migrated_engine: Engine) -> None:
@@ -143,6 +145,7 @@ def test_two_connections_cannot_both_apply_one_fill(migrated_engine: Engine) -> 
         claimed = SorUnitOfWork(first).unapplied_fills.claim("fill-1")
         assert claimed is not None
         row = SorUnitOfWork(first).fills.get_by_fill_id("fill-1")
+        assert row is not None
         service._accounting.apply_fill(
             uow=SorUnitOfWork(first), fill=BrokerOrderMapper.to_fill(row), now_utc=_T0
         )

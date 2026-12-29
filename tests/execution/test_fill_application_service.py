@@ -131,7 +131,9 @@ def _save(session: Session, service: FillApplicationService, fill: Fill) -> None
 
 def _cash(session: Session) -> Decimal:
     session.expire_all()
-    return Decimal(str(CashSnapshotRepository(session).get_latest().cash))
+    latest = CashSnapshotRepository(session).get_latest()
+    assert latest is not None
+    return Decimal(str(latest.cash))
 
 
 def _shares(session: Session) -> Decimal:

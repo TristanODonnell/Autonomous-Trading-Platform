@@ -56,7 +56,7 @@ class UnappliedFillRepository(BaseRepository):
         row = self.session.scalars(stmt).one_or_none()
         if row is None:
             return None
-        claimed = UnappliedFill.model_validate(row)
+        claimed: UnappliedFill = UnappliedFill.model_validate(row)
         self.session.expunge(row)
         result = cast(
             "CursorResult[Any]",
