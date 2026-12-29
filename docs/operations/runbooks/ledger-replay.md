@@ -147,6 +147,7 @@ is not an activity. Fix this first: with a gap the per-tick differences cannot b
 | `ledger_drops_fill` | UNEXPLAINED | Re-booking the tick's fills with today's ledger code does not add up to the fills: a defect the code still has (see "Found while building"). |
 | `ledger_not_reproduced` | UNEXPLAINED | The recorded books moved differently from what today's ledger code makes of the recorded fills: older code, a hand edit in SQL, a change with no fill. Check the session's code version. |
 | `sleeve_fill_not_applied` | UNEXPLAINED | Booked to the account, never reached a sleeve. |
+| `sleeve_not_reproduced` | UNEXPLAINED | Today's sleeve code refuses a recorded sleeve entry (listed under the summary); the sleeves were moved by something else. |
 | `unknown_broker_order` | UNEXPLAINED | A broker execution on an order the platform has no record of and nobody declared. |
 | `cash_activity_not_booked` | UNEXPLAINED | Broker cash moved without a trade (dividend, fee, interest). The paper/live account book has no entry for these today, so every dividend shows here until the next resync. |
 | `position_activity_not_modelled` | UNEXPLAINED | The broker changed a share count without a trade (split, transfer). Check by hand. |
