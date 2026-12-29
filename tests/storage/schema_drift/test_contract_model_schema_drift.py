@@ -399,6 +399,11 @@ UNMAPPED_NOT_TESTED: tuple[tuple[str, str], ...] = (
         "storage.sor.models.position_snapshot_items.PositionSnapshotItem",
         "Item half of the composite PositionSnapshot contract (see the contracts entry above).",
     ),
+    (
+        "storage.sor.models.runtime_gate_state.RuntimeGateState",
+        "Single-row safety state (the live-trading runtime arm, backlog [9.8 #3]); read only "
+        "through RuntimeGateService's RuntimeGateStateRecord protocol, no contract exists.",
+    ),
 )
 
 
