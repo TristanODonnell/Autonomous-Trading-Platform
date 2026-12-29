@@ -6,6 +6,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx
 import pytest
 
 import autonomous_trading_platform.scheduler.cycles.run_trading_cycle as trading_cycle
@@ -69,6 +70,26 @@ def test_a_rig_world_cannot_reach_a_network() -> None:
         finally:
             real_client.close()
         assert world.client.get_account()["cash"] == "100000.00"  # the scripted one works
+
+
+def test_a_world_runs_on_its_own_database_and_leaves_the_process_as_it_found_it() -> None:
+    """The rig must never write to the database the process was configured with."""
+    import os
+
+    import autonomous_trading_platform.db as platform_db
+
+    engine_before = platform_db._engine
+    environment_before = dict(os.environ)
+    transport_before = httpx.HTTPTransport.handle_request
+
+    with RigWorld(WorldConfig(seed=1)) as world:
+        assert platform_db._engine is world.engine is not engine_before
+        assert str(world.engine.url) == "sqlite://"  # private, in memory
+        assert os.environ["NO_LIVE_TRADING"] == "true"
+
+    assert platform_db._engine is engine_before
+    assert dict(os.environ) == environment_before
+    assert httpx.HTTPTransport.handle_request is transport_before
 
 
 def test_a_seed_replays_exactly() -> None:
