@@ -23,6 +23,8 @@ from urllib.parse import unquote
 import pytest
 import yaml
 
+from tests.utilities.metric_inventory import COUNTER, HISTOGRAM, exported_series
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GRAFANA_DIR = REPO_ROOT / "infra/observability/grafana"
 DASHBOARD_DIR = GRAFANA_DIR / "dashboards"
@@ -176,3 +178,92 @@ def test_generator_emits_the_same_loki_link() -> None:
 
     assert "| json" not in source
     assert '"expr":"{}' not in source
+
+
+# --------------------------------------------------------------- Prometheus
+
+ALERT_RULES = REPO_ROOT / "infra/observability/prometheus/alerts/ratp-alerts.yaml"
+
+_QUOTED_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+_RATP_SERIES_RE = re.compile(r"\bratp_[a-zA-Z0-9_]+")
+_RATE_OF_RE = re.compile(r"\b(?:rate|irate|increase)\(\s*(ratp_[a-zA-Z0-9_]+)")
+_QUANTILE_OF_RE = re.compile(
+    r"histogram_quantile\(\s*[0-9.]+\s*,\s*sum by \(([^)]*)\) \(rate\((ratp_[a-zA-Z0-9_]+)"
+)
+
+
+def _prometheus_expressions() -> list[tuple[str, str]]:
+    """(where, PromQL) for every dashboard target, dashboard variable and alert rule."""
+    expressions = []
+    for path in ALL_DASHBOARD_FILES:
+        dashboard = _load(path)
+        for title, target in _targets(dashboard, "prometheus"):
+            expressions.append((f"{_dashboard_id(path)} / {title}", target["expr"]))
+        for variable in dashboard.get("templating", {}).get("list", []):
+            datasource = variable.get("datasource") or {}
+            if isinstance(datasource, dict) and datasource.get("type") == "prometheus":
+                expressions.append(
+                    (f"{_dashboard_id(path)} / ${variable['name']}", str(variable["query"]))
+                )
+    rules = yaml.safe_load(ALERT_RULES.read_text(encoding="utf-8"))
+    for group in rules["groups"]:
+        for rule in group["rules"]:
+            expressions.append((f"alert {rule['alert']}", rule["expr"]))
+    return expressions
+
+
+def test_there_are_prometheus_expressions_to_check() -> None:
+    expressions = _prometheus_expressions()
+
+    assert len([where for where, _ in expressions if where.startswith("alert ")]) >= 10
+    assert len(expressions) >= 80
+
+
+def test_every_ratp_series_a_panel_or_alert_reads_is_exported() -> None:
+    """A query on a series that does not exist is an empty panel, or an alert that never fires.
+
+    The names follow the collector's rules (unit suffixes included), so
+    ``ratp_cash_drift_amount`` with unit USD is ``ratp_cash_drift_amount_USD_bucket``,
+    and a histogram turned into a gauge loses its ``_bucket`` series.
+    """
+    exported = exported_series()
+
+    unknown = sorted(
+        (where, name)
+        for where, expr in _prometheus_expressions()
+        for name in _RATP_SERIES_RE.findall(_QUOTED_RE.sub('""', expr))
+        if name not in exported
+    )
+
+    assert unknown == []
+
+
+def test_rates_are_taken_of_counters_and_histograms_only() -> None:
+    exported = exported_series()
+
+    wrong = sorted(
+        (where, name, exported[name].kind)
+        for where, expr in _prometheus_expressions()
+        for name in _RATE_OF_RE.findall(expr)
+        if name in exported and exported[name].kind not in (COUNTER, HISTOGRAM)
+    )
+
+    assert wrong == []
+
+
+def test_quantiles_read_histogram_buckets_grouped_by_le() -> None:
+    exported = exported_series()
+    quantiles = 0
+
+    for where, expr in _prometheus_expressions():
+        if "histogram_quantile" not in expr:
+            continue
+        matches = _QUANTILE_OF_RE.findall(expr)
+        assert matches, (where, expr)
+        for by_labels, series in matches:
+            quantiles += 1
+            assert series.endswith("_bucket"), (where, series)
+            assert series in exported and exported[series].kind == HISTOGRAM, (where, series)
+            assert "le" in [label.strip() for label in by_labels.split(",")], (where, expr)
+
+    assert quantiles >= 20

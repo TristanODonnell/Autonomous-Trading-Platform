@@ -249,7 +249,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, component, status) (rate(ratp_cash_drift_amount_bucket{environment=~\"$environment\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, component, status) (rate(ratp_cash_drift_amount_USD_bucket{environment=~\"$environment\"}[5m])))",
           "legendFormat": "{{component}} {{status}}"
         },
         {
@@ -258,7 +258,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, component, status) (rate(ratp_equity_drift_amount_bucket{environment=~\"$environment\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, component, status) (rate(ratp_equity_drift_amount_USD_bucket{environment=~\"$environment\"}[5m])))",
           "legendFormat": "{{component}} {{status}}"
         }
       ],
