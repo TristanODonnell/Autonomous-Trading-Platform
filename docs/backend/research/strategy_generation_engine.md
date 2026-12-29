@@ -8,8 +8,10 @@
 - `grid`: resolves a deterministic cartesian product from explicit overrides or
   `StrategyRegistry.parameter_specs`.
 - `random`: samples resolved values with a local `random.Random(seed)`.
-- `evolutionary`: builds an initial seed population and emits deterministic
-  mutation-driven candidates. It does not consume backtest fitness yet.
+- `mutation_search`: builds an initial seed population and emits deterministic
+  mutation-driven candidates. It uses no backtest fitness and selects nothing:
+  every member of a generation is mutated into the next. `evolutionary` is its
+  old name; it still runs, gives the same configs, and logs a warning.
 
 The legacy list-returning API remains available through `generate(...)`.
 Call `generate_result(...)`, `generate_for_family(...)`, or
@@ -32,7 +34,7 @@ to `StrategyRegistry.normalize_parameters(...)`.
 ## Determinism
 
 Grid output is sorted by parameter name and value-list order. Random and
-evolutionary generation use only the configured seed and registry metadata, so
+mutation-search generation use only the configured seed and registry metadata, so
 the same seed and metadata produce the same output order.
 
 ## De-Duplication
@@ -94,6 +96,6 @@ and composite template usage. See `docs/cli/strategy_generation.md`.
 
 ## Current Limitations
 
-The evolutionary generator is mutation-only and does not perform fitness-based
-selection. Generation results are not persisted, distributed, or ranked by
+The mutation search (`MutationSearchGenerator`, formerly `EvolutionaryGenerator`)
+is mutation-only and does not perform fitness-based selection. Generation results are not persisted, distributed, or ranked by
 simulation performance.
