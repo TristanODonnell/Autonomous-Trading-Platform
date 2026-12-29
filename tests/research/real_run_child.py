@@ -31,6 +31,8 @@ def _file_checksums(data_root: Path) -> dict[str, str]:
     The rows, not the bytes: a Parquet file also carries writer metadata, which
     may change without the data changing. The path is part of the result too:
     it holds the run id, so two runs agree only if they derive the same ids.
+    The rows in the order they were written (``sort_rows=False``): two runs that
+    write the same rows in another order are not the same run.
     """
     import pyarrow.parquet as pq
 
@@ -38,7 +40,9 @@ def _file_checksums(data_root: Path) -> dict[str, str]:
 
     root = data_root / "simulations"
     return {
-        path.relative_to(data_root).as_posix(): compute_table_checksum(pq.read_table(path))
+        path.relative_to(data_root).as_posix(): compute_table_checksum(
+            pq.read_table(path), sort_rows=False
+        )
         for path in sorted(root.rglob("*.parquet"))
     }
 

@@ -9,7 +9,10 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
 
-from autonomous_trading_platform.storage.parquet.compute_checksum import compute_table_checksum
+from autonomous_trading_platform.storage.parquet.compute_checksum import (
+    TABLE_CHECKSUM_ALGORITHM,
+    compute_table_checksum,
+)
 
 from .datasets import (
     ADJUSTED_BARS_DATASET,
@@ -135,6 +138,10 @@ def write_table(
 
     table = prepare_partition_columns(table, dataset)
     row_count = table.num_rows
+    # The checksum is of the rows as they are stored (the dataset's own column types),
+    # so it can be recomputed from the files: read the version, cast to dataset.schema,
+    # compute_table_checksum (backlog [6.5 #5]).
+    table = table.cast(dataset.schema)
     checksum = compute_table_checksum(table)
 
     metadata = build_metadata(
@@ -142,6 +149,7 @@ def write_table(
         dataset_version=dataset_version,
         ingestion_timestamp=ingestion_timestamp,
         checksum=checksum,
+        checksum_algorithm=TABLE_CHECKSUM_ALGORITHM,
     )
 
     schema_with_meta = attach_metadata(dataset.schema, metadata)
@@ -177,6 +185,7 @@ def write_table(
         file_count=file_count,
         total_file_size_bytes=total_file_size_bytes,
         partition_columns=dataset.partition_cols,
+        checksum_algorithm=TABLE_CHECKSUM_ALGORITHM,
     )
 
     _write_artifact_metadata_file(root, artifact_metadata)
