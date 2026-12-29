@@ -198,7 +198,23 @@ class FileChecksumReport:
 
     @property
     def ok(self) -> bool:
-        return not self.mismatched
+        return not self.problems()
+
+    def problems(self) -> list[str]:
+        """What makes the version corrupt; empty when nothing does.
+
+        A registered file that does not match always counts. A registered file that is
+        gone counts only when other files of the version were found under their
+        registered paths: rows that match no file at all were registered under another
+        DATA_ROOT (or the version is not on this box), which is not corruption.
+        """
+        found = [
+            f"checksum mismatch for {path}: expected {expected}, got {actual}"
+            for path, expected, actual in self.mismatched
+        ]
+        if self.missing and (self.verified or self.mismatched):
+            found.extend(f"registered file is missing: {path}" for path in self.missing)
+        return found
 
     def summary(self) -> dict[str, object]:
         return {

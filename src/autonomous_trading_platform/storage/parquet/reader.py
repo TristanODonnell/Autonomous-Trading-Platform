@@ -10,13 +10,13 @@ import pyarrow.dataset as ds
 from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.storage.errors.errors import DatasetCorruptionError
-from autonomous_trading_platform.storage.parquet.compute_checksum import compute_file_checksum
 from autonomous_trading_platform.storage.sor.services.unit_of_work import SorUnitOfWork
 
 from .compaction import DATA_FILE_NAME, FRAGMENT_GLOB
 from .datasets import ParquetDataset
 from .metadata import extract_metadata, validate_required_metadata
 from .paths import dataset_version_root
+from .verification import FileChecksumReport, check_files_against_checksums, list_data_files
 from .writer import bar_partition_dates
 
 
@@ -338,23 +338,55 @@ class HistoricalBarDatasetReader:
         end_ts = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=UTC)
         return start_ts, end_ts
 
-    def _verify_file_checksums(self, *, dataset_version: str, files: list[Path]) -> None:
+    def check_file_checksums(
+        self, *, dataset_version: str, files: list[Path]
+    ) -> FileChecksumReport:
+        """``files`` against the sha256 registered for them in ``checksums``. Reports;
+        raises nothing. A file with no row is ``unregistered``; a row whose file is
+        not on disk is ``missing``."""
         with SorUnitOfWork(self.session) as uow:
-            for path in files:
-                checksum_row = uow.checksums.get_by_dataset_version_and_object_path(
-                    dataset_version=dataset_version,
-                    object_path=str(path),
-                )
-                if checksum_row is None:
-                    raise DatasetCorruptionError(
-                        f"Missing checksum record for dataset_version={dataset_version}, file={path}"
-                    )
+            registered = {
+                row.object_path: row.checksum_value
+                for row in uow.checksums.list_by_dataset_version(dataset_version)
+            }
+        return check_files_against_checksums(
+            dataset_version=dataset_version, files=files, registered=registered
+        )
 
-                actual = compute_file_checksum(path)
-                if actual != checksum_row.checksum_value:
-                    raise DatasetCorruptionError(
-                        f"Checksum mismatch for {path}: expected {checksum_row.checksum_value}, got {actual}"
-                    )
+    def _verify_file_checksums(self, *, dataset_version: str, files: list[Path]) -> None:
+        """Strict: every file must have a registered checksum and match it."""
+        report = self.check_file_checksums(dataset_version=dataset_version, files=files)
+        if report.unregistered:
+            raise DatasetCorruptionError(
+                f"Missing checksum record for dataset_version={dataset_version}, "
+                f"file={report.unregistered[0]}"
+            )
+        if report.mismatched:
+            path, expected, actual = report.mismatched[0]
+            raise DatasetCorruptionError(
+                f"Checksum mismatch for {path}: expected {expected}, got {actual}"
+            )
+
+    def verify_version_file_checksums(
+        self, *, dataset: ParquetDataset, dataset_version: str
+    ) -> FileChecksumReport:
+        """Every data file of the version on disk against its registered checksum
+        (backlog [6.5 #6]).
+
+        Raises DatasetCorruptionError when a registered file does not match, or when a
+        registered file is gone while other files of the version are still verified
+        (so the paths are known to be spelled the way they were registered). Files
+        nobody registered, and a version whose rows match no file at all (registered
+        under another DATA_ROOT, or not on this box), are in the report and do not raise.
+        """
+        files = list_data_files(dataset, self.base_path, dataset_version)
+        report = self.check_file_checksums(dataset_version=dataset_version, files=files)
+        problems = report.problems()
+        if problems:
+            raise DatasetCorruptionError(
+                f"dataset_version={dataset_version}: " + "; ".join(problems)
+            )
+        return report
 
 
 class MemoizingBarDatasetReader(HistoricalBarDatasetReader):

@@ -222,6 +222,22 @@ class RollingRawBarsService:
         )
         return [row for row in rows if isinstance(row, DatasetVersions)]
 
+    def window_version_ids(self, *, as_of: date, sessions: int) -> list[str]:
+        """Every version a build for ``as_of`` reads (backfills, then daily versions),
+        then the newest rolling version, the one readers use until the next is built."""
+        sessions = max(int(sessions), 1)
+        ids = [
+            row.dataset_version_id
+            for row in (
+                *self.backfill_versions(as_of=as_of, sessions=sessions),
+                *self.daily_versions(as_of=as_of, sessions=sessions),
+            )
+        ]
+        latest = self.latest_rolling()
+        if latest is not None:
+            ids.append(latest.dataset_version_id)
+        return ids
+
     def latest_rolling(self) -> DatasetVersions | None:
         row = (
             self._session.query(DatasetVersions)
