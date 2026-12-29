@@ -4,7 +4,8 @@
     python scripts/generate_dev_jwt.py --role worker --sub box-b   # BOX_A_API_TOKEN on Box B
 
 Run on the machine that holds Box A's JWT_SECRET (Box A itself, or a dev box with the same
-.env). The worker role may only post results; it cannot read or change anything else.
+.env). The worker role may only post results and fetch its bench inputs; the API refuses it
+everywhere else (api/auth_middleware.py, pinned by tests/interfaces/rest/test_worker_token_routes.py).
 Every call mints a different token (iat + jti claims), so re-minting replaces a leaked one
 once the old string is removed from wherever it was stored; tokens do not expire on their own.
 """
