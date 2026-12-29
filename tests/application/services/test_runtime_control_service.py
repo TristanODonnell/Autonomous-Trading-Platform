@@ -22,7 +22,7 @@ from autonomous_trading_platform.storage.sor.models.runtime_control_state import
 )
 
 
-def test_activate_kill_switch_halts_trading_cancels_open_orders_and_audits(
+def test_activate_kill_switch_halts_trading_and_leaves_order_state_to_the_broker(
     db_session: Session,
 ) -> None:
     now = datetime(2026, 5, 8, 16, 0, tzinfo=UTC)
@@ -70,19 +70,23 @@ def test_activate_kill_switch_halts_trading_cancels_open_orders_and_audits(
 
     assert result.status == "halted"
     assert result.kill_switch_active is True
-    assert result.canceled_order_count == 1
+    # The halt does not talk to the broker, so it cannot say an order is cancelled: it
+    # counts the open orders whose cancel the scheduler sends at its next tick.
+    assert result.canceled_order_count == 0
+    assert result.orders_to_cancel_count == 1
     assert control_state is not None
     assert control_state.kill_switch_enabled is True
     assert control_state.trading_enabled is False
     assert control_state.updated_by == "operator-user"
     assert broker_order is not None
-    assert broker_order.status == OrderStatus.CANCELED
-    assert broker_order.last_error == "emergency halt"
+    assert broker_order.status == OrderStatus.SUBMITTED  # until the broker says otherwise
+    assert broker_order.last_error is None
     assert audit_log.event_type == "KILL_SWITCH_ACTIVATED"
     assert audit_log.component == "controls"
     assert audit_log.event_metadata is not None
     assert audit_log.event_metadata["actor"] == "operator-user"
-    assert audit_log.event_metadata["canceled_order_count"] == 1
+    assert audit_log.event_metadata["canceled_order_count"] == 0
+    assert audit_log.event_metadata["orders_to_cancel_count"] == 1
 
 
 def test_pause_and_resume_trading_update_state_and_audit(db_session: Session) -> None:
@@ -168,3 +172,48 @@ def test_update_trading_mode_validates_transition_and_audits(
         assert "Invalid trading mode transition" in str(exc)
     else:
         raise AssertionError("Expected invalid transition to raise ValueError")
+
+
+class _Canceller:
+    def __init__(self, session: Session, *, error: Exception | None = None) -> None:
+        self._session = session
+        self._error = error
+        self.switch_was_on_when_called: bool | None = None
+
+    def cancel_open_orders(self, *, reason: str, actor: str, now_utc: datetime):
+        from types import SimpleNamespace
+
+        state = self._session.get(RuntimeControlState, "global")
+        self.switch_was_on_when_called = bool(state and state.kill_switch_enabled)
+        if self._error is not None:
+            raise self._error
+        return SimpleNamespace(cancel_requested_count=2, cancel_failed_count=1)
+
+
+def test_the_halt_is_in_place_before_the_broker_is_asked_to_cancel(db_session: Session) -> None:
+    canceller = _Canceller(db_session)
+    service = RuntimeControlService(session=db_session, open_order_canceller=canceller)
+
+    result = service.activate_kill_switch(triggered_by="operator-user", reason="halt")
+
+    assert canceller.switch_was_on_when_called is True
+    assert result.cancel_requested_count == 2
+    assert result.cancel_failed_count == 1
+    assert result.canceled_order_count == 0
+    audit_log = db_session.query(AuditLogRow).one()
+    assert audit_log.event_metadata["cancel_requested_count"] == 2
+    assert audit_log.event_metadata["cancel_sent_by"] == "this process"
+
+
+def test_a_cancel_step_that_blows_up_leaves_the_halt_in_place(db_session: Session) -> None:
+    canceller = _Canceller(db_session, error=ConnectionError("broker down"))
+    service = RuntimeControlService(session=db_session, open_order_canceller=canceller)
+
+    result = service.activate_kill_switch(triggered_by="operator-user", reason="halt")
+
+    control_state = db_session.get(RuntimeControlState, "global")
+    assert result.kill_switch_active is True
+    assert control_state is not None and control_state.kill_switch_enabled is True
+    assert result.cancel_requested_count == 0
+    audit_log = db_session.query(AuditLogRow).one()
+    assert audit_log.event_metadata["cancel_error"] == "ConnectionError: broker down"

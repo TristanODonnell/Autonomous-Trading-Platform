@@ -296,16 +296,28 @@ class RigWorld:
     # Operator actions (the same services the CLI commands call)
     # ------------------------------------------------------------------
 
-    def kill_switch_on(self, reason: str = "rig") -> None:
+    def kill_switch_on(self, reason: str = "rig", *, broker_access: bool = True) -> None:
+        """The operator's halt, as ``atp safety emergency-halt`` and the controls route
+        make it: with broker access the halt also asks the broker to cancel working
+        orders. ``broker_access=False`` is a halt from a process that cannot reach the
+        broker (or one the platform trips itself): only the switch goes on."""
         from autonomous_trading_platform.application.services.runtime_control_service import (  # noqa: PLC0415
             RuntimeControlService,
+        )
+        from autonomous_trading_platform.execution.services.kill_switch_cancel_service import (  # noqa: PLC0415
+            KillSwitchCancelService,
         )
 
         session = self.session()
         try:
-            RuntimeControlService(session=session).activate_kill_switch(
-                triggered_by="rig-operator", reason=reason
-            )
+            RuntimeControlService(
+                session=session,
+                open_order_canceller=(
+                    KillSwitchCancelService(session=session, broker_client=self.client)
+                    if broker_access
+                    else None
+                ),
+            ).activate_kill_switch(triggered_by="rig-operator", reason=reason)
         finally:
             session.close()
         if not self.kill_switch_intervals or self.kill_switch_intervals[-1][1] is not None:

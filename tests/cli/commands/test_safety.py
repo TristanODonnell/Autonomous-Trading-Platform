@@ -41,6 +41,14 @@ def _session_factory(db_session: Session):
     return lambda: db_session
 
 
+@pytest.fixture(autouse=True)
+def _no_broker_in_the_unit_suite(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`emergency-halt` builds a broker client to send cancels with. No test here may
+    reach a broker: by default the halt has no broker access (a test that wants a
+    canceller sets its own)."""
+    monkeypatch.setattr(safety, "build_open_order_canceller", lambda _deps: None)
+
+
 def _patch_cli_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
@@ -134,13 +142,26 @@ def test_status_and_kill_switch_status_do_not_create_singletons(
     assert db_session.get(RuntimeControlState, "global") is None
 
 
-def test_emergency_halt_cancels_open_orders_persists_and_audits(
+class _FakeCanceller:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def cancel_open_orders(self, *, reason: str, actor: str, now_utc: datetime):
+        from types import SimpleNamespace
+
+        self.calls.append(reason)
+        return SimpleNamespace(cancel_requested_count=1, cancel_failed_count=0)
+
+
+def test_emergency_halt_asks_the_broker_to_cancel_persists_and_audits(
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ) -> None:
     _patch_cli_env(monkeypatch)
     monkeypatch.setattr(safety, "get_session", _session_factory(db_session))
+    canceller = _FakeCanceller()
+    monkeypatch.setattr(safety, "build_open_order_canceller", lambda _deps: canceller)
     now = datetime(2026, 5, 8, 16, 0, tzinfo=UTC)
     db_session.add(
         BrokerOrder(
@@ -183,14 +204,17 @@ def test_emergency_halt_cancels_open_orders_persists_and_audits(
 
     assert payload["status"] == "halted"
     assert payload["kill_switch_active"] is True
-    assert payload["canceled_order_count"] == 1
+    assert payload["canceled_order_count"] == 0
+    assert payload["orders_to_cancel_count"] == 1
+    assert payload["cancel_requested_count"] == 1
+    assert canceller.calls == ["operator emergency halt"]
     assert control_state is not None
     assert control_state.kill_switch_enabled is True
     assert control_state.trading_enabled is False
     assert kill_state is not None
     assert kill_state.is_enabled is True
     assert broker_order is not None
-    assert broker_order.status == OrderStatus.CANCELED
+    assert broker_order.status == OrderStatus.SUBMITTED  # the broker has not answered
     assert audit_log.event_type == "KILL_SWITCH_ACTIVATED"
 
 

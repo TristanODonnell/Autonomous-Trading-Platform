@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import cast
 
 from sqlalchemy import desc, select
@@ -51,21 +50,9 @@ class BrokerOrderRepository(BaseRepository):
         )
         return list(self.session.execute(stmt).scalars().all())
 
-    def mark_open_orders_cancelled_by_kill_switch(
-        self,
-        *,
-        cancelled_at: datetime,
-        reason: str,
-    ) -> int:
-        open_orders = self.list_open_orders()
-
-        for order in open_orders:
-            order.status = OrderStatus.CANCELED
-            order.updated_at = cancelled_at
-            order.last_error = reason
-
-        self.session.flush()
-        return len(open_orders)
+    def count_open_orders(self) -> int:
+        """Orders the platform's rows show as still open at the broker."""
+        return len(self.list_open_orders())
 
     def list_recent(self, limit: int = 20) -> list[BrokerOrder]:
         stmt = select(BrokerOrder).order_by(desc(BrokerOrder.updated_at)).limit(limit)

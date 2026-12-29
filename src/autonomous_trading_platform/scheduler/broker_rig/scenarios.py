@@ -660,9 +660,10 @@ def open_kill_switch_between_orders(sabotage: Sequence[Sabotage] = ()) -> Scenar
 
 def open_kill_switch_with_an_order_working(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The operator hits the kill switch while an order is still working at the broker.
-    What the platform says about that order must be true (new: it marks its
-    ``broker_orders`` row canceled and reports a cancelled-order count, but sends no
-    cancel; the order fills anyway)."""
+    What the platform says about that order must be true (fixed: it marked its
+    ``broker_orders`` row canceled and reported a cancelled-order count, but sent no
+    cancel, and the order filled anyway. Now the halt sends the cancel and the row
+    says what the broker answered)."""
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_kill_switch_with_an_order_working"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -674,10 +675,63 @@ def open_kill_switch_with_an_order_working(sabotage: Sequence[Sabotage] = ()) ->
         stage.tick(1)
         stage.world.kill_switch_off()
         stage.tick(2)
-        stage.result.notes["cancel_requests"] = sum(
-            1 for request in stage.world.broker.requests if request.method == "DELETE"
-        )
+        _note_orders(stage)
     return stage.result
+
+
+def kill_switch_without_broker_access(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The halt comes from a process with no broker access (the API without broker
+    keys, or the platform tripping its own switch). The scheduler's next tick, itself
+    halted, must send the cancel and record the broker's answer."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "kill_switch_without_broker_access"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            # Would fill between the second and the third tick if nobody cancelled it.
+            OrderScript(executions=(Execution(delay_seconds=400),)),
+            symbol="SPY",
+        )
+        stage.tick(0)
+        stage.world.kill_switch_on("halt from a process with no broker", broker_access=False)
+        for index in (1, 2):
+            stage.tick(index)
+        stage.world.kill_switch_off()
+        stage.tick(3)
+        _note_orders(stage)
+    return stage.result
+
+
+def kill_switch_order_filled_before_the_halt_tick(
+    sabotage: Sequence[Sabotage] = (),
+) -> ScenarioResult:
+    """The halt has no broker access and the order fills before the scheduler's next
+    tick. There is nothing left to cancel: the fill must be booked while the switch is
+    still on, and the order must not be recorded as cancelled."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "kill_switch_order_filled_before_the_halt_tick"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(delay_seconds=200),)), symbol="SPY"
+        )
+        stage.tick(0)
+        stage.world.kill_switch_on(
+            "halt, the order fills before the next tick", broker_access=False
+        )
+        for index in (1, 2):
+            stage.tick(index)
+        _note_orders(stage)
+    return stage.result
+
+
+def _note_orders(stage: _Stage) -> None:
+    broker = stage.world.broker
+    stage.result.notes["cancel_requests"] = sum(
+        1 for request in broker.requests if request.method == "DELETE"
+    )
+    stage.result.notes["broker_statuses"] = sorted(order.status for order in broker.orders.values())
+    stage.result.notes["filled_at_broker"] = str(
+        sum((order.filled_quantity for order in broker.orders.values()), Decimal(0))
+    )
 
 
 def open_process_death_after_submit(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
@@ -944,7 +998,20 @@ SCENARIOS: dict[str, Scenario] = {
             "an order the kill switch reports as cancelled is cancelled at the broker",
             ("order_marked_cancelled_but_not_cancelled_at_broker",),
             open_kill_switch_with_an_order_working,
-            open_defect="new",
+        ),
+        Scenario(
+            "kill_switch_without_broker_access",
+            (),
+            "a halt made without broker access is followed by a cancel at the next tick",
+            ("order_marked_cancelled_but_not_cancelled_at_broker", *_BOOKS),
+            kill_switch_without_broker_access,
+        ),
+        Scenario(
+            "kill_switch_order_filled_before_the_halt_tick",
+            (),
+            "an order that fills before the halt reaches it is booked while trading is halted",
+            ("order_marked_cancelled_but_not_cancelled_at_broker", *_BOOKS),
+            kill_switch_order_filled_before_the_halt_tick,
         ),
         Scenario(
             "open_equity_read_failure_moves_the_peak",

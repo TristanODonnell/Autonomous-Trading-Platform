@@ -388,3 +388,78 @@ def test_a_later_piece_booked_at_the_running_average_is_flagged() -> None:
 
     codes = _red("open_partial_fill_prices", running_average)
     assert codes == {"fill_booked_at_wrong_price", "cash_ledger_differs_from_broker"}
+
+
+# ----------------------------------------------------------------------
+# The kill switch and orders still working at the broker
+# ----------------------------------------------------------------------
+
+
+def test_the_kill_switch_sends_the_cancel_and_the_order_never_fills() -> None:
+    scenario = SCENARIOS["open_kill_switch_with_an_order_working"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["cancel_requests"] == 1
+    assert result.notes["broker_statuses"] == ["canceled"]
+    assert result.notes["filled_at_broker"] == "0"
+    assert "tick_failed" not in result.codes()
+
+
+def test_a_halt_without_broker_access_is_followed_by_a_cancel_at_the_next_tick() -> None:
+    scenario = SCENARIOS["kill_switch_without_broker_access"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["cancel_requests"] == 1, "one cancel, not one per halted tick"
+    assert result.notes["broker_statuses"] == ["canceled"]
+    assert result.notes["filled_at_broker"] == "0"
+
+
+def test_a_halted_tick_that_does_nothing_about_open_orders_lets_the_order_fill() -> None:
+    """Put the old halted tick back (skip everything): the order fills behind the halt
+    and its fill is not on the books while the switch is on."""
+    scenario = SCENARIOS["kill_switch_without_broker_access"]
+    result = scenario.run(
+        [
+            lambda _world: mock.patch.object(
+                trading_cycle,
+                "run_kill_switch_halt_job",
+                lambda **_: SimpleNamespace(to_metadata=dict),
+            )
+        ]
+    )
+
+    assert result.notes["cancel_requests"] == 0
+    assert result.notes["filled_at_broker"] == "150"
+
+
+def test_an_order_filled_before_the_halt_tick_is_booked_while_halted_not_cancelled() -> None:
+    scenario = SCENARIOS["kill_switch_order_filled_before_the_halt_tick"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["cancel_requests"] == 0, "nothing was left to cancel"
+    assert result.notes["broker_statuses"] == ["filled"]
+    assert not result.codes() & {"cash_ledger_differs_from_broker", "tick_failed"}
+
+
+def test_a_cancel_the_broker_refuses_is_reported_and_the_real_state_is_recorded() -> None:
+    """The cancel request fails (the broker is down for it). The halted tick does not
+    fail, the order is not recorded as cancelled, and its fill is booked."""
+    from autonomous_trading_platform.execution.clients.alpaca_broker_client import (
+        AlpacaBrokerClient as Client,
+    )
+
+    def cancel_fails(_world: RigWorld):
+        def refuse(_self, _order_id):
+            raise ConnectionError("cancel endpoint down")
+
+        return mock.patch.object(Client, "cancel_order", refuse)
+
+    scenario = SCENARIOS["kill_switch_without_broker_access"]
+    result = scenario.run([cancel_fails])
+
+    assert scenario.caught(result) == []
+    assert result.notes["broker_statuses"] == ["filled"]
+    assert "tick_failed" not in result.codes()

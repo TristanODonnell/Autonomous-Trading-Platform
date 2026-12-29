@@ -61,6 +61,9 @@ from autonomous_trading_platform.scheduler.common.trading_cycle_common import (
 from autonomous_trading_platform.scheduler.jobs.check_ingestion_readiness_job import (
     check_ingestion_readiness_job,
 )
+from autonomous_trading_platform.scheduler.jobs.run_kill_switch_halt_job import (
+    run_kill_switch_halt_job,
+)
 from autonomous_trading_platform.scheduler.jobs.run_order_reconciliation_job import (
     run_order_reconciliation_job,
 )
@@ -133,6 +136,9 @@ def _get_active_daily_raw_bars_dataset(
     )
 
     return row if isinstance(row, DatasetVersions) else None
+
+
+KILL_SWITCH_BLOCK_REASON = "kill_switch_enabled"
 
 
 def run_trading_cycle(
@@ -306,11 +312,26 @@ def run_trading_cycle(
             ).to_extra(),
         )
 
+        halt_metadata: dict[str, object] = {}
+        if control_block_reason == KILL_SWITCH_BLOCK_REASON:
+            # No order is sent, but orders sent before the halt may still be working:
+            # ask the broker to cancel them and record what it answers (and book any
+            # fill that got there first). Failures are reported inside the job; the
+            # tick stays skipped either way.
+            halt_metadata = {
+                "kill_switch_halt": run_kill_switch_halt_job(
+                    run_id=str(run_id),
+                    now_utc=now_utc,
+                    broker_client=broker_client,
+                ).to_metadata()
+            }
+
         audit_logger.record_run_completed(
             run_id=str(run_id),
             component=component,
             metadata={
                 **base_metadata,
+                **halt_metadata,
                 "status": "skipped",
                 "skip_reason": control_block_reason,
             },
@@ -325,6 +346,7 @@ def run_trading_cycle(
                 "skip_reason": control_block_reason,
                 "last_successful_step": manifest.last_successful_step,
                 "current_step": None,
+                **halt_metadata,
             },
         )
 

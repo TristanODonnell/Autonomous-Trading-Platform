@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -7,6 +8,7 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.storage.sor.models.strategy_control_states import (
     StrategyControlState,
 )
@@ -28,15 +30,26 @@ from autonomous_trading_platform.storage.sor.repositories.core.kill_switch_state
 
 RuntimeControlStateRepository = runtime_control_state_repository.RuntimeControlStateRepository
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class KillSwitchResult:
     status: str
     kill_switch_active: bool
+    # Orders the broker has confirmed cancelled. The halt cannot know that: it is 0
+    # here, and the order tables say CANCELED only once reconciliation has the
+    # broker's answer. Kept so existing readers of the field do not break.
     canceled_order_count: int
     reason: str
     triggered_by: str
     triggered_at: datetime
+    # Open orders on the platform's books when the switch went on.
+    orders_to_cancel_count: int = 0
+    # Cancel requests the broker accepted at once (0 when this process has no broker
+    # access: the scheduler then sends them at its next tick).
+    cancel_requested_count: int = 0
+    cancel_failed_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -123,12 +136,24 @@ class RuntimeControlStateWriter(Protocol):
 
 
 class BrokerOrderWriter(Protocol):
-    def mark_open_orders_cancelled_by_kill_switch(
-        self,
-        *,
-        cancelled_at: datetime,
-        reason: str,
-    ) -> int: ...
+    def count_open_orders(self) -> int: ...
+
+
+class OpenOrderCancelOutcomeLike(Protocol):
+    @property
+    def cancel_requested_count(self) -> int: ...
+
+    @property
+    def cancel_failed_count(self) -> int: ...
+
+
+class OpenOrderCanceller(Protocol):
+    """Sends a cancel to the broker for each order still working there (the execution
+    layer's ``KillSwitchCancelService``). Given by callers that have a broker client."""
+
+    def cancel_open_orders(
+        self, *, reason: str, actor: str, now_utc: datetime
+    ) -> OpenOrderCancelOutcomeLike: ...
 
 
 class AuditLogWriter(Protocol):
@@ -165,6 +190,7 @@ class RuntimeControlService:
         broker_order_repo: BrokerOrderWriter | None = None,
         audit_log_repo: AuditLogWriter | None = None,
         kill_switch_repo: KillSwitchStateRepository | None = None,
+        open_order_canceller: OpenOrderCanceller | None = None,
     ) -> None:
         self.session = session
         self.runtime_control_repo = runtime_control_repo or RuntimeControlStateRepository(
@@ -173,6 +199,7 @@ class RuntimeControlService:
         self.broker_order_repo = broker_order_repo or BrokerOrderRepository(session=session)
         self.audit_log_repo = audit_log_repo or AuditLogRepository(session=session)
         self.kill_switch_repo = kill_switch_repo or KillSwitchStateRepository(session=session)
+        self.open_order_canceller = open_order_canceller
 
     def activate_kill_switch(
         self,
@@ -182,10 +209,8 @@ class RuntimeControlService:
     ) -> KillSwitchResult:
         triggered_at = datetime.now(UTC)
 
-        canceled_order_count = self.broker_order_repo.mark_open_orders_cancelled_by_kill_switch(
-            cancelled_at=triggered_at,
-            reason=reason,
-        )
+        # First stop new orders, and make that durable, before anything that can fail.
+        orders_to_cancel_count = self.broker_order_repo.count_open_orders()
 
         self.runtime_control_repo.activate_kill_switch(
             triggered_by=triggered_by,
@@ -198,6 +223,34 @@ class RuntimeControlService:
             updated_by=triggered_by,
             updated_at=triggered_at,
         )
+        self.session.commit()
+
+        # Then ask the broker to cancel what is still working. The platform's order
+        # rows are not touched: they used to be marked CANCELED here with nothing sent
+        # to the broker, and the orders filled. Reconciliation records each order's
+        # state from the broker's answer. With no broker access in this process, or a
+        # request that fails, the scheduler's next (halted) tick sends the cancels.
+        cancel_requested_count = 0
+        cancel_failed_count = 0
+        cancel_error: str | None = None
+        if self.open_order_canceller is not None:
+            try:
+                outcome = self.open_order_canceller.cancel_open_orders(
+                    reason=reason, actor=triggered_by, now_utc=triggered_at
+                )
+                cancel_requested_count = outcome.cancel_requested_count
+                cancel_failed_count = outcome.cancel_failed_count
+            except Exception as exc:
+                self.session.rollback()
+                cancel_error = f"{type(exc).__name__}: {exc}"
+                record_swallowed_fault(
+                    logger,
+                    "kill_switch.cancel_open_orders_failed",
+                    component="application.runtime_control",
+                    level=logging.ERROR,
+                    exc=exc,
+                    fallback="the scheduler's next halted tick sends the cancels",
+                )
 
         self.audit_log_repo.record_operator_action(
             action="KILL_SWITCH_ACTIVATED",
@@ -205,7 +258,14 @@ class RuntimeControlService:
             reason=reason,
             occurred_at=triggered_at,
             metadata={
-                "canceled_order_count": canceled_order_count,
+                "canceled_order_count": 0,
+                "orders_to_cancel_count": orders_to_cancel_count,
+                "cancel_requested_count": cancel_requested_count,
+                "cancel_failed_count": cancel_failed_count,
+                "cancel_sent_by": (
+                    "this process" if self.open_order_canceller is not None else "scheduler"
+                ),
+                "cancel_error": cancel_error,
                 "source": "api",
             },
         )
@@ -215,10 +275,13 @@ class RuntimeControlService:
         return KillSwitchResult(
             status="halted",
             kill_switch_active=True,
-            canceled_order_count=canceled_order_count,
+            canceled_order_count=0,
             reason=reason,
             triggered_by=triggered_by,
             triggered_at=triggered_at,
+            orders_to_cancel_count=orders_to_cancel_count,
+            cancel_requested_count=cancel_requested_count,
+            cancel_failed_count=cancel_failed_count,
         )
 
     def pause_trading(

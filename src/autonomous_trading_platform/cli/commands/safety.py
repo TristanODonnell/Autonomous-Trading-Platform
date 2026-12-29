@@ -18,6 +18,10 @@ from autonomous_trading_platform.config.settings import Settings
 from autonomous_trading_platform.contracts.common.enums import OrderType, Side, TimeInForce
 from autonomous_trading_platform.contracts.trading.order_intent import OrderIntent
 from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.execution.clients.alpaca_broker_client import AlpacaBrokerClient
+from autonomous_trading_platform.execution.services.kill_switch_cancel_service import (
+    KillSwitchCancelService,
+)
 from autonomous_trading_platform.safety.environment_policy import EnvironmentSafetyPolicy
 from autonomous_trading_platform.safety.readers.order_activity_reader import (
     StubOrderActivityReader,
@@ -389,9 +393,21 @@ def handle_disarm_live(_args: argparse.Namespace) -> int:
         deps.session.close()
 
 
+def build_open_order_canceller(deps: SafetyDependencies) -> KillSwitchCancelService | None:
+    """The halt's cancel requests go to the broker from here when this machine has broker
+    access; without it (no keys, client cannot be built) the scheduler's next tick sends them."""
+    try:
+        broker_client = AlpacaBrokerClient(deps.settings)
+    except Exception as exc:
+        print(f"No broker access here ({exc}); the scheduler will send the cancels.")
+        return None
+    return KillSwitchCancelService(session=deps.session, broker_client=broker_client)
+
+
 def handle_emergency_halt(args: argparse.Namespace) -> int:
     deps = build_dependencies()
     try:
+        deps.app_runtime_control_service.open_order_canceller = build_open_order_canceller(deps)
         result = deps.app_runtime_control_service.activate_kill_switch(
             triggered_by=_require_text(args.triggered_by, "--triggered-by"),
             reason=_require_text(args.reason, "--reason"),
@@ -691,6 +707,9 @@ def _kill_switch_result_to_dict(result) -> dict[str, Any]:
         "status": result.status,
         "kill_switch_active": result.kill_switch_active,
         "canceled_order_count": result.canceled_order_count,
+        "orders_to_cancel_count": result.orders_to_cancel_count,
+        "cancel_requested_count": result.cancel_requested_count,
+        "cancel_failed_count": result.cancel_failed_count,
         "reason": result.reason,
         "triggered_by": result.triggered_by,
         "triggered_at": _iso(result.triggered_at),
