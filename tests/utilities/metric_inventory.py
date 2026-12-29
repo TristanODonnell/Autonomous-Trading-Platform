@@ -28,7 +28,7 @@ _KIND_BY_FACTORY = {
     "create_counter": COUNTER,
     "create_up_down_counter": UP_DOWN_COUNTER,
     "create_observable_gauge": GAUGE,
-    "_LastValueGauge": GAUGE,
+    "LastValueGauge": GAUGE,
 }
 
 _UNIT_SUFFIX = {"s": "seconds", "d": "days", "1": "", "": ""}

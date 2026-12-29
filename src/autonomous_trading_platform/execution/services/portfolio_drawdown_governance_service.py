@@ -701,8 +701,8 @@ class PortfolioDrawdownGovernanceService:
             )
 
             ratp_portfolio_drawdown_pct.record(drawdown_pct)
-            ratp_portfolio_peak_equity.record(peak_equity)
-            ratp_portfolio_governance_paused.record(1.0 if governance_paused else 0.0)
+            ratp_portfolio_peak_equity.set(peak_equity)
+            ratp_portfolio_governance_paused.set(1 if governance_paused else 0)
 
             if newly_breached:
                 ratp_portfolio_drawdown_breach_total.add(1)

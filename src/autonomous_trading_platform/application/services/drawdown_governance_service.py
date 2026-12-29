@@ -637,9 +637,7 @@ class DrawdownGovernanceService:
 
         # Emit OTel metrics regardless of mode
         drawdown_governance_utilization.record(utilization, {"strategy_id": strategy_id})
-        drawdown_governance_state.record(
-            ladder_severity(actual_state), {"strategy_id": strategy_id, "state": actual_state}
-        )
+        drawdown_governance_state.set(ladder_severity(actual_state), {"strategy_id": strategy_id})
         strategy_allocation_scalar.record(
             allocation_scalar, {"strategy_id": strategy_id, "source": "drawdown_ladder"}
         )

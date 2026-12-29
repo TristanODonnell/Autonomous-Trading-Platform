@@ -195,8 +195,8 @@ class PipelineRunner:
 
             env = observability_environment()
             stage_labels = {"environment": env, "stage_name": stage.stage_name}
-            research_stage_survivors_entered.record(stage_result.n_entered, stage_labels)
-            research_stage_survivors_passed.record(stage_result.n_passed, stage_labels)
+            research_stage_survivors_entered.set(stage_result.n_entered, stage_labels)
+            research_stage_survivors_passed.set(stage_result.n_passed, stage_labels)
 
             result.stage_results.append(stage_result)
             result.all_simulation_results.extend(stage_result.simulation_results)
