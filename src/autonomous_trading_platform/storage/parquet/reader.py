@@ -164,7 +164,8 @@ def _with_date_column(table: pa.Table) -> pa.Table:
 def _has_repeated_bar_ids(table: pa.Table) -> bool:
     if "bar_id" not in table.column_names or table.num_rows < 2:
         return False
-    return pc.count_distinct(table.column("bar_id")).as_py() < table.num_rows
+    distinct = int(pc.count_distinct(table.column("bar_id")).as_py())
+    return distinct < int(table.num_rows)
 
 
 def _keep_last_per_bar_id(table: pa.Table) -> pa.Table:
