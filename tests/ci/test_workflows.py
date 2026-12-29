@@ -165,3 +165,36 @@ def test_ci_builds_the_production_docker_image() -> None:
     assert " -f " not in build, "the default Dockerfile is the one the deploy builds"
     assert any("pip check" in command for command in commands)
     assert not any("docker push" in command for command in commands)
+
+
+_PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
+_USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<ref>\S+)(?:\s+#\s*(?P<comment>.+))?$")
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda path: path.name)
+def test_every_action_is_pinned_to_a_commit(path: Path) -> None:
+    """A tag such as @v4 or @v1.0.3 can be moved to other code by whoever controls the action's
+    repository; a 40-character commit SHA cannot. This matters most for the deploy workflows,
+    where appleboy/ssh-action is handed the SSH key of the trading box."""
+    references = [str(step["uses"]) for _, step in _steps(_load(path)) if "uses" in step]
+
+    unpinned = [
+        reference
+        for reference in references
+        if not reference.startswith("./") and not _PINNED_ACTION.match(reference)
+    ]
+
+    assert not unpinned, (
+        f"{path.name}: pin to a full commit SHA, with the tag in a comment: {unpinned}"
+    )
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda path: path.name)
+def test_every_pinned_action_says_which_release_it_is(path: Path) -> None:
+    # The SHA alone tells a reader nothing; the comment is what a reviewer checks it against.
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = _USES_LINE.match(line)
+        if match and "@" in match["ref"] and not match["ref"].startswith("./"):
+            assert match["comment"] and re.match(r"v\d+\.\d+\.\d+", match["comment"]), (
+                f"{path.name}: `{line.strip()}` needs a trailing `# vX.Y.Z` comment"
+            )
