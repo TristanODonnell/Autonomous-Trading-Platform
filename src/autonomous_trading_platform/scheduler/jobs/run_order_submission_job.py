@@ -212,6 +212,9 @@ def run_order_submission_job(
                     order_intents_created = True
 
                 order_status = OrderStatus.NEW
+                # True from the moment the order is handed to the broker client: from
+                # then on a failure does not prove the broker does not have it.
+                may_be_at_broker = False
 
                 try:
                     idempotency_key = (
@@ -453,6 +456,24 @@ def run_order_submission_job(
                             extra_metadata={"halt_reason": halt_reason},
                         )
                         continue
+
+                    # ── WRITE AHEAD ───────────────────────────────────────────
+                    # Before the order leaves, it is on record as sent-and-unanswered
+                    # (PENDING_NEW, open, no broker id), committed. Whatever happens
+                    # next (the broker's answer, an error, the process dying with the
+                    # order already at the broker) there is a row that holds the symbol
+                    # back and that reconciliation resolves by client order id: it
+                    # adopts the order if the broker has it and closes the row if not.
+                    order_status = _record_order_about_to_be_sent(
+                        session=session,
+                        execution_context=execution_context,
+                        intent=intent,
+                        order_status=order_status,
+                        run_id=run_id,
+                        account_id=manifest.broker_account_id,
+                        now_utc=now_utc,
+                    )
+                    may_be_at_broker = True
 
                     # ── SUBMIT ────────────────────────────────────────────────
                     try:
@@ -715,6 +736,22 @@ def run_order_submission_job(
                             },
                         )
 
+                    if may_be_at_broker:
+                        # The order was handed to the broker client before this
+                        # failed (the broker may have accepted it and the bookkeeping
+                        # after it broke). Booking REJECTED here recorded a live order
+                        # as dead. Its row stays as it is (unanswered, or already
+                        # SUBMITTED) and reconciliation settles it with the broker.
+                        _report_failure_after_send(
+                            session=session,
+                            audit_logger=audit_logger,
+                            intent=intent,
+                            run_id=run_id,
+                            component=component,
+                            exc=exc,
+                        )
+                        raise
+
                     execution_context.order_state_machine_service.apply_event(
                         order_id=intent.intent_id,
                         current_status=order_status,
@@ -877,6 +914,93 @@ def _note_submitted_order(safety_context, intent) -> None:
         logger.exception(
             "order_submission_job.submitted_order_not_noted",
             extra={"intent_id": str(intent.intent_id), "symbol": intent.symbol},
+        )
+
+
+def _record_order_about_to_be_sent(
+    *,
+    session,
+    execution_context,
+    intent,
+    order_status: OrderStatus,
+    run_id: UUID,
+    account_id: str,
+    now_utc: datetime,
+) -> OrderStatus:
+    """Write the order down as sent-and-unanswered before it is sent; return its status.
+
+    Not best effort: if this row cannot be committed the order is not sent (the error
+    goes up and the caller books the intent as failed, with nothing at the broker).
+    """
+    if order_status == OrderStatus.NEW:
+        order_status = execution_context.order_state_machine_service.apply_event(
+            order_id=intent.intent_id,
+            current_status=order_status,
+            event=OrderEvent.PENDING_SUBMIT,
+            event_timestamp=now_utc,
+            run_id=str(run_id),
+            metadata={
+                "symbol": intent.symbol,
+                "strategy_id": intent.strategy_id,
+                "client_order_id": intent.client_order_id,
+            },
+        )
+    with SorUnitOfWork(session) as uow:
+        execution_context.order_runtime_state_service.record_unconfirmed_order(
+            uow=uow,
+            intent=intent,
+            run_id=run_id,
+            strategy_id=intent.strategy_id,
+            account_id=account_id,
+            now_utc=now_utc,
+        )
+    return order_status
+
+
+def _report_failure_after_send(
+    *, session, audit_logger, intent, run_id: UUID, component: str, exc: Exception
+) -> None:
+    """Say loudly that an order may be live and its bookkeeping failed. Best effort:
+    the row that lets reconciliation find the order was committed before the send."""
+    logger.error(
+        "order_submission_job.failure_after_order_was_sent",
+        extra={
+            "run_id": str(run_id),
+            "intent_id": str(intent.intent_id),
+            "client_order_id": intent.client_order_id,
+            "symbol": intent.symbol,
+            "strategy_id": intent.strategy_id,
+            "error": str(exc),
+            "action": "left_for_reconciliation",
+        },
+    )
+    try:
+        session.rollback()
+        if hasattr(audit_logger, "record_event"):
+            audit_logger.record_event(
+                run_id=str(run_id),
+                event_type="ORDER_STATE_UNKNOWN",
+                component=component,
+                message=(
+                    f"Order for {intent.symbol} may be live at the broker: recording it "
+                    "failed after it was sent; left for reconciliation"
+                ),
+                metadata={
+                    "intent_id": str(intent.intent_id),
+                    "client_order_id": intent.client_order_id,
+                    "symbol": intent.symbol,
+                    "strategy_id": intent.strategy_id,
+                    "side": intent.side.value,
+                    "error": str(exc),
+                    "severity": "critical",
+                },
+            )
+            with SorUnitOfWork(session):
+                pass
+    except Exception:
+        logger.exception(
+            "order_submission_job.failure_after_send_not_audited",
+            extra={"run_id": str(run_id), "intent_id": str(intent.intent_id)},
         )
 
 

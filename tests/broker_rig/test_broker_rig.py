@@ -483,3 +483,81 @@ def test_without_the_check_before_each_order_the_rest_of_the_tick_goes_out() -> 
         lambda _world: mock.patch.object(submission, "trading_halt_reason", lambda **_: None),
     )
     assert codes == {"order_sent_with_kill_switch_on"}
+
+
+# ----------------------------------------------------------------------
+# An order is written down before it is sent
+# ----------------------------------------------------------------------
+
+
+def test_an_order_the_broker_took_before_a_crash_is_found_and_its_fill_booked() -> None:
+    scenario = SCENARIOS["open_process_death_after_submit"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert not result.codes() & {
+        "cash_ledger_differs_from_broker",
+        "position_ledger_differs_from_broker",
+        "live_order_recorded_as_rejected",
+    }
+
+
+def test_without_the_row_written_before_the_send_the_crashed_order_is_lost() -> None:
+    """Put the old order of events back (nothing on record until the broker answers)."""
+    import autonomous_trading_platform.scheduler.jobs.run_order_submission_job as submission
+
+    codes = _red(
+        "open_process_death_after_submit",
+        lambda _world: mock.patch.object(
+            submission,
+            "_record_order_about_to_be_sent",
+            lambda *, order_status, **_: order_status,
+        ),
+    )
+    assert "broker_order_unknown_to_platform" in codes
+
+
+def test_an_order_written_down_and_never_sent_is_closed_and_the_symbol_trades_again() -> None:
+    scenario = SCENARIOS["process_death_before_submit"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["orders_at_broker"] == 1, "the later decision, sent as a new order"
+
+
+def test_bookkeeping_that_fails_after_the_broker_accepted_does_not_book_a_rejection() -> None:
+    """The broker takes the order and writing its row then fails. The order used to be
+    booked REJECTED while live. Now its unanswered row stays and reconciliation adopts
+    the order, so its fill is booked."""
+    state = {"failed": False}
+    real = OrderRuntimeStateService.record_submitted_order
+
+    def fail_once(self, **kwargs):
+        if not state["failed"]:
+            state["failed"] = True
+            raise RuntimeError("database hiccup while recording the accepted order")
+        return real(self, **kwargs)
+
+    from autonomous_trading_platform.scheduler.broker_rig.scenarios import _config, _Stage
+
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    sabotage = [
+        lambda _world: mock.patch.object(
+            OrderRuntimeStateService, "record_submitted_order", fail_once
+        )
+    ]
+    with _Stage("bookkeeping_fails_after_accept", _config(), plan=plan, sabotage=sabotage) as stage:
+        for index in range(3):
+            stage.tick(index)
+        orders = list(stage.world.broker.orders.values())
+
+    assert state["failed"] is True
+    assert len(orders) == 1 and orders[0].status == "filled"
+    later = {item.code for item in stage.result.breaks if item.tick >= 1}
+    assert not later & {
+        "live_order_recorded_as_rejected",
+        "broker_order_unknown_to_platform",
+        "cash_ledger_differs_from_broker",
+        "position_ledger_differs_from_broker",
+        "sleeves_differ_from_broker",
+    }, stage.result.breaks

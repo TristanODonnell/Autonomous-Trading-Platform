@@ -738,13 +738,32 @@ def _note_orders(stage: _Stage) -> None:
 def open_process_death_after_submit(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The process dies after the broker took an order and before the platform recorded
     it. After the restart the platform must find that order (it has the client order id
-    in ``order_intents``); today nothing looks, and its fill is never booked."""
+    in ``order_intents``). Fixed: nothing looked, and its fill was never booked. Now the
+    order is written down as sent-and-unanswered before it is sent, and reconciliation
+    finds it by its client order id."""
     plan = {0: {"rig_momentum": [("SPY", "buy")]}}
     name = "open_process_death_after_submit"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
         stage.world.broker.script_order(OrderScript(submit_fault="death_after"), symbol="SPY")
         for index in range(3):
             stage.tick(index)
+    return stage.result
+
+
+def process_death_before_submit(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The process dies after the order is written down and before it reaches the
+    broker. After the restart the platform must not treat the order as live for ever:
+    the broker does not have it, so its row is closed and the symbol trades again."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        2: {"rig_momentum": [("SPY", "buy")]},
+    }
+    name = "process_death_before_submit"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(OrderScript(submit_fault="death_before"), symbol="SPY")
+        for index in range(4):
+            stage.tick(index)
+        stage.result.notes["orders_at_broker"] = len(stage.world.broker.orders)
     return stage.result
 
 
@@ -1026,7 +1045,19 @@ SCENARIOS: dict[str, Scenario] = {
             "an order the broker took just before a crash is found after the restart",
             ("broker_order_unknown_to_platform", *_BOOKS),
             open_process_death_after_submit,
-            open_defect="new (related: backlog [3.8 #3])",
+        ),
+        Scenario(
+            "process_death_before_submit",
+            (),
+            "an order written down and never sent (the process died first) is closed "
+            "after the restart and its symbol trades again",
+            (
+                "live_order_recorded_as_rejected",
+                "broker_order_unknown_to_platform",
+                "order_stacked_on_own_open_order",
+                *_BOOKS,
+            ),
+            process_death_before_submit,
         ),
         Scenario(
             "unknown_order_state_found_next_tick",
