@@ -1,29 +1,22 @@
 {
-  "__inputs": [
-    {
-      "name": "DS_PROMETHEUS",
-      "label": "Prometheus",
-      "description": "",
-      "type": "datasource",
-      "pluginId": "prometheus",
-      "pluginName": "Prometheus"
-    }
-  ],
-  "__elements": {},
-  "__requires": [
-    {"type": "datasource", "id": "prometheus", "name": "Prometheus", "version": "1.0.0"},
-    {"type": "panel", "id": "barchart", "name": "Bar chart", "version": ""},
-    {"type": "panel", "id": "stat", "name": "Stat", "version": ""},
-    {"type": "panel", "id": "timeseries", "name": "Time series", "version": ""},
-    {"type": "grafana", "id": "grafana", "name": "Grafana", "version": "10.0.0"}
-  ],
   "annotations": {"list": []},
   "description": "Research pipeline orchestration observability — stage throughput, cache efficiency, checkpoint states, parallel execution",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
   "id": null,
-  "links": [],
+  "links": [
+    {
+      "title": "Tempo by correlation_id",
+      "type": "link",
+      "url": "/explore?left={\"datasource\":\"tempo\",\"queries\":[{\"query\":\"{ratp.correlation_id=\\\"${correlation_id}\\\"}\"}]}"
+    },
+    {
+      "title": "Loki by correlation_id",
+      "type": "link",
+      "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+    }
+  ],
   "panels": [
     {
       "collapsed": false,
@@ -33,8 +26,8 @@
       "type": "row"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "description": "Candidates entering vs passing each pipeline stage",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "description": "Candidates that entered and passed each pipeline stage in its latest run",
       "fieldConfig": {
         "defaults": {"unit": "short"},
         "overrides": []
@@ -51,14 +44,14 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "sum by (stage_name) (ratp_research_stage_survivors_entered_bucket{le=\"+Inf\"})",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "max by (stage_name) (ratp_research_stage_survivors_entered)",
           "legendFormat": "entered: {{stage_name}}",
           "refId": "A"
         },
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "sum by (stage_name) (ratp_research_stage_survivors_passed_bucket{le=\"+Inf\"})",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "max by (stage_name) (ratp_research_stage_survivors_passed)",
           "legendFormat": "passed: {{stage_name}}",
           "refId": "B"
         }
@@ -67,8 +60,8 @@
       "type": "barchart"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "description": "Stage pass rate (passed / entered) per stage",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "description": "Stage pass rate (passed / entered) per stage, latest run",
       "fieldConfig": {
         "defaults": {"unit": "percentunit", "min": 0, "max": 1},
         "overrides": []
@@ -85,8 +78,8 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "sum by (stage_name) (rate(ratp_research_stage_runs_total{status=\"completed\"}[10m])) / sum by (stage_name) (rate(ratp_research_stage_runs_total[10m]))",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "max by (stage_name) (ratp_research_stage_survivors_passed) / clamp_min(max by (stage_name) (ratp_research_stage_survivors_entered), 1)",
           "legendFormat": "{{stage_name}}",
           "refId": "A"
         }
@@ -102,7 +95,7 @@
       "type": "row"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
       "description": "p50/p95 execution duration per pipeline stage",
       "fieldConfig": {
         "defaults": {"unit": "s"},
@@ -116,13 +109,13 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "histogram_quantile(0.50, sum by (stage_name, le) (rate(ratp_research_stage_duration_seconds_bucket[10m])))",
           "legendFormat": "p50 {{stage_name}}",
           "refId": "A"
         },
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "histogram_quantile(0.95, sum by (stage_name, le) (rate(ratp_research_stage_duration_seconds_bucket[10m])))",
           "legendFormat": "p95 {{stage_name}}",
           "refId": "B"
@@ -139,7 +132,7 @@
       "type": "row"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
       "description": "Cache hit rate for simulation and generation caches",
       "fieldConfig": {
         "defaults": {"unit": "percentunit", "min": 0, "max": 1,
@@ -162,7 +155,7 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "sum(rate(ratp_research_cache_lookups_total{cache_type=\"simulation\",result=\"hit\"}[10m])) / sum(rate(ratp_research_cache_lookups_total{cache_type=\"simulation\"}[10m]))",
           "legendFormat": "simulation hit rate",
           "refId": "A"
@@ -172,7 +165,7 @@
       "type": "stat"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
       "description": "Strategy generation cache hit rate",
       "fieldConfig": {
         "defaults": {"unit": "percentunit", "min": 0, "max": 1,
@@ -195,7 +188,7 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "sum(rate(ratp_research_cache_lookups_total{cache_type=\"generation\",result=\"hit\"}[10m])) / sum(rate(ratp_research_cache_lookups_total{cache_type=\"generation\"}[10m]))",
           "legendFormat": "generation hit rate",
           "refId": "A"
@@ -205,7 +198,7 @@
       "type": "stat"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
       "description": "Cache lookup volume over time (hits vs misses)",
       "fieldConfig": {
         "defaults": {"unit": "reqps"},
@@ -219,7 +212,7 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "sum by (cache_type, result) (rate(ratp_research_cache_lookups_total[5m]))",
           "legendFormat": "{{cache_type}} {{result}}",
           "refId": "A"
@@ -236,7 +229,7 @@
       "type": "row"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
       "description": "Checkpoint state transition rate by terminal status",
       "fieldConfig": {
         "defaults": {"unit": "short"},
@@ -250,7 +243,7 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "sum by (task_type, to_status) (rate(ratp_research_checkpoint_transitions_total[5m]))",
           "legendFormat": "{{task_type}} → {{to_status}}",
           "refId": "A"
@@ -260,7 +253,7 @@
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
       "description": "p50/p95 checkpoint completion time by task type",
       "fieldConfig": {
         "defaults": {"unit": "s"},
@@ -274,13 +267,13 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "histogram_quantile(0.50, sum by (task_type, le) (rate(ratp_research_checkpoint_duration_seconds_bucket[10m])))",
           "legendFormat": "p50 {{task_type}}",
           "refId": "A"
         },
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "histogram_quantile(0.95, sum by (task_type, le) (rate(ratp_research_checkpoint_duration_seconds_bucket[10m])))",
           "legendFormat": "p95 {{task_type}}",
           "refId": "B"
@@ -297,7 +290,7 @@
       "type": "row"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
       "description": "Parallel execution unit success and failure rates",
       "fieldConfig": {
         "defaults": {"unit": "reqps"},
@@ -311,7 +304,7 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "sum by (stage_name, mode, status) (rate(ratp_research_parallel_unit_runs_total[5m]))",
           "legendFormat": "{{stage_name}} {{mode}} {{status}}",
           "refId": "A"
@@ -321,7 +314,7 @@
       "type": "timeseries"
     },
     {
-      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
       "description": "p50/p95 per-unit execution duration",
       "fieldConfig": {
         "defaults": {"unit": "s"},
@@ -335,13 +328,13 @@
       },
       "targets": [
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "histogram_quantile(0.50, sum by (stage_name, le) (rate(ratp_research_parallel_unit_duration_seconds_bucket[10m])))",
           "legendFormat": "p50 {{stage_name}}",
           "refId": "A"
         },
         {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
           "expr": "histogram_quantile(0.95, sum by (stage_name, le) (rate(ratp_research_parallel_unit_duration_seconds_bucket[10m])))",
           "legendFormat": "p95 {{stage_name}}",
           "refId": "B"
@@ -356,14 +349,10 @@
   "templating": {
     "list": [
       {
-        "current": {},
-        "hide": 0,
-        "includeAll": false,
-        "name": "DS_PROMETHEUS",
-        "options": [],
-        "query": "prometheus",
-        "refresh": 1,
-        "type": "datasource"
+        "name": "correlation_id",
+        "type": "textbox",
+        "query": "",
+        "current": {"text": "", "value": ""}
       }
     ]
   },

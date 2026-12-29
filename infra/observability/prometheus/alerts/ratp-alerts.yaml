@@ -154,7 +154,7 @@ groups:
           description: Duplicate fill evidence was emitted by reconciliation.
           recommended_action: Freeze trading if duplicate fills are confirmed.
       - alert: RATPCashDriftCritical
-        expr: abs(histogram_quantile(0.95, sum by (le, environment, component, status) (rate(ratp_cash_drift_amount_bucket{deployment_environment!="backtest"}[10m])))) > 100
+        expr: abs(histogram_quantile(0.95, sum by (le, environment, component, status) (rate(ratp_cash_drift_amount_USD_bucket{deployment_environment!="backtest"}[10m])))) > 100
         for: 5m
         labels:
           severity: critical
@@ -164,7 +164,7 @@ groups:
           description: Cash reconciliation drift p95 is above 100 USD.
           recommended_action: Review broker/account snapshots and consider trading freeze.
       - alert: RATPEquityDriftCritical
-        expr: abs(histogram_quantile(0.95, sum by (le, environment, component, broker, endpoint, status) (rate(ratp_equity_drift_amount_bucket{deployment_environment!="backtest"}[10m])))) > 100
+        expr: abs(histogram_quantile(0.95, sum by (le, environment, component, broker, endpoint, status) (rate(ratp_equity_drift_amount_USD_bucket{deployment_environment!="backtest"}[10m])))) > 100
         for: 5m
         labels:
           severity: critical

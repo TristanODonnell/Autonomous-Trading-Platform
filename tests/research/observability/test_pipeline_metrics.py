@@ -118,8 +118,8 @@ class TestPipelineStageMetrics:
             "autonomous_trading_platform.research.pipeline.pipeline_runner.research_stage_survivors_entered"
         ) as mock_entered:
             runner.run(**_RUN_KWARGS)
-        mock_entered.record.assert_called_once()
-        labels = mock_entered.record.call_args.args[1]
+        mock_entered.set.assert_called_once()
+        labels = mock_entered.set.call_args.args[1]
         assert labels["stage_name"] == "my_stage"
 
     def test_survivors_passed_equals_initial_when_stage_passes_all(self):
@@ -128,7 +128,7 @@ class TestPipelineStageMetrics:
             "autonomous_trading_platform.research.pipeline.pipeline_runner.research_stage_survivors_passed"
         ) as mock_passed:
             runner.run(**_RUN_KWARGS)
-        count = mock_passed.record.call_args.args[0]
+        count = mock_passed.set.call_args.args[0]
         assert count == len(_RUN_KWARGS["initial_configs"])
 
     def test_survivors_passed_zero_when_stage_fails_all(self):
@@ -137,7 +137,7 @@ class TestPipelineStageMetrics:
             "autonomous_trading_platform.research.pipeline.pipeline_runner.research_stage_survivors_passed"
         ) as mock_passed:
             runner.run(**_RUN_KWARGS)
-        count = mock_passed.record.call_args.args[0]
+        count = mock_passed.set.call_args.args[0]
         assert count == 0
 
     def test_structured_log_emitted_on_stage_start(self, caplog):
@@ -213,3 +213,27 @@ class TestPipelineStageMetrics:
         kwargs = mock_span.call_args.kwargs
         assert kwargs["stage_name"] == "test_stage"
         assert kwargs["experiment_id"] == "exp-obs-1"
+
+
+class TestStageSurvivorGauges:
+    """[1.8 #4, 7.10 #9] Survivor counts are state: the latest run's numbers per stage."""
+
+    def test_runner_sets_the_latest_counts_per_stage(self):
+        from autonomous_trading_platform.observability import metrics as ratp_metrics
+
+        stage_name = _FailAllStage().stage_name
+        PipelineRunner(stages=[_PassAllStage(stage_name)]).run(**_RUN_KWARGS)
+
+        labels = next(
+            dict(key)
+            for key in ratp_metrics.research_stage_survivors_entered._values
+            if dict(key).get("stage_name") == stage_name
+        )
+        n = len(_RUN_KWARGS["initial_configs"])
+        assert ratp_metrics.research_stage_survivors_entered.current(labels) == n
+        assert ratp_metrics.research_stage_survivors_passed.current(labels) == n
+
+        PipelineRunner(stages=[_FailAllStage()]).run(**_RUN_KWARGS)
+
+        assert ratp_metrics.research_stage_survivors_entered.current(labels) == n
+        assert ratp_metrics.research_stage_survivors_passed.current(labels) == 0

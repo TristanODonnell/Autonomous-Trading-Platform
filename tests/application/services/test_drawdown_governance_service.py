@@ -593,6 +593,29 @@ class TestDrawdownGovernanceServiceEnforceMode:
         assert row is not None
         assert row.operator_ack_required
 
+    def test_ladder_rung_is_exported_as_one_gauge_value_per_strategy(self, db_session: Session):
+        """[1.8 #4] The rung is the gauge's value; a second evaluation replaces it."""
+        from autonomous_trading_platform.observability import metrics as ratp_metrics
+
+        sid = f"strat_{uuid4().hex[:8]}"
+        _seed_strategy(db_session, sid)
+        _seed_live_snapshot(db_session, sid, realized_drawdown=0.13)
+        _seed_ladder_state(db_session, sid, ladder_state="suspended", evaluation_count=5)
+
+        result = DrawdownGovernanceService(session=db_session).run(config=_ENFORCE_CONFIG)
+
+        ev = next(e for e in result.results if e.strategy_id == sid)
+        assert ev.new_state == DrawdownGovernanceState.BREACHED
+        gauge = ratp_metrics.drawdown_governance_state
+        assert gauge.current({"strategy_id": sid}) == ladder_severity(
+            DrawdownGovernanceState.BREACHED
+        )
+        # Keyed by strategy alone: a label carrying the rung would leave the old
+        # rung's series reporting beside the new one.
+        assert [dict(key) for key in gauge._values if dict(key).get("strategy_id") == sid] == [
+            {"strategy_id": sid}
+        ]
+
     def test_transition_audit_trail_written(self, db_session: Session):
         # 0.075/0.12 = 62.5% → WARNING
         sid = f"strat_{uuid4().hex[:8]}"

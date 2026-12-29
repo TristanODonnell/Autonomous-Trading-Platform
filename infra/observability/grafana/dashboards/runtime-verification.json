@@ -78,7 +78,7 @@
     {
       "title": "Loki by correlation_id",
       "type": "link",
-      "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+      "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
     }
   ],
   "panels": [
@@ -117,7 +117,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -163,7 +163,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -209,7 +209,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -255,7 +255,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -301,7 +301,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -334,7 +334,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=~\".+\"} | json | component=~\".*soak.*|.*verification.*|.*runtime.*\" |~ \"$correlation_id\"",
+          "expr": "{service_name=~\".+\"} | component=~\".*soak.*|.*verification.*|.*runtime.*\" | correlation_id=~\".*$correlation_id.*\"",
           "queryType": "range"
         }
       ],
@@ -347,7 +347,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
