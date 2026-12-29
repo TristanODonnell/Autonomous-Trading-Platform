@@ -7,6 +7,10 @@ from pathlib import Path
 import pyarrow.parquet as pq
 
 from autonomous_trading_platform.contracts.market.market_bar import MarketBar
+from autonomous_trading_platform.storage.parquet.atomic import (
+    write_parquet_atomically,
+    write_text_atomically,
+)
 from autonomous_trading_platform.storage.parquet.datasets import RAW_BARS_DATASET
 from autonomous_trading_platform.storage.parquet.mappers import bars_to_arrow
 from autonomous_trading_platform.storage.parquet.paths import (
@@ -43,10 +47,7 @@ class BarChunkWriterService:
             "last_updated_at": datetime.now(UTC).isoformat(),
         }
 
-        metadata_path.write_text(
-            json.dumps(metadata, indent=2),
-            encoding="utf-8",
-        )
+        write_text_atomically(metadata_path, json.dumps(metadata, indent=2))
 
         if not bars:
             return
@@ -82,4 +83,6 @@ class BarChunkWriterService:
             keep_indices = sorted(seen.values())
             table = combined.take(keep_indices)
 
-        pq.write_table(table, output_path)
+        # Never in place (backlog [6.5 #4]): the month's earlier days are in this file,
+        # and a write that dies part-way would leave a truncated file under its name.
+        write_parquet_atomically(table, output_path)
