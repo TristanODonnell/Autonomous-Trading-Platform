@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import time
 from time import perf_counter
 from typing import Any, cast
@@ -25,6 +26,8 @@ logger = logging.getLogger(__name__)
 # Statuses below 500 after which the broker may still have booked the order.
 # 408: the answer timed out somewhere between us and the broker.
 _AMBIGUOUS_CLIENT_STATUSES = frozenset({408})
+# The wait before a retry is the backoff times a random factor in this range.
+_BACKOFF_JITTER_RANGE = (0.5, 1.5)
 
 
 def _status_code(exc: BaseException) -> int | None:
@@ -59,6 +62,7 @@ class OrderExecutionService:
         paper_runtime_order_guard: PaperRuntimeOrderSafeguardService | None = None,
         max_attempts: int = 3,
         initial_backoff_seconds: float = 0.5,
+        random_source: random.Random | None = None,
     ) -> None:
         self.client = broker_client
         self.adapter = adapter
@@ -67,6 +71,7 @@ class OrderExecutionService:
         )
         self.max_attempts = max_attempts
         self.initial_backoff_seconds = initial_backoff_seconds
+        self._random = random_source or random.Random()
 
     def submit(self, intent: OrderIntent) -> dict[str, Any]:
         payload = self.adapter.to_payload(intent)
@@ -173,8 +178,12 @@ class OrderExecutionService:
                     )
                     span.set_attribute("ratp.broker.status", "retry")
                     span.set_attribute("ratp.retry_scheduled", True)
-                    span.set_attribute("ratp.retry_backoff_seconds", backoff)
-                    time.sleep(backoff)
+                    # Jitter: wait between half and one and a half times the backoff, so
+                    # orders that failed together (a rate limit, a broker blip) do not
+                    # all come back at the same instant. The backoff still doubles.
+                    wait_seconds = backoff * self._random.uniform(*_BACKOFF_JITTER_RANGE)
+                    span.set_attribute("ratp.retry_backoff_seconds", wait_seconds)
+                    time.sleep(wait_seconds)
                     backoff *= 2
 
     def _lookup_existing_broker_order(

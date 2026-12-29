@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import random
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
+import autonomous_trading_platform.execution.services.order_execution_service as order_execution_module
 from autonomous_trading_platform.execution.errors import BrokerOrderRejectedError
 from autonomous_trading_platform.execution.services.order_execution_service import (
     OrderExecutionService,
@@ -525,3 +527,70 @@ def test_a_retry_refused_with_no_order_at_the_broker_stays_a_refusal() -> None:
 
     assert client.submit_calls == 2
     assert client.lookup_calls == 2
+
+
+# ---------------------------------------------------------------------------
+# [3.8 #10] Retry waits are jittered
+# ---------------------------------------------------------------------------
+
+
+class _RateLimitedTwiceClient:
+    """429 on the first two attempts (plain retries, no lookup), then accepted."""
+
+    def __init__(self) -> None:
+        self.submit_calls = 0
+
+    def submit_order(self, _payload: Any) -> dict[str, Any]:
+        self.submit_calls += 1
+        if self.submit_calls <= 2:
+            raise _http_error(429)
+        return _BROKER_ORDER
+
+    def get_order_by_client_order_id(self, _id: str) -> dict[str, Any] | None:
+        raise AssertionError("a rate limit is not an ambiguous failure")
+
+
+def _retry_waits(monkeypatch: pytest.MonkeyPatch, **service_kwargs: Any) -> list[float]:
+    """Submit once against a broker that rate-limits twice; return the two waits."""
+    waits: list[float] = []
+    monkeypatch.setattr(order_execution_module.time, "sleep", waits.append)
+    service = OrderExecutionService(
+        broker_client=_RateLimitedTwiceClient(),
+        adapter=_FixedAdapter(),
+        paper_runtime_order_guard=_PermissiveGuard(),  # type: ignore[arg-type]
+        max_attempts=3,
+        **service_kwargs,
+    )
+    assert service.submit(_intent()) == _BROKER_ORDER
+    return waits
+
+
+def test_retry_waits_are_not_the_same_every_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without jitter every order that hits a rate limit waits exactly 0.5 s and then
+    exactly 1 s, so a batch of them comes back at the same instant."""
+    first_waits = {_retry_waits(monkeypatch, initial_backoff_seconds=0.5)[0] for _ in range(20)}
+
+    assert len(first_waits) > 1
+
+
+def test_retry_waits_stay_within_half_and_one_and_a_half_times_the_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for _ in range(50):
+        first, second = _retry_waits(monkeypatch, initial_backoff_seconds=0.5)
+        assert 0.25 <= first <= 0.75
+        # The backoff itself still doubles; only the wait is jittered.
+        assert 0.5 <= second <= 1.5
+
+
+def test_retry_wait_uses_the_given_random_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits_a = _retry_waits(monkeypatch, initial_backoff_seconds=0.5, random_source=random.Random(7))
+    waits_b = _retry_waits(monkeypatch, initial_backoff_seconds=0.5, random_source=random.Random(7))
+    expected = random.Random(7)
+
+    assert waits_a == waits_b
+    assert waits_a == [0.5 * expected.uniform(0.5, 1.5), 1.0 * expected.uniform(0.5, 1.5)]
+
+
+def test_zero_backoff_still_means_no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _retry_waits(monkeypatch, initial_backoff_seconds=0) == [0, 0]
