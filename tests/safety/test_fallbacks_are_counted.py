@@ -63,7 +63,9 @@ def counter(monkeypatch: pytest.MonkeyPatch) -> _Counter:
     return fake
 
 
-def _record(caplog: pytest.LogCaptureFixture, event: str) -> logging.LogRecord:
+def _record(caplog: pytest.LogCaptureFixture, event: str) -> Any:
+    """The one log record of ``event``. Typed Any: the tests read the ``extra`` fields,
+    which a LogRecord carries as attributes it does not declare."""
     matches = [record for record in caplog.records if record.getMessage() == event]
     assert len(matches) == 1, [record.getMessage() for record in caplog.records]
     return matches[0]

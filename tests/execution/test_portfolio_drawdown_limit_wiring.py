@@ -74,11 +74,12 @@ def _trading_guard(db_session: Session, equity: float) -> str | None:
 
 
 def _breach_events(db_session: Session) -> list[AuditLogRow]:
-    return (
+    rows: list[AuditLogRow] = (
         db_session.query(AuditLogRow)
         .filter(AuditLogRow.event_type == "PORTFOLIO_DRAWDOWN_BREACH")
         .all()
     )
+    return rows
 
 
 # ── [9.8 #5] the threshold ───────────────────────────────────────────────────
