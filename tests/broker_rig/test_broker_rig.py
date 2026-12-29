@@ -15,6 +15,9 @@ from autonomous_trading_platform.execution.clients.alpaca_broker_client import A
 from autonomous_trading_platform.execution.services.broker_runtime_sync_service import (
     BrokerRuntimeSyncService,
 )
+from autonomous_trading_platform.execution.services.order_runtime_state_service import (
+    OrderRuntimeStateService,
+)
 from autonomous_trading_platform.scheduler.broker_rig.runner import (
     MIXES,
     RigRunConfig,
@@ -303,3 +306,48 @@ def test_finding_18_without_the_peak_reset_the_stale_peak_is_flagged() -> None:
 def test_finding_24_an_account_only_resync_leaves_the_sleeves_off() -> None:
     result = finding_24_resync_covers_sleeves(sleeves=False)
     assert "sleeves_differ_from_broker" in result.codes()
+
+
+# ----------------------------------------------------------------------
+# An order whose state at the broker is unknown
+# ----------------------------------------------------------------------
+
+
+def test_an_order_whose_submit_and_lookup_failed_is_kept_unconfirmed_then_adopted() -> None:
+    scenario = SCENARIOS["unknown_order_state_found_next_tick"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    # One order at the broker: the same decision at the next bar did not send another.
+    assert result.notes["orders_at_broker"] == 1
+    assert result.notes["spy_at_broker"] == "150"
+
+
+def test_an_unconfirmed_order_the_broker_never_took_is_closed_and_the_symbol_trades_again() -> None:
+    scenario = SCENARIOS["unknown_order_state_never_landed"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["orders_at_broker"] == 1  # the later decision, sent as a new order
+
+
+def test_shares_of_an_unconfirmed_order_are_not_adopted_as_orphans() -> None:
+    """If an unconfirmed order cannot be resolved (here: the resolution is switched
+    off), its symbol stays held back and its filled shares are not adopted into the
+    unattributed sleeve, which would sell them at the next bar."""
+    scenario = SCENARIOS["unknown_order_state_found_next_tick"]
+    result = scenario.run(
+        [
+            lambda _world: mock.patch.object(
+                OrderRuntimeStateService, "list_unconfirmed_submissions", lambda _self, uow: []
+            )
+        ]
+    )
+
+    assert result.notes["orders_at_broker"] == 1, "no second buy and no orphan sell"
+    assert "sleeves_differ_from_broker" in result.codes()  # the fill is still to be found
+    assert not result.codes() & {
+        "live_order_recorded_as_rejected",
+        "order_stacked_on_own_open_order",
+        "order_sent_again_after_broker_had_it",
+    }

@@ -87,7 +87,9 @@ def run_order_reconciliation_job(
                 )
 
             mismatch_count = 0
-            for tracked_order in tracked_orders:
+
+            def _reconcile(tracked_order) -> None:
+                nonlocal mismatch_count
                 try:
                     result = execution_context.order_reconciliation_service.reconcile_order(
                         tracked_order,
@@ -162,6 +164,79 @@ def run_order_reconciliation_job(
                                 apply_fill_to_sleeve(
                                     uow=uow, fill=result.fill, strategy_id=intent_row.strategy_id
                                 )
+
+            for tracked_order in tracked_orders:
+                _reconcile(tracked_order)
+
+            # Orders sent without the broker's answer (a submit and its lookup both
+            # failed, or the process died around the submit): ask the broker by client
+            # order id. One it has becomes an ordinary tracked order and is reconciled
+            # at once, so its fills are booked; one it never took is closed. A lookup
+            # that fails fails this job like any other failed order read, and the order
+            # stays unconfirmed (open, its symbol held back) for the next tick.
+            with SorUnitOfWork(session) as uow:
+                unconfirmed = (
+                    execution_context.order_runtime_state_service.list_unconfirmed_submissions(
+                        uow=uow
+                    )
+                )
+            for pending in unconfirmed:
+                try:
+                    resolution = (
+                        execution_context.order_reconciliation_service
+                    ).resolve_unconfirmed_submission(pending, now=resolved_now)
+                except TimeoutError as exc:
+                    raise TransientInfrastructureError(f"reconciliation timeout: {exc}") from exc
+                except ConnectionError as exc:
+                    raise TransientInfrastructureError(
+                        f"reconciliation connection error: {exc}"
+                    ) from exc
+                if resolution.outcome == "waiting":
+                    continue
+                mismatch_count += 1
+                with SorUnitOfWork(session) as uow:
+                    if resolution.broker_order is not None:
+                        uow.broker_orders.upsert(
+                            execution_context.broker_order_mapper.to_orm_row(
+                                resolution.broker_order
+                            )
+                        )
+                    adopted = (
+                        execution_context.order_runtime_state_service
+                    ).apply_unconfirmed_resolution(
+                        uow=uow, resolution=resolution, now_utc=resolved_now
+                    )
+                audit_logger.record_event(
+                    run_id=run_id,
+                    event_type=(
+                        "UNCONFIRMED_ORDER_FOUND_AT_BROKER"
+                        if resolution.broker_order is not None
+                        else "UNCONFIRMED_ORDER_NOT_AT_BROKER"
+                    ),
+                    component=component,
+                    message=(
+                        f"Unconfirmed order for {pending.symbol} "
+                        + (
+                            "found at the broker and adopted"
+                            if resolution.broker_order is not None
+                            else "is not at the broker; closed as rejected"
+                        )
+                    ),
+                    metadata={
+                        "intent_id": str(pending.intent_id),
+                        "client_order_id": pending.client_order_id,
+                        "symbol": pending.symbol,
+                        "broker_order_id": (
+                            resolution.broker_order.broker_order_id
+                            if resolution.broker_order is not None
+                            else None
+                        ),
+                        "severity": "warning",
+                    },
+                )
+                if adopted is not None:
+                    _reconcile(adopted)
+
             job_span.set_attribute("ratp.reconciliation.mismatch_count", mismatch_count)
             audit_logger.record_event(
                 run_id=run_id,

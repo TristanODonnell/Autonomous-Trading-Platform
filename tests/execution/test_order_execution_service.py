@@ -8,7 +8,10 @@ import httpx
 import pytest
 
 import autonomous_trading_platform.execution.services.order_execution_service as order_execution_module
-from autonomous_trading_platform.execution.errors import BrokerOrderRejectedError
+from autonomous_trading_platform.execution.errors import (
+    BrokerOrderRejectedError,
+    OrderStateUnknownError,
+)
 from autonomous_trading_platform.execution.services.order_execution_service import (
     OrderExecutionService,
 )
@@ -157,11 +160,15 @@ def test_lookup_failure_raises_and_does_not_resubmit() -> None:
     client = _TimeoutThenLookupFailsClient()
     svc = _make_service(client)
 
-    with pytest.raises(httpx.ConnectError, match="lookup connection failed"):
+    with pytest.raises(OrderStateUnknownError) as unknown:
         svc.submit(_intent())  # type: ignore[arg-type]
 
     assert client.submit_calls == 1, "must not resubmit when lookup fails"
     assert client.lookup_calls == 1
+    # The caller must be able to tell "the broker may have it" from "the broker said no".
+    assert unknown.value.client_order_id == "strat-AAPL-abc123"
+    assert isinstance(unknown.value.__cause__, httpx.ReadTimeout)  # the submit error
+    assert isinstance(unknown.value.__context__, httpx.ConnectError)  # the lookup error
 
 
 # ---------------------------------------------------------------------------
@@ -396,7 +403,7 @@ def test_server_error_whose_lookup_fails_is_not_sent_again() -> None:
     client = _LookupDown(500, existing=None)
     svc = _make_service(client)
 
-    with pytest.raises(httpx.ConnectError, match="lookup connection failed"):
+    with pytest.raises(OrderStateUnknownError):
         svc.submit(_intent())  # type: ignore[arg-type]
 
     assert client.submit_calls == 1, "broker state unknown: do not send a second order"
@@ -452,7 +459,7 @@ def test_last_attempt_that_reached_the_broker_is_returned_not_raised() -> None:
     assert client.lookup_calls == 2
 
 
-def test_last_attempt_whose_lookup_fails_raises_the_submit_error() -> None:
+def test_last_attempt_whose_lookup_fails_says_the_order_state_is_unknown() -> None:
     class _LookupDownAtTheEnd(_LandsLateClient):
         def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
             self.lookup_calls += 1
@@ -461,8 +468,11 @@ def test_last_attempt_whose_lookup_fails_raises_the_submit_error() -> None:
     client = _LookupDownAtTheEnd(visible_from_lookup=99)
     svc = _make_service(client, max_attempts=1)
 
-    with pytest.raises(httpx.ReadTimeout):
+    # Not the bare timeout: the caller books a plain submit failure as REJECTED, and
+    # this order may be live at the broker.
+    with pytest.raises(OrderStateUnknownError) as unknown:
         svc.submit(_intent())  # type: ignore[arg-type]
+    assert isinstance(unknown.value.__cause__, httpx.ReadTimeout)
 
     assert client.submit_calls == 1
     assert client.lookup_calls == 1
@@ -527,6 +537,27 @@ def test_a_retry_refused_with_no_order_at_the_broker_stays_a_refusal() -> None:
 
     assert client.submit_calls == 2
     assert client.lookup_calls == 2
+
+
+def test_a_retry_refused_whose_lookup_fails_is_unknown_not_a_refusal() -> None:
+    """The refusal of a retry can mean "duplicate client_order_id": the first attempt
+    landed. With the lookup down nobody knows, so it must not come back as a refusal."""
+
+    class _LookupDownAfterTheRefusal(_RetryRefusedAsRepeatClient):
+        def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
+            self.lookup_calls += 1
+            if self.lookup_calls >= 2:
+                raise httpx.ConnectError("lookup connection failed")
+            return None
+
+    client = _LookupDownAfterTheRefusal(order_exists=True)
+    svc = _make_service(client)
+
+    with pytest.raises(OrderStateUnknownError) as unknown:
+        svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert isinstance(unknown.value.__cause__, BrokerOrderRejectedError)
+    assert client.submit_calls == 2
 
 
 # ---------------------------------------------------------------------------

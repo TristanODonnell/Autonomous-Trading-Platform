@@ -1,3 +1,6 @@
+from autonomous_trading_platform.common.errors import BrokerServiceUnavailableError
+
+
 class ExecutionError(RuntimeError):
     """Base class for execution-domain failures."""
 
@@ -50,4 +53,19 @@ class BrokerOrderRejectedError(ExecutionError):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
+        self.symbol = symbol
+
+
+class OrderStateUnknownError(BrokerServiceUnavailableError):
+    """A submit failed in a way that may have reached the broker, and the lookup that
+    would settle it failed too: the order may be live.
+
+    It is neither a rejection nor a clean failure. The caller must keep the order as
+    unconfirmed (not rejected, not sent again) until reconciliation has the broker's
+    answer. A broker-availability failure, so the tick is retried, not frozen.
+    """
+
+    def __init__(self, message: str, *, client_order_id: str, symbol: str | None = None) -> None:
+        super().__init__(message)
+        self.client_order_id = client_order_id
         self.symbol = symbol

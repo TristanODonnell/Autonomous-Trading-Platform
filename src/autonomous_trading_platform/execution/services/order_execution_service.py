@@ -10,7 +10,10 @@ import httpx
 from opentelemetry.trace import StatusCode
 
 from autonomous_trading_platform.contracts.trading.order_intent import OrderIntent
-from autonomous_trading_platform.execution.errors import BrokerOrderRejectedError
+from autonomous_trading_platform.execution.errors import (
+    BrokerOrderRejectedError,
+    OrderStateUnknownError,
+)
 from autonomous_trading_platform.execution.services.paper_runtime_order_safeguard_service import (
     PaperRuntimeOrderSafeguardService,
 )
@@ -107,14 +110,17 @@ class OrderExecutionService:
                     span.set_attribute("ratp.broker.status", "submitted")
                     span.set_attribute("ratp.retry_succeeded", attempt > 1)
                     return response
-                except BrokerOrderRejectedError:
+                except BrokerOrderRejectedError as refusal:
                     # A refusal on the first attempt is final. On a retry after an
                     # ambiguous failure it can also mean the earlier attempt was booked
                     # (the broker refuses a repeated client_order_id): look before
-                    # recording a live order as rejected.
+                    # recording a live order as rejected. If the look fails, the state
+                    # is unknown (OrderStateUnknownError), not a refusal.
                     if not earlier_attempt_may_have_landed:
                         raise
-                    existing = self._lookup_after_final_failure(intent, attempt, span)
+                    existing = self._lookup_after_final_failure(
+                        intent, attempt, span, submit_error=refusal
+                    )
                     if existing is not None:
                         return existing
                     raise
@@ -128,7 +134,9 @@ class OrderExecutionService:
                         # back as submitted, not as a failure the caller books as
                         # rejected.
                         if ambiguous or earlier_attempt_may_have_landed:
-                            existing = self._lookup_after_final_failure(intent, attempt, span)
+                            existing = self._lookup_after_final_failure(
+                                intent, attempt, span, submit_error=exc
+                            )
                             if existing is not None:
                                 return existing
                         span.set_attribute("ratp.retry_exhausted", True)
@@ -164,7 +172,11 @@ class OrderExecutionService:
                             },
                         )
                         span.set_attribute("ratp.submit_ambiguous_failure", True)
-                        existing = self._lookup_existing_broker_order(intent, attempt, span)
+                        # A lookup that fails here ends the attempts (no second order is
+                        # sent blind) and says so: the order's state is unknown.
+                        existing = self._lookup_after_final_failure(
+                            intent, attempt, span, submit_error=exc
+                        )
                         if existing is not None:
                             return existing
 
@@ -267,16 +279,22 @@ class OrderExecutionService:
         intent: OrderIntent,
         attempt: int,
         span: Any,
+        *,
+        submit_error: BaseException,
     ) -> dict[str, Any] | None:
-        """Last look for the order when no further attempt will be made.
+        """Look for the order after a submit that may have reached the broker.
 
-        Returns the broker's order if it has one. A lookup that fails returns None so
-        the caller raises the submit error it already holds; the broker's state is then
-        unknown and that is logged as such.
+        Returns the broker's order if it has one, None if the broker answers that it
+        has none (the caller then retries or raises the submit error it holds). A
+        lookup that itself fails raises OrderStateUnknownError: nobody knows whether
+        the order is live, so it must not be booked as rejected and must not be sent
+        again. It used to return None here, and the caller's submit error was then
+        booked as a rejection.
         """
         try:
             return self._lookup_existing_broker_order(intent, attempt, span)
-        except Exception:
+        except Exception as lookup_exc:
+            span.set_attribute("ratp.broker.status", "unknown")
             logger.error(
                 "order_state_unknown_after_submit_failure",
                 extra={
@@ -285,9 +303,23 @@ class OrderExecutionService:
                     "side": intent.side.value,
                     "attempt": attempt,
                     "broker": "alpaca",
+                    "submit_error": type(submit_error).__name__,
+                    "lookup_error": type(lookup_exc).__name__,
                 },
             )
-            return None
+            raise OrderStateUnknownError(
+                f"order {intent.client_order_id} ({intent.symbol}) may be live at the broker: "
+                f"submit failed with {type(submit_error).__name__} and the lookup failed "
+                f"with {type(lookup_exc).__name__}",
+                client_order_id=intent.client_order_id,
+                symbol=intent.symbol,
+            ) from submit_error
+
+    def get_order_by_client_order_id(self, client_order_id: str) -> dict[str, Any] | None:
+        """The broker's order for one of our client order ids, None if it has none."""
+        return cast(
+            dict[str, Any] | None, self.client.get_order_by_client_order_id(client_order_id)
+        )
 
     def get_order(self, broker_order_id: str) -> dict[str, Any]:
         return cast(dict[str, Any], self.client.get_order_by_id(broker_order_id))

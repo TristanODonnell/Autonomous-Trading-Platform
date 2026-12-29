@@ -21,6 +21,7 @@ from autonomous_trading_platform.contracts.runtime.run_manifest import RunManife
 from autonomous_trading_platform.execution.errors import (
     BrokerOrderRejectedError,
     OrderNotAllowedForSubmissionError,
+    OrderStateUnknownError,
 )
 from autonomous_trading_platform.execution.policy.errors import ExecutionPolicyError
 from autonomous_trading_platform.execution.services.strategy_sleeve_ledger_service import (
@@ -579,6 +580,26 @@ def run_order_submission_job(
                                 },
                             )
 
+                except OrderStateUnknownError as exc:
+                    # The submit may have reached the broker and the lookup failed too:
+                    # the order may be live. Booking it REJECTED (as this did) left a
+                    # live order nobody tracked. Keep it as unconfirmed: open, so its
+                    # symbol takes no new order, and found again by reconciliation.
+                    # The tick still fails: the broker is not answering.
+                    _record_unconfirmed_order(
+                        session=session,
+                        execution_context=execution_context,
+                        audit_logger=audit_logger,
+                        intent=intent,
+                        order_status=order_status,
+                        run_id=run_id,
+                        account_id=manifest.broker_account_id,
+                        now_utc=now_utc,
+                        component=component,
+                        exc=exc,
+                    )
+                    raise
+
                 except TransientInfrastructureError:
                     raise
 
@@ -786,6 +807,80 @@ def _note_submitted_order(safety_context, intent) -> None:
         logger.exception(
             "order_submission_job.submitted_order_not_noted",
             extra={"intent_id": str(intent.intent_id), "symbol": intent.symbol},
+        )
+
+
+def _record_unconfirmed_order(
+    *,
+    session,
+    execution_context,
+    audit_logger,
+    intent,
+    order_status: OrderStatus,
+    run_id: UUID,
+    account_id: str,
+    now_utc: datetime,
+    component: str,
+    exc: Exception,
+) -> None:
+    """Book an order whose state at the broker is unknown: PENDING_NEW, open, no broker
+    id. Not best effort: if this cannot be written the error goes up with the original
+    as its cause, because an order that may be live must not go unrecorded quietly."""
+    logger.error(
+        "order_submission_job.order_state_unknown",
+        extra={
+            "run_id": str(run_id),
+            "intent_id": str(intent.intent_id),
+            "client_order_id": intent.client_order_id,
+            "symbol": intent.symbol,
+            "strategy_id": intent.strategy_id,
+            "side": intent.side.value,
+            "bar_timestamp": intent.bar_timestamp.isoformat(),
+            "error": str(exc),
+            "action": "kept_unconfirmed_until_the_broker_answers",
+        },
+    )
+    if order_status == OrderStatus.NEW:
+        execution_context.order_state_machine_service.apply_event(
+            order_id=intent.intent_id,
+            current_status=order_status,
+            event=OrderEvent.PENDING_SUBMIT,
+            event_timestamp=now_utc,
+            run_id=str(run_id),
+            metadata={
+                "symbol": intent.symbol,
+                "strategy_id": intent.strategy_id,
+                "client_order_id": intent.client_order_id,
+                "error": str(exc),
+            },
+        )
+    with SorUnitOfWork(session) as uow:
+        execution_context.order_runtime_state_service.record_unconfirmed_order(
+            uow=uow,
+            intent=intent,
+            run_id=run_id,
+            strategy_id=intent.strategy_id,
+            account_id=account_id,
+            now_utc=now_utc,
+        )
+    if hasattr(audit_logger, "record_event"):
+        audit_logger.record_event(
+            run_id=str(run_id),
+            event_type="ORDER_STATE_UNKNOWN",
+            component=component,
+            message=(
+                f"Order for {intent.symbol} may be live at the broker: submit and lookup "
+                "both failed; kept unconfirmed"
+            ),
+            metadata={
+                "intent_id": str(intent.intent_id),
+                "client_order_id": intent.client_order_id,
+                "symbol": intent.symbol,
+                "strategy_id": intent.strategy_id,
+                "side": intent.side.value,
+                "error": str(exc),
+                "severity": "critical",
+            },
         )
 
 

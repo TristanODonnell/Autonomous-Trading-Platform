@@ -718,6 +718,75 @@ def open_equity_read_failure_moves_the_peak(sabotage: Sequence[Sabotage] = ()) -
     return stage.result
 
 
+# ----------------------------------------------------------------------
+# An order whose state at the broker is not known
+# ----------------------------------------------------------------------
+
+
+def _lookups_down(switch: dict[str, bool]) -> Callable[[object, object], None]:
+    """Fail every client-order-id lookup while ``switch["on"]`` is true."""
+
+    def fail_lookup(broker: object, request: object) -> None:
+        path = getattr(getattr(request, "url", None), "path", "")
+        if switch["on"] and path == "/v2/orders:by_client_order_id":
+            raise _read_failure(request)
+
+    return fail_lookup
+
+
+def unknown_order_state_found_next_tick(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """A submit times out after the broker took the order, and the lookup that should
+    settle it fails too: the platform does not know whether the order is live. It must
+    not book it rejected, must not send it again, and must find it and book its fill
+    once the broker answers."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        1: {"rig_momentum": [("SPY", "buy")]},
+    }
+    name = "unknown_order_state_found_next_tick"
+    options = CheckerOptions(tick_failures_are_breaks=False)
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage, options=options) as stage:
+        stage.world.broker.script_order(
+            OrderScript(submit_fault="timeout_landed", executions=(Execution(delay_seconds=60),)),
+            symbol="SPY",
+        )
+        down = {"on": True}
+        stage.world.broker.on_request = _lookups_down(down)
+        stage.tick(0)
+        down["on"] = False
+        for index in (1, 2):
+            stage.tick(index)
+        stage.world.broker.on_request = None
+        stage.result.notes["orders_at_broker"] = len(stage.world.broker.orders)
+        stage.result.notes["spy_at_broker"] = str(
+            stage.world.broker.position_quantities().get("SPY", Decimal(0))
+        )
+    return stage.result
+
+
+def unknown_order_state_never_landed(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """A submit times out before the broker took the order and the lookup fails too.
+    Once the broker answers that it has no such order, the platform closes it as
+    rejected, and the next decision on the symbol goes out as a new order."""
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy")]},
+        2: {"rig_momentum": [("SPY", "buy")]},
+    }
+    name = "unknown_order_state_never_landed"
+    options = CheckerOptions(tick_failures_are_breaks=False)
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage, options=options) as stage:
+        stage.world.broker.script_order(OrderScript(submit_fault="timeout_lost"), symbol="SPY")
+        down = {"on": True}
+        stage.world.broker.on_request = _lookups_down(down)
+        stage.tick(0)
+        down["on"] = False
+        for index in (1, 2, 3):
+            stage.tick(index)
+        stage.world.broker.on_request = None
+        stage.result.notes["orders_at_broker"] = len(stage.world.broker.orders)
+    return stage.result
+
+
 def _read_failure(request: object) -> Exception:
     import httpx  # noqa: PLC0415
 
@@ -893,6 +962,29 @@ SCENARIOS: dict[str, Scenario] = {
             ("broker_order_unknown_to_platform", *_BOOKS),
             open_process_death_after_submit,
             open_defect="new (related: backlog [3.8 #3])",
+        ),
+        Scenario(
+            "unknown_order_state_found_next_tick",
+            (),
+            "an order whose submit and lookup both failed is not booked rejected, not sent "
+            "again, and is found and booked once the broker answers",
+            (
+                "live_order_recorded_as_rejected",
+                "broker_order_unknown_to_platform",
+                "order_sent_again_after_broker_had_it",
+                "order_stacked_on_own_open_order",
+                "fill_received_but_not_booked",
+                *_BOOKS,
+            ),
+            unknown_order_state_found_next_tick,
+        ),
+        Scenario(
+            "unknown_order_state_never_landed",
+            (),
+            "an order the broker never took is closed once the broker says so, and the "
+            "symbol trades again",
+            ("live_order_recorded_as_rejected", "intent_without_outcome", *_BOOKS),
+            unknown_order_state_never_landed,
         ),
     )
 }
