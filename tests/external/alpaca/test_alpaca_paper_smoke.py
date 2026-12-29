@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import suppress
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -147,3 +148,28 @@ def test_real_alpaca_order_status_fetch_smoke(
     assert fetched_order["symbol"] == alpaca_smoke_symbol
     assert isinstance(fetched_order.get("status"), str)
     assert fetched_order["status"]
+
+
+def test_real_alpaca_order_lookup_by_client_order_id_smoke(
+    alpaca_paper_client: AlpacaBrokerClient,
+    alpaca_smoke_symbol: str,
+) -> None:
+    """[3.8 #2] The retry path decides "did my order land?" with this lookup, so it has
+    to be right against the real paper API: an order that was accepted is found under
+    its client order id, and an id the broker never saw is reported as missing."""
+    client_order_id = str(uuid4())
+    payload = {**_safe_limit_order_payload(alpaca_smoke_symbol), "client_order_id": client_order_id}
+
+    order = alpaca_paper_client.submit_order(payload)
+    try:
+        found = alpaca_paper_client.get_order_by_client_order_id(client_order_id)
+
+        assert found is not None, "an accepted order was not found by its client order id"
+        assert found["id"] == order["id"]
+        assert found["client_order_id"] == client_order_id
+        assert alpaca_paper_client.get_order_by_client_order_id(str(uuid4())) is None
+    finally:
+        order_id = order.get("id")
+        if isinstance(order_id, str):
+            with suppress(Exception):
+                alpaca_paper_client.cancel_order(order_id)
