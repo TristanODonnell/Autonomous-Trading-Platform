@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -637,31 +637,52 @@ def _die_on_post(
     return hook
 
 
+def _world_job(job: tuple[int, RigRunConfig, int]) -> WorldResult:
+    seed, config, sessions = job
+    return run_world(seed, config, sessions=sessions)
+
+
 def run_rig(
     config: RigRunConfig,
     *,
     on_world: Callable[[WorldResult], None] | None = None,
-    seeds: Iterable[int] | None = None,
+    workers: int = 1,
 ) -> RigReport:
-    """Run ``config.sessions`` sessions in worlds of ``sessions_per_world``."""
+    """Run ``config.sessions`` sessions in worlds of ``sessions_per_world``.
+
+    World ``i`` has seed ``config.seed + i``. With ``workers`` above one the worlds run
+    in separate processes; each world is still exactly its seed.
+    """
     report = RigReport(config=config)
     started = time.perf_counter()
-    if seeds is None:
-        world_count = -(-config.sessions // max(config.sessions_per_world, 1))
-        seeds = range(config.seed, config.seed + world_count)
+    per_world = max(config.sessions_per_world, 1)
+    jobs: list[tuple[int, RigRunConfig, int]] = []
     remaining = config.sessions
-    for seed in seeds:
-        sessions = (
-            min(config.sessions_per_world, remaining)
-            if remaining > 0
-            else config.sessions_per_world
-        )
-        result = run_world(seed, config, sessions=sessions)
-        remaining -= result.sessions
+    seed = config.seed
+    while remaining > 0:
+        jobs.append((seed, config, min(per_world, remaining)))
+        remaining -= per_world
+        seed += 1
+
+    def collect(result: WorldResult) -> bool:
         report.worlds.append(result)
         if on_world is not None:
             on_world(result)
-        if config.stop_on_first_break and result.breaks:
-            break
+        return bool(config.stop_on_first_break and result.breaks)
+
+    if workers <= 1 or len(jobs) <= 1:
+        for job in jobs:
+            if collect(_world_job(job)):
+                break
+    else:
+        import multiprocessing  # noqa: PLC0415
+        from concurrent.futures import ProcessPoolExecutor  # noqa: PLC0415
+
+        context = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
+            for result in pool.map(_world_job, jobs):
+                if collect(result):
+                    pool.shutdown(cancel_futures=True)
+                    break
     report.seconds = time.perf_counter() - started
     return report

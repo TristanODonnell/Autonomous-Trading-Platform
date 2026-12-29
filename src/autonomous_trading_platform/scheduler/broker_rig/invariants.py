@@ -15,9 +15,10 @@ Five families, as the owner asked for them:
    known to the platform under a status the broker agrees with, every tick ends in a
    terminal job row, and no fill is dropped by a swallowed accounting error.
 
-Two more are checked because soak findings were of that shape: the exposure caps hold
-at the broker after a buy (Findings 9, 12), and the drawdown ladder's peak is an equity
-the account really had (Findings 18, 21).
+Three more are checked because soak findings were of that shape or the owner listed the
+condition: the exposure caps hold at the broker after a buy (Findings 9, 12), the
+drawdown ladder's peak is an equity the account really had (Findings 18, 21), and no
+order reaches the broker while the exchange is closed (clock changes, half days, holidays).
 
 A break is a fact about the platform at a tick, not a score. Each carries the code, the
 subject (symbol, order or strategy) and enough detail to find it when replaying the seed.
@@ -77,7 +78,16 @@ _DROPPED_FILL_EVENTS = frozenset(
     }
 )
 
-FAMILIES = ("books", "once", "no_short", "stops", "nothing_skipped", "caps", "drawdown_peak")
+FAMILIES = (
+    "books",
+    "once",
+    "no_short",
+    "stops",
+    "nothing_skipped",
+    "caps",
+    "drawdown_peak",
+    "calendar",
+)
 
 
 @dataclass(frozen=True)
@@ -133,6 +143,7 @@ class InvariantChecker:
     _last_ledger_cash: Decimal | None = None
     _fills_seen: set[str] = field(default_factory=set)
     _operator_actions_seen: int = 0
+    _tracked_seen: set[str] = field(default_factory=set)
     _warnings_checked: int = 0
     _orders_checked: set[str] = field(default_factory=set)
     _reported: set[tuple[str, str]] = field(default_factory=set)
@@ -429,6 +440,15 @@ class InvariantChecker:
                 continue
             self._orders_checked.add(order.order_id)
             strategy_id = self._decision_key(view, order)[0]
+            if order.accepted_while_closed:
+                report(
+                    "calendar",
+                    "order_sent_while_market_closed",
+                    order.order_id,
+                    f"{order.side} {order.quantity} {order.symbol} reached the broker at "
+                    f"{order.submitted_at:%Y-%m-%d %H:%M}Z with the exchange closed; it waits "
+                    "for the next open",
+                )
             for earlier_id in order.open_in_symbol_at_accept:
                 earlier = broker.orders[earlier_id]
                 if earlier.tick_index == order.tick_index:
@@ -595,6 +615,8 @@ class InvariantChecker:
                     "order carries this broker id",
                 )
 
+        self._check_exits_not_starved(view, outcome, report)
+
         if not outcome.died:
             stuck = [run for run in view.running_jobs if run not in self._dead_runs]
             for run in stuck:
@@ -621,6 +643,44 @@ class InvariantChecker:
                     f"{event}@tick{tick}",
                     f"{event}: {detail[:240]}",
                 )
+
+    def _check_exits_not_starved(
+        self, view: _PlatformView, outcome: TickOutcome, report: Any
+    ) -> None:
+        """Finding 19: a sell refused before it was sent, in a tick that sent a buy."""
+        broker = self.world.broker
+        refused_sells = []
+        for row in view.tracked:
+            if str(row.order_id) in self._tracked_seen:
+                continue
+            self._tracked_seen.add(str(row.order_id))
+            intent = view.intents.get(row.intent_id)
+            if intent is None or row.broker_order_id or intent.side.value != "sell":
+                continue
+            if row.current_status != OrderStatus.REJECTED:
+                continue
+            if intent.client_order_id in broker._by_client_order_id:
+                continue
+            if any(r.client_order_id == intent.client_order_id for r in broker.submissions()):
+                continue  # it was sent and the broker refused it: not the throttle
+            refused_sells.append(intent)
+        if not refused_sells:
+            return
+        buys_sent = [
+            order
+            for order in broker.orders.values()
+            if order.tick_index == outcome.index and order.side == "buy"
+        ]
+        if buys_sent:
+            first = refused_sells[0]
+            report(
+                "nothing_skipped",
+                "exit_refused_while_entry_sent",
+                f"tick{outcome.index}",
+                f"{len(refused_sells)} sells were refused before reaching the broker (first: "
+                f"{first.strategy_id} sell {first.qty} {first.symbol}) in a tick that sent "
+                f"{len(buys_sent)} buys: entries took the order slots from exits",
+            )
 
     # ------------------------------------------------------------------
     # Caps and the drawdown peak
