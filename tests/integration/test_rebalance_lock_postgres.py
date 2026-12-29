@@ -218,3 +218,36 @@ def test_the_lock_is_free_again_after_a_rebalance_and_after_a_failure(
         assert _lock_is_free(sessions)
     finally:
         session_a.close()
+
+
+# ---------------------------------------------------------------------------
+# [3.8 #4] the "running" history row is not a lock
+# ---------------------------------------------------------------------------
+
+
+def test_the_running_row_of_a_rebalance_in_flight_is_invisible_to_other_connections(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The row is written inside the rebalance's own transaction and only committed with
+    its final status, so under READ COMMITTED no other session can ever read
+    status="running". A guard that looked for such a row could not see a concurrent
+    rebalance; the advisory lock is what stops the second caller."""
+    session_a = sessions()
+    try:
+        seen: dict[str, Any] = {}
+
+        def another_connection_looks() -> None:
+            with sessions() as observer:
+                seen["rows"] = observer.scalars(select(AllocationRebalanceHistory)).all()
+            seen["lock_free"] = _lock_is_free(sessions)
+
+        service_a = QualityBasedReallocationService(session=session_a)
+        _run_other_process_when(service_a, "_audit", another_connection_looks, monkeypatch)
+        result_a = service_a.rebalance(actor="process-a")
+
+        assert result_a.skipped_reason is None
+        assert seen["rows"] == [], "an uncommitted running row was visible to another session"
+        assert seen["lock_free"] is False
+        assert _statuses(sessions) == ["completed"]
+    finally:
+        session_a.close()

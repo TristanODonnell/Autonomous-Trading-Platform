@@ -328,30 +328,13 @@ class QualityBasedReallocationService:
                         now=now,
                     )
 
-        # --- Row-based concurrent guard (defense-in-depth; primary guard for SQLite) ---
-        active_lock = self._rebalance_history_repo.get_active_lock(now=now)
-        if active_lock is not None:
-            logger.warning(
-                "REBALANCE_SKIPPED_CONCURRENT",
-                extra={
-                    "rebalance_id": rebalance_id,
-                    "skip_reason": "active_running_row",
-                    "lock_held_by": active_lock.rebalance_id,
-                    "lock_started_at": active_lock.started_at.isoformat(),
-                    "actor": actor,
-                    "run_id": run_id,
-                },
-            )
-            return self._record_skipped(
-                run_id=run_id,
-                rebalance_id=rebalance_id,
-                actor=actor,
-                trigger_source=trigger_source,
-                settings=settings,
-                skipped_reason="concurrent_lock",
-                status="skipped_concurrent",
-                now=now,
-            )
+        # The advisory lock above is the only concurrency guard. The "running" row
+        # written next is a record, not a lock: it lives in this transaction and is
+        # committed only with its final status, so under READ COMMITTED no other
+        # session can read status="running" while this rebalance is in flight. A guard
+        # that looked for such a row used to sit here; it could never see a concurrent
+        # rebalance, and a leftover row would have blocked every rebalance for four
+        # hours ([3.8 #4]).
 
         # --- Lock acquired: log and persist the running row ---
         logger.info(
@@ -685,8 +668,10 @@ class QualityBasedReallocationService:
     def _try_acquire_advisory_lock(session: Session) -> bool:
         """Attempt a PostgreSQL transaction-scoped advisory lock.
 
-        Returns True when acquired or when running against a non-PostgreSQL backend
-        (advisory locks are not available in SQLite; the row-based guard handles that path).
+        Returns True when acquired, and always on a non-PostgreSQL backend: SQLite has
+        no advisory locks and is only used by tests, which run one rebalance at a time.
+        The lock is released by the first commit or rollback on the session, so nothing
+        may commit between this call and the rebalance's final commit.
         """
         try:
             dialect = session.bind.dialect.name  # type: ignore[union-attr]

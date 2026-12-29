@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -151,11 +151,19 @@ def test_try_acquire_advisory_lock_returns_true_for_sqlite(db_session: Session) 
 
 
 # ---------------------------------------------------------------------------
-# Concurrent lock detection (row-based guard; primary for SQLite tests)
+# The "running" history row is not a lock ([3.8 #4])
+#
+# A rebalance writes its running row inside its own transaction and commits it only
+# with the final status, so no other session can read status="running" while it runs
+# (shown on Postgres in tests/integration/test_rebalance_lock_postgres.py). The guard
+# that looked for such a row is gone; the advisory lock is the concurrency guard, and
+# the tests below this section cover the skip it produces.
 # ---------------------------------------------------------------------------
 
 
-def test_concurrent_rebalance_is_skipped_when_running_row_exists(db_session: Session) -> None:
+def test_a_visible_running_row_does_not_block_the_rebalance(db_session: Session) -> None:
+    """A committed running row can only be left behind by something other than a live
+    rebalance. It used to block every rebalance for four hours."""
     _seed_policy(db_session)
     _seed_strategy(db_session, "alpha")
     OperatorSettingsRepository(db_session).update_current(
@@ -166,35 +174,18 @@ def test_concurrent_rebalance_is_skipped_when_running_row_exists(db_session: Ses
 
     result = _make_service(db_session).rebalance(actor="test")
 
-    assert result.skipped_reason == "concurrent_lock"
-    assert result.lock_acquired is False
-
-
-def test_concurrent_rebalance_does_not_mutate_overrides(db_session: Session) -> None:
-    _seed_policy(db_session)
-    _seed_strategy(db_session, "alpha")
-    OperatorSettingsRepository(db_session).update_current(
-        {"auto_rebalance_enabled": True}, updated_by="test"
-    )
-    db_session.add(_running_row())
-    db_session.flush()
-
-    _make_service(db_session).rebalance(actor="test")
-
-    active_overrides = db_session.scalars(
-        select(AllocationOverrides).where(AllocationOverrides.is_active.is_(True))
-    ).all()
-    assert active_overrides == []
+    assert result.skipped_reason != "concurrent_lock"
+    assert result.lock_acquired is True
 
 
 def test_only_one_active_override_set_after_concurrent_attempts(db_session: Session) -> None:
-    """Simulate A wins, then B sees A's running row and skips.
+    """A wins; B cannot take the advisory lock and skips.
     Final state: A's overrides are the only active ones."""
     _seed_policy(db_session)
     _seed_strategy(db_session, "alpha")
     _seed_strategy(db_session, "beta")
-    # min_rebalance_interval_hours=0 disables the interval guard so both calls
-    # reach the concurrent lock check within the same test.
+    # min_rebalance_interval_hours=0 disables the interval guard so that B is stopped
+    # by the lock and nothing else.
     OperatorSettingsRepository(db_session).update_current(
         {"auto_rebalance_enabled": True, "min_rebalance_interval_hours": 0.0},
         updated_by="test",
@@ -204,11 +195,12 @@ def test_only_one_active_override_set_after_concurrent_attempts(db_session: Sess
     result_a = _make_service(db_session).rebalance(actor="test", run_id="run-A")
     assert result_a.skipped_reason != "concurrent_lock"
 
-    # Insert a fresh running row to simulate another in-flight process.
-    db_session.add(_running_row(rebalance_id="concurrent-B"))
-    db_session.flush()
-
-    result_b = _make_service(db_session).rebalance(actor="test", run_id="run-B")
+    with patch.object(
+        QualityBasedReallocationService,
+        "_try_acquire_advisory_lock",
+        return_value=False,
+    ):
+        result_b = _make_service(db_session).rebalance(actor="test", run_id="run-B")
     assert result_b.skipped_reason == "concurrent_lock"
 
     # Only the overrides from run A exist (run B wrote nothing).
@@ -217,32 +209,6 @@ def test_only_one_active_override_set_after_concurrent_attempts(db_session: Sess
     ).all()
     for override in active_overrides:
         assert "run-B" not in override.override_reason
-
-
-def test_stale_running_row_does_not_block_rebalance(db_session: Session) -> None:
-    """A running row older than 4 hours is treated as stale and does not block."""
-    _seed_policy(db_session)
-    _seed_strategy(db_session, "alpha")
-    OperatorSettingsRepository(db_session).update_current(
-        {"auto_rebalance_enabled": True}, updated_by="test"
-    )
-    stale = AllocationRebalanceHistory(
-        rebalance_id="stale-lock",
-        run_id=None,
-        actor="auto_rebalance",
-        trigger_source=None,
-        status="running",
-        skipped_reason=None,
-        started_at=datetime.now(UTC) - timedelta(hours=5),
-        completed_at=None,
-    )
-    db_session.add(stale)
-    db_session.flush()
-
-    result = _make_service(db_session).rebalance(actor="test")
-
-    # Stale lock is ignored; rebalance proceeds.
-    assert result.skipped_reason != "concurrent_lock"
 
 
 # ---------------------------------------------------------------------------
