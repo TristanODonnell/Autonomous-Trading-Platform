@@ -331,6 +331,7 @@ def _fingerprint(request: SimulationRunRequest, **changes: Any) -> str:
         "code": CODE,
         "cost_model": {"commission_per_share": "0.005"},
         "fill_model": {"model": "volume_share", "impact": 0.1},
+        "fill_settings": {"latency_bars": 0, "max_volume_participation_rate": 0.05},
     }
     given.update(changes)
     return reuse_fingerprint(request, **given)
@@ -382,6 +383,15 @@ def test_what_the_run_id_leaves_out_changes_the_fingerprint(other: SimulationRun
         pytest.param({"cost_model": {"commission_per_share": "0.01"}}, id="cost model"),
         pytest.param({"fill_model": {"model": "volume_share", "impact": 0.2}}, id="fill model"),
         pytest.param({"fill_model": None}, id="no fill model"),
+        pytest.param(
+            {"fill_settings": {"latency_bars": 1, "max_volume_participation_rate": 0.05}},
+            id="order waits a bar",
+        ),
+        pytest.param(
+            {"fill_settings": {"latency_bars": 0, "max_volume_participation_rate": 0.10}},
+            id="volume share",
+        ),
+        pytest.param({"fill_settings": None}, id="no fill settings"),
     ],
 )
 def test_the_code_and_the_models_change_the_fingerprint(changes: dict[str, Any]) -> None:

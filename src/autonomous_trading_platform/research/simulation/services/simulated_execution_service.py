@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import enum
 import hashlib
 import random
 from decimal import ROUND_DOWN, Decimal
@@ -126,6 +127,18 @@ class SimulatedExecutionService:
             dict[str, object],
             self.simulation_cost_model_service.slippage_model.config_summary(),
         )
+
+    @property
+    def fill_settings_summary(self) -> dict[str, object]:
+        """How orders are filled: every setting of the fill model, as plain values.
+
+        Part of what decides a run's fills, so part of what a saved run is matched
+        on before it is read back (``completed_run_reuse.reuse_fingerprint``).
+        """
+        return {
+            name: (value.value if isinstance(value, enum.Enum) else value)
+            for name, value in dataclasses.asdict(self.fill_model_config).items()
+        }
 
     def fill(
         self,

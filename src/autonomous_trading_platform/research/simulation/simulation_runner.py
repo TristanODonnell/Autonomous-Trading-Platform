@@ -962,6 +962,7 @@ class SimulationRunner:
             code=completed_run_reuse.code_version(),
             cost_model=getattr(service, "cost_model_summary", None),
             fill_model=getattr(service, "slippage_model_summary", None),
+            fill_settings=getattr(service, "fill_settings_summary", None),
         )
 
     def _reload_completed_run(

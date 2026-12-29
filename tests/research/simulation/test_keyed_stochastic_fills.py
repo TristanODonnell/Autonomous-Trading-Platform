@@ -18,6 +18,7 @@ symbols straight back in.
 
 from __future__ import annotations
 
+import json
 import random
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -379,6 +380,19 @@ def test_the_setting_takes_its_two_names_and_nothing_else() -> None:
     )
     with pytest.raises(ValueError, match="stochastic_draw_mode"):
         SimulatedFillModelConfig(stochastic_draw_mode="per_symbol")  # type: ignore[arg-type]
+
+
+def test_a_saved_run_is_matched_on_how_its_draws_were_made() -> None:
+    # The settings that go into the fingerprint a completed run is read back by
+    # (completed_run_reuse): a run drawn one way never answers for the other.
+    positional = _service("positional", **_BOTH).fill_settings_summary
+    keyed = _service("keyed", **_BOTH).fill_settings_summary
+
+    assert positional["stochastic_draw_mode"] == "positional"
+    assert keyed["stochastic_draw_mode"] == "keyed"
+    assert keyed["order_rejection_probability"] == 0.3
+    assert keyed["partial_fill_probability"] == 0.5
+    assert json.loads(json.dumps(keyed)) == keyed  # plain values only
 
 
 # --- through the engine, on its own OrderIntents ------------------------------
