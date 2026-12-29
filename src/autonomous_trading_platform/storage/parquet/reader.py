@@ -98,7 +98,12 @@ def list_partition_files(
     root = dataset_version_root(base_path, dataset, dataset_version)
 
     files: list[Path] = []
-    month_partitions = _month_partitions_between(start_date, end_date)
+    # One day earlier than asked: a bar's folder follows its exchange date, which can be
+    # the day before its UTC date (an evening bar, never a regular-session one), while
+    # the read window is in UTC days. Versions written under the older UTC-date rule
+    # have such a bar in the UTC month, which is in the range anyway. Readers filter by
+    # timestamp, so the extra folder adds no rows.
+    month_partitions = _month_partitions_between(start_date - timedelta(days=1), end_date)
 
     for year_value, month_value in month_partitions:
         partition_dir = (

@@ -1,11 +1,29 @@
 from __future__ import annotations
 
 import os
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .datasets import ParquetDataset
+
+# The exchange whose calendar a bar's partition date follows (US equities).
+EXCHANGE_TIMEZONE = ZoneInfo("America/New_York")
+
+
+def exchange_date(timestamp: datetime) -> date:
+    """The exchange's calendar date of a bar timestamp: the session the bar belongs to.
+
+    It is what the ``date`` column and the ``year=``/``month=`` folders of a bars dataset
+    are derived from (backlog [6.5 #8]). A timestamp without a zone is taken as UTC, as
+    everywhere in the bar schema. For any time inside the regular session (09:30 to
+    16:00 New York, 13:30 to 21:00 UTC at the widest) this is also the UTC date; the
+    two differ only from 19:00 or 20:00 New York until midnight.
+    """
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
+    return timestamp.astimezone(EXCHANGE_TIMEZONE).date()
 
 
 def get_data_root() -> Path:

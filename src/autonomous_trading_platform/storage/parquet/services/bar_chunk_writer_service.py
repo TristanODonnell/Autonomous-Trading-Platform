@@ -15,6 +15,7 @@ from autonomous_trading_platform.storage.parquet.datasets import RAW_BARS_DATASE
 from autonomous_trading_platform.storage.parquet.mappers import bars_to_arrow
 from autonomous_trading_platform.storage.parquet.paths import (
     dataset_version_root,
+    exchange_date,
     partition_file_path,
 )
 
@@ -52,6 +53,31 @@ class BarChunkWriterService:
         if not bars:
             return
 
+        # A bar is filed under its own exchange month (backlog [6.5 #8]). The backfill
+        # groups by UTC date, and ``bar_date`` is that date: the same month for every
+        # regular-session bar, the month after for an evening bar on a month's last day.
+        by_month: dict[tuple[int, int], list[MarketBar]] = {}
+        for bar in bars:
+            day = exchange_date(bar.timestamp)
+            by_month.setdefault((day.year, day.month), []).append(bar)
+        for (year, month), month_bars in sorted(by_month.items()):
+            self._merge_into_month_file(
+                bars=month_bars,
+                dataset_version=dataset_version,
+                symbol=symbol,
+                year=year,
+                month=month,
+            )
+
+    def _merge_into_month_file(
+        self,
+        *,
+        bars: list[MarketBar],
+        dataset_version: str,
+        symbol: str,
+        year: int,
+        month: int,
+    ) -> None:
         table = bars_to_arrow(bars)
 
         output_path = partition_file_path(
@@ -60,8 +86,8 @@ class BarChunkWriterService:
             dataset_version=dataset_version,
             partitions={
                 "symbol": symbol,
-                "year": f"{bar_date.year:04d}",
-                "month": f"{bar_date.month:02d}",
+                "year": f"{year:04d}",
+                "month": f"{month:02d}",
             },
         )
 

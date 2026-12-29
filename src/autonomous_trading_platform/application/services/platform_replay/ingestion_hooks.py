@@ -22,7 +22,11 @@ from autonomous_trading_platform.storage.parquet.compaction import (
     compact_bar_partition,
 )
 from autonomous_trading_platform.storage.parquet.datasets import RAW_BARS_DATASET
-from autonomous_trading_platform.storage.parquet.paths import get_data_root, partition_path
+from autonomous_trading_platform.storage.parquet.paths import (
+    exchange_date,
+    get_data_root,
+    partition_path,
+)
 from autonomous_trading_platform.storage.sor.repositories.core.dataset_versions_repository import (
     DatasetVersionsRepository,
 )
@@ -167,7 +171,8 @@ def run_ingestion_at_timestamp(
         try:
             compaction = _compact_day_partitions(
                 dataset_version_id=backtest_dataset_version_id,
-                tick_date=timestamp.date(),
+                # The partition a bar is in follows its exchange date ([6.5 #8]).
+                tick_date=exchange_date(timestamp),
                 symbols=replay_context.symbols,
             )
         except Exception as exc:

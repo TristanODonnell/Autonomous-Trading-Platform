@@ -28,7 +28,7 @@ from .metadata import (
     build_dataset_artifact_metadata,
     build_metadata,
 )
-from .paths import dataset_version_root
+from .paths import dataset_version_root, exchange_date
 
 # What _metadata.json's checksum is once a version has been appended to more than once:
 # sha256 over the previous value, a newline and the appended table's own checksum. It
@@ -44,7 +44,8 @@ def _has_column(table: pa.Table, column_name: str) -> bool:
 
 def bar_partition_dates(timestamps: list[datetime | None]) -> list[date | None]:
     """The partition date of each bar timestamp: the date the ``date`` column and the
-    ``year=``/``month=`` folders are derived from."""
+    ``year=``/``month=`` folders are derived from. It is the exchange date
+    (``paths.exchange_date``), not the UTC date."""
     dates: list[date | None] = []
     for value in timestamps:
         if value is None:
@@ -52,9 +53,7 @@ def bar_partition_dates(timestamps: list[datetime | None]) -> list[date | None]:
             continue
 
         if isinstance(value, datetime):
-            if value.tzinfo is not None:
-                value = value.astimezone(UTC).replace(tzinfo=None)
-            dates.append(value.date())
+            dates.append(exchange_date(value))
             continue
 
         raise TypeError(f"Unsupported timestamp value type for partitioning: {type(value)!r}")
