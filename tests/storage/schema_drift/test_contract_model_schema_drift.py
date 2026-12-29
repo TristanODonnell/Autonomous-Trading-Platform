@@ -85,6 +85,7 @@ from autonomous_trading_platform.contracts.trading.order_intent import (
     OrderIntent as OrderIntentContract,
 )
 from autonomous_trading_platform.contracts.trading.signal import Signal as SignalContract
+from autonomous_trading_platform.storage.sor.models import Base
 from autonomous_trading_platform.storage.sor.models.audit_logs import (
     AuditLogRow,
 )
@@ -384,7 +385,74 @@ UNMAPPED_NOT_TESTED: tuple[tuple[str, str], ...] = (
         "storage.sor.models.tracked_orders.TrackedOrder",
         "Operational order tracking table; no matching runtime contract found.",
     ),
+    (
+        "storage.sor.models.position_snapshots.PositionSnapshot",
+        "Header half of the composite PositionSnapshot contract (see the contracts entry above).",
+    ),
+    (
+        "storage.sor.models.position_snapshot_items.PositionSnapshotItem",
+        "Item half of the composite PositionSnapshot contract (see the contracts entry above).",
+    ),
 )
+
+
+# Tables that existed when the documentation check became real (backlog [2.3]) and that
+# nobody has yet paired with a contract or reviewed. Their columns ARE checked against the
+# migrated database (test_every_orm_table_matches_migrated_database); what is missing is the
+# contract side. This list only shrinks: review an entry, then move it to SCHEMA_PAIRS or
+# to UNMAPPED_NOT_TESTED with its reason, and lower the ceiling.
+UNREVIEWED_MODELS: tuple[str, ...] = (
+    "storage.sor.models.allocation_rebalance_history.AllocationRebalanceHistory",
+    "storage.sor.models.bench_evaluations.BenchEvaluationRow",
+    "storage.sor.models.black_litterman_research_runs.BlackLittermanResearchRunRow",
+    "storage.sor.models.blended_metrics_snapshots.BlendedMetricsSnapshot",
+    "storage.sor.models.broker_account_snapshots.BrokerAccountSnapshot",
+    "storage.sor.models.corporate_action_applications.CorporateActionApplicationRow",
+    "storage.sor.models.correlation_snapshots.CorrelationSnapshotRow",
+    "storage.sor.models.correlation_snapshots.CovarianceSnapshotRow",
+    "storage.sor.models.drawdown_governance_ladder_state.DrawdownGovernanceLadderStateRow",
+    "storage.sor.models.drawdown_governance_ladder_transition.DrawdownGovernanceLadderTransitionRow",
+    "storage.sor.models.factor_exposure_snapshots.FactorExposureSnapshotRow",
+    "storage.sor.models.factor_exposure_snapshots.PortfolioFactorExposureRow",
+    "storage.sor.models.factor_exposure_snapshots.StrategyFactorExposureRow",
+    "storage.sor.models.factor_neutralization_runs.FactorNeutralizationRunRow",
+    "storage.sor.models.governance_audit_events.GovernanceAuditEventRow",
+    "storage.sor.models.kill_switch_state.KillSwitchState",
+    "storage.sor.models.operational_alerts.OperationalAlert",
+    "storage.sor.models.optimizer_runs.OptimizerRunRow",
+    "storage.sor.models.portfolio_construction.PortfolioConstructionRunRow",
+    "storage.sor.models.portfolio_construction.PortfolioNettedSignalRow",
+    "storage.sor.models.portfolio_construction.PortfolioSignalBatchItemRow",
+    "storage.sor.models.portfolio_construction.PortfolioSignalIntentRow",
+    "storage.sor.models.portfolio_drawdown_governance_state.PortfolioDrawdownGovernanceState",
+    "storage.sor.models.portfolio_memberships.PortfolioMembershipRow",
+    "storage.sor.models.portfolio_memberships.PortfolioMembershipTransitionRow",
+    "storage.sor.models.portfolio_reviews.PortfolioReviewDecisionRow",
+    "storage.sor.models.portfolio_reviews.PortfolioReviewRow",
+    "storage.sor.models.portfolio_reviews.PortfolioScorecardRow",
+    "storage.sor.models.rebalance_runs.UniverseRebalanceRun",
+    "storage.sor.models.reconciliation_snapshots.ReconciliationSnapshot",
+    "storage.sor.models.risk_budget_snapshots.RiskBudgetSnapshotRow",
+    "storage.sor.models.runtime_job_run_steps.RuntimeJobRunSteps",
+    "storage.sor.models.runtime_soak_reports.RuntimeSoakReportRow",
+    "storage.sor.models.shadow_comparison_snapshots.ShadowComparisonSnapshotRow",
+    "storage.sor.models.shadow_divergences.ShadowDivergenceRow",
+    "storage.sor.models.shadow_runs.ShadowRunRow",
+    "storage.sor.models.strategy_health_state.StrategyHealthStateRow",
+    "storage.sor.models.strategy_health_transitions.StrategyHealthTransitionRow",
+    "storage.sor.models.strategy_live_performance_snapshots.StrategyLivePerformanceSnapshot",
+    "storage.sor.models.strategy_live_performance_snapshots.StrategyShadowPerformanceSnapshot",
+    "storage.sor.models.strategy_quality_score_history.StrategyQualityScoreHistory",
+    "storage.sor.models.strategy_sleeves.ShadowSleeveLedgerRow",
+    "storage.sor.models.strategy_sleeves.ShadowSleevePositionRow",
+    "storage.sor.models.strategy_sleeves.ShadowSleeveSnapshotRow",
+    "storage.sor.models.strategy_sleeves.StrategySleeveLedgerRow",
+    "storage.sor.models.strategy_sleeves.StrategySleevePositionRow",
+    "storage.sor.models.strategy_sleeves.StrategySleeveSnapshotRow",
+    "storage.sor.models.universe_rotation_records.UniverseRotationRecord",
+    "storage.sor.models.worker_result_submissions.WorkerResultSubmissionRow",
+)
+UNREVIEWED_MODELS_CEILING = 49
 
 
 def _schema_pair_id(schema_pair: ContractOrmSchemaPair) -> str:
@@ -436,8 +504,71 @@ def test_orm_matches_migrated_database_columns(
     assert_orm_matches_database(schema_pair, migrated_postgres_engine)
 
 
+_MODELS_PREFIX = "storage.sor.models."
+
+
+def _model_path(model: type) -> str:
+    """A model's dotted path as UNMAPPED_NOT_TESTED writes it."""
+    return f"{model.__module__.removeprefix('autonomous_trading_platform.')}.{model.__name__}"
+
+
+def _models_by_table() -> dict[str, set[str]]:
+    by_table: dict[str, set[str]] = {name: set() for name in Base.metadata.tables}
+    for mapper in Base.registry.mappers:
+        by_table[mapper.local_table.name].add(_model_path(mapper.class_))
+    return by_table
+
+
+def _listed_models(entries: tuple[tuple[str, str], ...]) -> set[str]:
+    # An entry may carry a trailing note: "storage.sor.models.x.Y (DEPRECATED)".
+    return {entry.split(" ", 1)[0] for entry, _ in entries if entry.startswith(_MODELS_PREFIX)}
+
+
 def test_unmapped_contracts_or_models_are_documented() -> None:
-    assert UNMAPPED_NOT_TESTED
+    """Every table is paired with a contract, listed with a reason, or counted as unreviewed.
+
+    This used to assert only that UNMAPPED_NOT_TESTED was not empty, so a new table could be
+    added with no drift check and nothing said so.
+    """
+    paired_tables = {pair.orm_model.__table__.name for pair in SCHEMA_PAIRS}
+    documented = _listed_models(UNMAPPED_NOT_TESTED) | set(UNREVIEWED_MODELS)
+
+    undocumented = sorted(
+        f"{table} ({', '.join(sorted(models)) or 'no mapped class'})"
+        for table, models in _models_by_table().items()
+        if table not in paired_tables and not (models & documented)
+    )
+
+    assert not undocumented, (
+        "tables with no contract pair in SCHEMA_PAIRS and no entry in UNMAPPED_NOT_TESTED. "
+        "Pair each with its contract, or list it with the reason there is none:\n"
+        + "\n".join(undocumented)
+    )
+
+
+def test_every_documented_reason_is_written() -> None:
+    for entry, reason in UNMAPPED_NOT_TESTED:
+        assert entry.strip() and reason.strip(), f"empty entry or reason: {(entry, reason)!r}"
+
+
+def test_documented_models_still_exist() -> None:
+    mapped = {path for models in _models_by_table().values() for path in models}
+    stale = sorted((_listed_models(UNMAPPED_NOT_TESTED) | set(UNREVIEWED_MODELS)) - mapped)
+
+    assert not stale, f"listed models that are no longer mapped; remove them: {stale}"
+
+
+def test_unreviewed_models_list_only_shrinks() -> None:
+    paired_models = {_model_path(pair.orm_model) for pair in SCHEMA_PAIRS}
+    reviewed = _listed_models(UNMAPPED_NOT_TESTED)
+
+    assert len(set(UNREVIEWED_MODELS)) == len(UNREVIEWED_MODELS), "duplicate entries"
+    assert not set(UNREVIEWED_MODELS) & paired_models, "paired now: remove from UNREVIEWED_MODELS"
+    assert not set(UNREVIEWED_MODELS) & reviewed, "listed with a reason now: remove it here"
+    assert len(UNREVIEWED_MODELS) <= UNREVIEWED_MODELS_CEILING, (
+        "UNREVIEWED_MODELS grew. A new table is paired with its contract in SCHEMA_PAIRS or "
+        "listed with a reason in UNMAPPED_NOT_TESTED; it is not added to the unreviewed list."
+    )
 
 
 def _schema_drift_database_url() -> str | None:
