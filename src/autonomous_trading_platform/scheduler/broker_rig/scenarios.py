@@ -652,6 +652,28 @@ def open_kill_switch_between_orders(sabotage: Sequence[Sabotage] = ()) -> Scenar
     return stage.result
 
 
+def open_kill_switch_with_an_order_working(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The operator hits the kill switch while an order is still working at the broker.
+    What the platform says about that order must be true (new: it marks its
+    ``broker_orders`` row canceled and reports a cancelled-order count, but sends no
+    cancel; the order fills anyway)."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "open_kill_switch_with_an_order_working"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(delay_seconds=200),)), symbol="SPY"
+        )
+        stage.tick(0)
+        stage.world.kill_switch_on("operator halt with an order working")
+        stage.tick(1)
+        stage.world.kill_switch_off()
+        stage.tick(2)
+        stage.result.notes["cancel_requests"] = sum(
+            1 for request in stage.world.broker.requests if request.method == "DELETE"
+        )
+    return stage.result
+
+
 def open_process_death_after_submit(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The process dies after the broker took an order and before the platform recorded
     it. After the restart the platform must find that order (it has the client order id
@@ -662,6 +684,31 @@ def open_process_death_after_submit(sabotage: Sequence[Sabotage] = ()) -> Scenar
         stage.world.broker.script_order(OrderScript(submit_fault="death_after"), symbol="SPY")
         for index in range(3):
             stage.tick(index)
+    return stage.result
+
+
+def open_equity_read_failure_moves_the_peak(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The ledger has drifted ($121k against a $97k account) and one account read times
+    out. The drawdown guard must not take the ledger's number for the account's (new:
+    it falls back to the ledger for that tick and its peak, which only ratchets up,
+    keeps the $121k)."""
+    config = _config(starting_cash=Decimal("97215"), ledger_cash=Decimal("121007"))
+    name = "open_equity_read_failure_moves_the_peak"
+    options = CheckerOptions(books=False)
+    with _Stage(name, config, sabotage=sabotage, options=options) as stage:
+        stage.tick(0)
+        failing = {"left": 1}
+
+        def fail_account_read(broker: object, request: object) -> None:
+            path = getattr(getattr(request, "url", None), "path", "")
+            if failing["left"] and path == "/v2/account":
+                failing["left"] -= 1
+                raise _read_failure(request)
+
+        stage.world.broker.on_request = fail_account_read
+        stage.tick(1)
+        stage.world.broker.on_request = None
+        stage.tick(2)
     return stage.result
 
 
@@ -818,6 +865,22 @@ SCENARIOS: dict[str, Scenario] = {
             ("order_sent_with_kill_switch_on",),
             open_kill_switch_between_orders,
             open_defect="new",
+        ),
+        Scenario(
+            "open_kill_switch_with_an_order_working",
+            (),
+            "an order the kill switch reports as cancelled is cancelled at the broker",
+            ("order_marked_cancelled_but_not_cancelled_at_broker",),
+            open_kill_switch_with_an_order_working,
+            open_defect="new",
+        ),
+        Scenario(
+            "open_equity_read_failure_moves_the_peak",
+            (),
+            "one failed account read does not hand the drawdown guard the ledger's equity",
+            ("drawdown_peak_above_any_real_equity",),
+            open_equity_read_failure_moves_the_peak,
+            open_defect="new (the fallback Finding 21's fix left in)",
         ),
         Scenario(
             "open_process_death_after_submit",

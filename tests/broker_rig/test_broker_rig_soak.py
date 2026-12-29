@@ -42,8 +42,12 @@ KNOWN_OPEN: dict[str, str] = {
     "broker_order_unknown_to_platform": _CRASH,
     "fill_received_but_not_booked": f"{_BLIND_RETRY}; {_CRASH} (the stray shares are sold, "
     "the ledger cannot book the sale)",
+    "drawdown_peak_above_any_real_equity": "new: one failed account read makes the drawdown "
+    "guard fall back to the (drifted) ledger equity and its peak keeps it",
     "order_sent_after_trading_freeze": _FREEZE,
     "order_sent_with_kill_switch_on": _KILL,
+    "order_marked_cancelled_but_not_cancelled_at_broker": "new: the kill switch marks open "
+    "orders canceled in our table and never asks the broker to cancel them",
     "tick_failed": "by design: a broker read failing inside reconciliation fails the tick "
     f"and asks for a freeze ({_FREEZE})",
 }

@@ -27,11 +27,12 @@ reconciliation) script it with ``ScriptedBroker.script_order``.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import heapq
 import json
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -288,6 +289,7 @@ class ScriptedBroker:
         self._scripts: list[_ScriptRule] = []
         self._next_tick_queue: list[tuple[str, Execution]] = []
         self._queued_for_open: list[str] = []
+        self._calm = 0
         # Called before a request is answered; scenarios use it to flip the kill switch
         # or kill the process at an exact point in the tick.
         self.on_request: Callable[[ScriptedBroker, httpx.Request], None] | None = None
@@ -961,8 +963,21 @@ class ScriptedBroker:
         digest = hashlib.blake2b(text.encode(), digest_size=8).digest()
         return int.from_bytes(digest, "big") / 2**64
 
+    @contextlib.contextmanager
+    def calm(self) -> Iterator[None]:
+        """No seeded faults inside the block (scripted orders still apply).
+
+        For operator procedures: a person running the resync runbook retries a failed
+        read until it works, so the rig does not model the half-run.
+        """
+        self._calm += 1
+        try:
+            yield
+        finally:
+            self._calm -= 1
+
     def _hit(self, probability: float, kind: str, *key: Any) -> bool:
-        if probability <= 0.0:
+        if probability <= 0.0 or self._calm:
             return False
         return self._draw(kind, *key) < probability
 

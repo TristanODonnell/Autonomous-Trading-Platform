@@ -345,6 +345,8 @@ class RigWorld:
         self.broker.advance_to(at)
         run_id = UUID(int=self._id_stream.getrandbits(128), version=4)
         session = self.session()
+        calm = self.broker.calm()
+        calm.__enter__()
         try:
             service = BrokerRuntimeSyncService(
                 session=session, broker_client=self.client, settings=Settings()
@@ -373,6 +375,7 @@ class RigWorld:
                 )
             session.commit()
         finally:
+            calm.__exit__(None, None, None)
             session.close()
         self.operator_log.append((self._tick_index, "resync_ledgers"))
 

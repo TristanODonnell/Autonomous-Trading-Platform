@@ -40,6 +40,7 @@ from autonomous_trading_platform.execution.clients.scripted_broker_client import
     BrokerExecution,
     BrokerOrderRecord,
 )
+from autonomous_trading_platform.storage.sor.models.broker_orders import BrokerOrder
 from autonomous_trading_platform.storage.sor.models.fills import Fill
 from autonomous_trading_platform.storage.sor.models.order_intents import OrderIntents
 from autonomous_trading_platform.storage.sor.models.portfolio_drawdown_governance_state import (
@@ -127,6 +128,7 @@ class _PlatformView:
     applied_value: dict[str, Decimal]
     fill_cash: dict[str, Decimal]
     running_jobs: list[str]
+    broker_order_rows: list[tuple[str, OrderStatus]]
     drawdown_peak: float | None
 
 
@@ -232,6 +234,10 @@ class InvariantChecker:
                 applied_value=dict(applied_value),
                 fill_cash=fill_cash,
                 running_jobs=running,
+                broker_order_rows=[
+                    (str(row.broker_order_id), row.status)
+                    for row in session.scalars(select(BrokerOrder)).all()
+                ],
                 drawdown_peak=float(peak) if peak is not None else None,
             )
             session.expunge_all()
@@ -595,6 +601,18 @@ class InvariantChecker:
                         f"the platform recorded REJECTED, the broker has it {order.status} with "
                         f"{order.filled_quantity} filled",
                     )
+
+        for broker_order_id, status in view.broker_order_rows:
+            order = broker.orders.get(broker_order_id)
+            if order is not None and status == OrderStatus.CANCELED and order.status != "canceled":
+                report(
+                    "nothing_skipped",
+                    "order_marked_cancelled_but_not_cancelled_at_broker",
+                    broker_order_id,
+                    f"{order.symbol} {order.side} {order.quantity}: the platform's broker_orders "
+                    f"row says canceled, the broker has it {order.status} with "
+                    f"{order.filled_quantity} filled; no cancel request was ever sent",
+                )
 
         known = {str(row.broker_order_id) for row in view.tracked if row.broker_order_id}
         rejected_client_ids = {
