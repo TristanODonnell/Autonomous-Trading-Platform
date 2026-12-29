@@ -307,6 +307,7 @@ def test_two_writes_of_the_same_rows_in_other_layouts_store_the_same_checksum(
 
     def stored(version: str) -> str:
         path = dataset_version_root(tmp_path, RAW_BARS_DATASET, version) / "_metadata.json"
-        return json.loads(path.read_text())["checksum"]
+        checksum: str = json.loads(path.read_text())["checksum"]
+        return checksum
 
     assert stored("v_one") == stored("v_two")

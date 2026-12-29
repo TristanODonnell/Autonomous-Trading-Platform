@@ -64,7 +64,8 @@ def _cycle(symbols: list[str], cycle: int) -> pa.Table:
 
 def _metadata(root: Path, version: str = VERSION) -> dict:
     path = dataset_version_root(root, RAW_BARS_DATASET, version) / "_metadata.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+    metadata: dict = json.loads(path.read_text(encoding="utf-8"))
+    return metadata
 
 
 def _stored_checksum(table: pa.Table) -> str:

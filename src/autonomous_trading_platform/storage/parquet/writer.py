@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -42,7 +43,7 @@ def _has_column(table: pa.Table, column_name: str) -> bool:
     return column_name in table.schema.names
 
 
-def bar_partition_dates(timestamps: list[datetime | None]) -> list[date | None]:
+def bar_partition_dates(timestamps: Sequence[datetime | None]) -> list[date | None]:
     """The partition date of each bar timestamp: the date the ``date`` column and the
     ``year=``/``month=`` folders are derived from. It is the exchange date
     (``paths.exchange_date``), not the UTC date."""

@@ -122,12 +122,14 @@ def _closes(session: Session, base_path: Path, symbol: str, version: str = VERSI
         start_date=DAY,
         end_date=DAY,
     )
-    return table.column("close").to_pylist()
+    closes: list[float] = table.column("close").to_pylist()
+    return closes
 
 
 def _metadata(base_path: Path, version: str = VERSION) -> dict:
     path = dataset_version_root(base_path, RAW_BARS_DATASET, version) / "_metadata.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+    metadata: dict = json.loads(path.read_text(encoding="utf-8"))
+    return metadata
 
 
 def _step(session: Session, base_path: Path, monkeypatch: pytest.MonkeyPatch, version: str | None):
