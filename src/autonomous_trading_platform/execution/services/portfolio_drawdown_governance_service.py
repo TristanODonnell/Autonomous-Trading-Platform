@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -113,6 +114,11 @@ class PortfolioDrawdownConfig:
     max_drawdown_pct: drawdown threshold in [0, 1].  A value of 0.15 means the
         circuit breaker fires when the portfolio is more than 15% below its
         all-time peak equity.  Defaults to 0.15 (conservative but not hair-trigger).
+        from_settings() takes the tighter of the operator's ``max_drawdown_limit``
+        and ``portfolio_max_drawdown_pct``.
+
+    threshold_source: the operator setting that supplied max_drawdown_pct, so a
+        breach event says which limit fired.
 
     action: governance response to take when the threshold is breached.
 
@@ -131,6 +137,7 @@ class PortfolioDrawdownConfig:
     action: PortfolioDrawdownAction = PortfolioDrawdownAction.PAUSE_NEW_TRADING
     recovery_mode: PortfolioRecoveryMode = PortfolioRecoveryMode.MANUAL_RESUME_REQUIRED
     auto_kill_switch: bool = False
+    threshold_source: str = "portfolio_max_drawdown_pct"
 
     @classmethod
     def from_settings(cls, settings_row) -> PortfolioDrawdownConfig:
@@ -140,6 +147,16 @@ class PortfolioDrawdownConfig:
         service degrades gracefully if a column has not yet been migrated.
         """
         max_dd = float(getattr(settings_row, "portfolio_max_drawdown_pct", None) or 0.15)
+        threshold_source = "portfolio_max_drawdown_pct"
+
+        # The operator-facing "max drawdown limit" (settings page, replay fixtures) is a
+        # portfolio limit too. Nothing on the trading path read it before [9.8 #5], so a
+        # run traded on through a drawdown the operator had ruled out. The tighter of
+        # the two limits is the threshold; an unset or unusable limit changes nothing.
+        operator_limit = _usable_drawdown_limit(getattr(settings_row, "max_drawdown_limit", None))
+        if operator_limit is not None and operator_limit < max_dd:
+            max_dd = operator_limit
+            threshold_source = "max_drawdown_limit"
 
         action_str = str(
             getattr(settings_row, "portfolio_drawdown_action", None) or "pause_new_trading"
@@ -175,7 +192,21 @@ class PortfolioDrawdownConfig:
             action=action,
             recovery_mode=recovery,
             auto_kill_switch=auto_ks,
+            threshold_source=threshold_source,
         )
+
+
+def _usable_drawdown_limit(raw: Any) -> float | None:
+    """A drawdown limit as a fraction in (0, 1], or None when it is not one."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(value) or value <= 0.0 or value > 1.0:
+        return None
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -402,6 +433,7 @@ class PortfolioDrawdownGovernanceService:
                     "peak_equity": current_peak,
                     "drawdown_pct": round(drawdown_pct, 6),
                     "threshold_pct": config.max_drawdown_pct,
+                    "threshold_source": config.threshold_source,
                     "drawdown_utilization": round(drawdown_utilization, 4),
                     "triggered_action": config.action.value,
                     "kill_switch_activated": kill_switch_activated,
@@ -625,6 +657,7 @@ class PortfolioDrawdownGovernanceService:
                 "peak_equity_usd": peak_equity,
                 "drawdown_pct": round(drawdown_pct, 6),
                 "threshold_pct": config.max_drawdown_pct,
+                "threshold_source": config.threshold_source,
                 "drawdown_utilization": round(drawdown_utilization, 4),
                 "triggered_action": config.action.value,
                 "recovery_mode": config.recovery_mode.value,
