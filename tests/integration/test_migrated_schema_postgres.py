@@ -1,12 +1,18 @@
-"""``market_bars.volume`` holds more than 2,147,483,647 on the migrated Postgres schema.
+"""The migrated Postgres schema: what only a real Postgres can show.
 
-Backlog [5.8 #8], migration ``dd10ee21ff32``. SQLite integers are 64-bit, so only Postgres
-shows the fault: before the migration a bar above the 32-bit limit is refused with
-"integer out of range".
+1. ``market_bars.volume`` holds more than 2,147,483,647 (backlog [5.8 #8], migration
+   ``dd10ee21ff32``). SQLite integers are 64-bit, so only Postgres shows the fault:
+   before the migration a bar above the 32-bit limit is refused with "integer out of
+   range".
+2. ``alembic check`` at head reports nothing (backlog, found 2026-11-19): the models and
+   the migrated schema agree, so ``alembic revision --autogenerate`` writes only what a
+   change actually needs. There were 127 differences; 68 were fixed in the models and
+   59 by migration ``ee21ff32aa43``.
 
 Runs in a scratch database that it creates and drops. It never touches a database that
 holds anything. (The scratch-database helper is local to this file; after the testing-ci
-stream's ``tests/utilities/postgres.py`` is merged it can use that one instead.)
+stream's ``tests/utilities/postgres.py`` is merged it can use that one, and its
+difference ceilings in ``tests/storage/test_migrations_postgres.py`` can go to zero.)
 """
 
 from __future__ import annotations
@@ -71,7 +77,7 @@ def _alembic(*args: str, database_url: str) -> subprocess.CompletedProcess[str]:
 @pytest.fixture(scope="module")
 def scratch() -> Iterator[tuple[str, Engine]]:
     base_url = make_url(_postgres_url())
-    name = f"ratp_volume_bigint_{uuid.uuid4().hex[:12]}"
+    name = f"ratp_migrated_schema_{uuid.uuid4().hex[:12]}"
     admin = create_engine(base_url, isolation_level="AUTOCOMMIT")
     try:
         try:
@@ -173,3 +179,22 @@ def test_volume_above_the_32_bit_limit_is_stored_after_the_migration(
             ).scalar_one()
             == 1_000_000
         )
+
+
+@pytest.mark.integration
+def test_alembic_check_finds_no_difference_between_models_and_migrations(
+    scratch: tuple[str, Engine],
+) -> None:
+    url, engine = scratch
+    engine.dispose()
+    result = _alembic("upgrade", "head", database_url=url)
+    assert result.returncode == 0, result.stderr[-2000:]
+
+    check = _alembic("check", database_url=url)
+
+    assert check.returncode == 0, (
+        "The models and the migrated schema disagree. Either a model changed without its "
+        "migration or a migration without its model; `alembic revision --autogenerate` "
+        "would carry these operations:\n" + (check.stdout + check.stderr)[-6000:]
+    )
+    assert "No new upgrade operations detected" in check.stdout + check.stderr

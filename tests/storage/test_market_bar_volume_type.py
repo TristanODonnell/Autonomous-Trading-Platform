@@ -3,7 +3,7 @@
 A 32-bit integer tops out at 2,147,483,647 shares. A bar above that (a daily bar on a
 heavily traded low-priced name can be) is refused by Postgres with "integer out of
 range", which fails the write of that bar. The Postgres side is covered by
-``tests/integration/test_migrated_schema.py``; this is the fast half.
+``tests/integration/test_migrated_schema_postgres.py``; this is the fast half.
 """
 
 from __future__ import annotations
