@@ -78,6 +78,7 @@ rotation story. Minimum meaningful pool size: ~10 symbols. The current storytell
 | Slippage model parameters | `operator_settings.slippage_model` + `SlippageCalibrationSnapshot` |
 | Sector concentration limits | `RiskLimitConfig` in code (`safety/risk_limit_config.py`) |
 | Kill switch state | `kill_switch_state` DB table (singleton) — do not edit directly |
+| Live runtime arm | `runtime_gate_state` DB table (singleton), written by `atp safety arm-live` / `disarm-live` — do not edit directly. Longest arm: `RUNTIME_GATE_MAX_ARM_HOURS` (env, default 24) |
 
 ---
 

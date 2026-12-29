@@ -46,6 +46,7 @@ from . import risk_budget_snapshots as risk_budget_snapshots
 from . import risk_snapshots as risk_snapshots
 from . import run_manifests as run_manifests
 from . import runtime_control_state as runtime_control_state
+from . import runtime_gate_state as runtime_gate_state
 from . import runtime_job_run_steps as runtime_job_run_steps
 from . import runtime_job_runs as runtime_job_runs
 from . import runtime_soak_reports as runtime_soak_reports
@@ -132,6 +133,7 @@ __all__ = [
     "runtime_job_runs",
     "runtime_job_run_steps",
     "runtime_control_state",
+    "runtime_gate_state",
     "kill_switch_state",
     "portfolio_drawdown_governance_state",
     "reconciliation_snapshots",

@@ -16,7 +16,10 @@ from autonomous_trading_platform.safety.services.order_idempotency_service impor
 )
 from autonomous_trading_platform.safety.services.order_throttle_service import OrderThrottleService
 from autonomous_trading_platform.safety.services.pre_trade_risk_service import PreTradeRiskService
-from autonomous_trading_platform.safety.services.runtime_gate_service import RuntimeGateService
+from autonomous_trading_platform.safety.services.runtime_gate_service import (
+    RuntimeGateService,
+    max_arm_window_from_settings,
+)
 from autonomous_trading_platform.safety.services.runtime_trading_guard_service import (
     RuntimeTradingGuardService,
 )
@@ -26,6 +29,9 @@ from autonomous_trading_platform.storage.sor.repositories.core.kill_switch_state
 )
 from autonomous_trading_platform.storage.sor.repositories.core.runtime_control_state_repository import (
     RuntimeControlStateRepository,
+)
+from autonomous_trading_platform.storage.sor.repositories.core.runtime_gate_state_repository import (
+    RuntimeGateStateRepository,
 )
 
 
@@ -48,7 +54,12 @@ def build_safety_context(
     )
     kill_switch_service.emit_startup_audit_event(audit_repo=audit_log_repository)
 
-    runtime_gate_service = RuntimeGateService()
+    # The arm is made by another process (`atp safety arm-live`), so it is read
+    # from the system of record, never from this process's memory.
+    runtime_gate_service = RuntimeGateService(
+        repository=RuntimeGateStateRepository(session=session),
+        max_arm_window=max_arm_window_from_settings(settings),
+    )
 
     live_trading_gate_service = LiveTradingGateService(
         environment_policy=environment_policy,

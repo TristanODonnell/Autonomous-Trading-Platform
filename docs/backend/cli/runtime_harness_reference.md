@@ -1255,7 +1255,9 @@ atp execution reconcile-open-orders
 | **Freshness** | CURRENT |
 | **Refactor action** | KEEP |
 
-**Purpose:** Arms the live trading gate. Requires `--reason` and `--armed-by`. This is an explicit opt-in to live trading — do not run unless intentionally enabling live execution.
+**Purpose:** Arms the live trading gate. Requires `--reason`, `--armed-by` and `--expires-at`. This is an explicit opt-in to live trading — do not run unless intentionally enabling live execution.
+
+The arm is stored in the `runtime_gate_state` table (one row) and read from it by the process that trades on every check, so it reaches the scheduler and survives a restart. Because it is stored it must end: `--expires-at` is required and may be no later than `RUNTIME_GATE_MAX_ARM_HOURS` (default 24) from now; a stored arm is never honoured past that window. It is one gate of several: the config and build flags, the non-empty `LIVE_ALLOWED_ACCOUNT_IDS` allowlist and the kill switch are checked separately. The command writes a `LIVE_RUNTIME_GATE_ARMED` audit event.
 
 **Properties:**
 - Mutates DB/runtime state: **YES (arms live gate)**
@@ -1268,7 +1270,8 @@ atp execution reconcile-open-orders
 ```bash
 atp safety arm-live \
   --reason "Enabling live trading for scheduled session" \
-  --armed-by "operator-name"
+  --armed-by "operator-name" \
+  --expires-at "2027-03-01T21:00:00Z"
 ```
 
 **Risks/warnings:** **This enables real money trading.** Never run without explicit intent. Always pair with `safety gate-status` to verify state after.
@@ -1285,7 +1288,7 @@ atp safety arm-live \
 | **Freshness** | CURRENT |
 | **Refactor action** | KEEP |
 
-**Purpose:** Disarms the live trading gate. Run this first in any emergency or before any maintenance window.
+**Purpose:** Disarms the live trading gate. Run this first in any emergency or before any maintenance window. The disarm is stored (`runtime_gate_state`), so the process that trades sees it on its next check; it writes a `LIVE_RUNTIME_GATE_DISARMED` audit event.
 
 **Properties:**
 - Mutates DB/runtime state: **YES**
