@@ -22,7 +22,7 @@ LINKS = [
     {
         "title": "Loki by correlation_id",
         "type": "link",
-        "url": '/explore?left={"datasource":"loki","queries":[{"expr":"{} | json | correlation_id=\\"${correlation_id}\\""}]}',
+        "url": '/explore?left={"datasource":"loki","queries":[{"expr":"{service_name=~\\".%2B\\"} | correlation_id=\\"${correlation_id}\\""}]}',
     },
 ]
 
