@@ -13,6 +13,30 @@ Prometheus alert rules are provisioned from `infra/observability/prometheus/aler
 
 Alert rules use existing aggregate metrics only. They do not add `run_id`, `correlation_id`, `order_id`, or `symbol` as Prometheus labels.
 
+## Caught faults (`ratp_incident_events_total`)
+
+Code on the money path that catches a fault and carries on with a fallback calls
+`observability/swallowed_faults.record_swallowed_fault`. It writes one log line (the
+event name, with the exception) and adds one to `ratp_incident_events_total` with the
+labels `component` and `incident_type` (the same event name). The fallback itself does
+not change: a gate that read "closed" still reads "closed".
+
+| `incident_type` | What happened | What the code did |
+|---|---|---|
+| `reconciliation.broker_account_fetch_failed`, `..._open_orders_fetch_failed`, `..._positions_fetch_failed` | The nightly broker reconciliation could not read the broker | The checks that needed it are recorded as FAILED and the report is FAILED |
+| `live_trading_gate.check_errored_gate_closed` | A live gate could not be read (an error, not a refusal) | The gate reads closed |
+| `risk_state_reader.broker_positions_unavailable` | Pre-trade caps could not read live positions | The caps use the ledger view, one tick old |
+| `risk_state_reader.position_without_market_value` | A held position has no market value and no price | The exposure caps count it as $0 |
+| `portfolio_drawdown_governance.broker_equity_unavailable`, `..._unusable` | The drawdown breaker could not read a usable equity from the broker | It measures the ledger's equity |
+| `order_intent.skipped_missing_price` | An order (an exit included) had no price | The order is dropped for this bar |
+| `corporate_actions.price_fetch_failed` | Prices for due corporate actions could not be fetched | The actions are applied without those prices |
+| `stream_service.on_event_error` | A broker stream event could not be applied | The polling reconciliation books it later |
+| `fill_quality.adverse_threshold_unreadable` | A stored adverse-fill threshold is not a number | The 10 bps fallback is used |
+| `strategy_evaluation.symbols_skipped_no_context` | Names in the universe had no bars to evaluate | No signal for them this bar (logged at INFO, not alerted on) |
+
+The rule `RATPSwallowedFaultsSustained` (warning) fires when any type except the last
+keeps occurring for 15 minutes. To read the cause, search the logs for the `incident_type`.
+
 ## Routing (opt-in)
 
 By default the rules route nowhere. `docker-compose.yml` starts no Alertmanager, the

@@ -1,5 +1,5 @@
 """
-[8.8 #3] The 18 alert rules have somewhere to go, once the owner names it.
+[8.8 #3] The alert rules have somewhere to go, once the owner names it.
 
 Found: Prometheus (inside the LGTM container) loads the rules and had no
 ``alerting:`` block, there is no Alertmanager service and Grafana has no
@@ -68,7 +68,7 @@ def test_every_alert_rule_reaches_a_receiver_that_notifies_the_owner() -> None:
     receivers = {receiver["name"]: receiver for receiver in config["receivers"]}
     rules = _rules()
 
-    assert len(rules) == 18
+    assert len(rules) == 19
     for rule in rules:
         receiver = receivers[_receiver_for(config["route"], rule["labels"])]
         notifiers = [key for key in receiver if key.endswith("_configs") and receiver[key]]

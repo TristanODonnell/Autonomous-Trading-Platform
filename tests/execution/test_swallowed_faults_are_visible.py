@@ -368,3 +368,27 @@ def test_an_evaluation_with_every_context_logs_and_counts_nothing(
 
     assert "strategy_evaluation.symbols_skipped_no_context" not in _messages(caplog)
     assert counter.adds == []
+
+
+# ── the counter is watched ───────────────────────────────────────────────────
+
+
+def test_the_swallowed_fault_counter_has_an_alert_rule() -> None:
+    """A counter no rule reads is a log line with extra steps."""
+    from pathlib import Path
+
+    import yaml
+
+    config = yaml.safe_load(
+        Path("infra/observability/prometheus/alerts/ratp-alerts.yaml").read_text(encoding="utf-8")
+    )
+    rules = [rule for group in config["groups"] for rule in group["rules"]]
+    watching = [rule for rule in rules if "ratp_incident_events_total" in rule["expr"]]
+
+    assert [rule["alert"] for rule in watching] == ["RATPSwallowedFaultsSustained"]
+    (rule,) = watching
+    assert rule["labels"]["severity"] == "warning"
+    assert 'deployment_environment!="backtest"' in rule["expr"]
+    # Names with no bars are routine; they are counted for the dashboard, not alerted on.
+    assert 'incident_type!="strategy_evaluation.symbols_skipped_no_context"' in rule["expr"]
+    assert "incident_type" in rule["expr"].split("sum by (")[1].split(")")[0]

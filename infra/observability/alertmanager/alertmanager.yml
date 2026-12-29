@@ -1,4 +1,4 @@
-# Alert routing for the 18 Prometheus rules in ../prometheus/alerts/ratp-alerts.yaml.
+# Alert routing for the Prometheus rules in ../prometheus/alerts/ratp-alerts.yaml.
 #
 # Opt-in: this file is only used by docker-compose.alerting.yml. The Box A deployment
 # (docker-compose.yml) does not start Alertmanager, so without the overlay the rules are
