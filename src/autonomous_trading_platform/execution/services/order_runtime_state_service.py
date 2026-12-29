@@ -31,7 +31,15 @@ class OrderRuntimeStateService:
         strategy_id: str,
         account_id: str,
         now_utc: datetime,
+        booked_filled_qty: Decimal = Decimal("0"),
     ) -> TrackedOrder:
+        """Track an order the broker has accepted.
+
+        ``booked_filled_qty`` is how much of the broker's answer the caller books as a
+        fill in the same unit of work. The tracked quantity is what has been booked,
+        never what the broker's answer says: reconciliation books the difference
+        between the two, so a quantity recorded here without a fill is never booked.
+        """
         row = TrackedOrder(
             order_id=intent.intent_id,
             intent_id=intent.intent_id,
@@ -41,8 +49,10 @@ class OrderRuntimeStateService:
             symbol=intent.symbol,
             broker_order_id=broker_order.broker_order_id,
             current_status=OrderStatus.SUBMITTED,
-            previous_filled_qty=broker_order.filled_qty,
-            previous_avg_fill_price=broker_order.avg_fill_price,
+            previous_filled_qty=booked_filled_qty,
+            previous_avg_fill_price=(
+                broker_order.avg_fill_price if booked_filled_qty > Decimal("0") else None
+            ),
             is_open=True,
             created_at=now_utc,
             updated_at=now_utc,

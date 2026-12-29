@@ -609,6 +609,24 @@ def run_order_submission_job(
                         },
                     )
 
+                    # The broker's answer can already carry a fill: all of the order (the
+                    # simulated broker fills synchronously) or part of it. Whatever it
+                    # carries is booked here, and the tracked order starts from exactly
+                    # what was booked, so reconciliation books the rest and nothing twice.
+                    # (It used to start from the answer's filled quantity while a fill
+                    # was booked only for a FILLED answer: a partly filled answer's
+                    # shares were never booked.)
+                    submit_fill = None
+                    if broker_order.filled_qty > Decimal("0"):
+                        submit_fill = (
+                            execution_context.broker_order_mapper.extract_incremental_fill(
+                                broker_order=broker_order,
+                                previous_filled_qty=Decimal("0"),
+                                previous_avg_fill_price=None,
+                                received_at=now_utc,
+                            ).fill
+                        )
+
                     with SorUnitOfWork(session) as uow:
                         uow.broker_orders.upsert(
                             execution_context.broker_order_mapper.to_orm_row(broker_order)
@@ -621,45 +639,34 @@ def run_order_submission_job(
                             strategy_id=submit_intent.strategy_id,
                             account_id=manifest.broker_account_id,
                             now_utc=now_utc,
+                            booked_filled_qty=(
+                                submit_fill.quantity if submit_fill is not None else Decimal("0")
+                            ),
                         )
-                        # Simulated broker fills synchronously — broker_order arrives
-                        # already FILLED, so the reconciliation job (which only picks up
-                        # PENDING_NEW/SUBMITTED orders) never runs. Persist the fill here.
-                        if broker_order.status == OrderStatus.FILLED:
-                            fill_result = (
-                                execution_context.broker_order_mapper.extract_incremental_fill(
-                                    broker_order=broker_order,
-                                    previous_filled_qty=Decimal("0"),
-                                    previous_avg_fill_price=None,
-                                    received_at=now_utc,
-                                )
+                        if submit_fill is not None:
+                            uow.fills.upsert(
+                                execution_context.broker_order_mapper.to_fill_orm_row(submit_fill)
                             )
-                            if fill_result.fill is not None:
-                                uow.fills.upsert(
-                                    execution_context.broker_order_mapper.to_fill_orm_row(
-                                        fill_result.fill
-                                    )
+                            try:
+                                execution_context.post_fill_accounting_service.apply_fill(
+                                    uow=uow,
+                                    fill=submit_fill,
+                                    now_utc=now_utc,
                                 )
-                                try:
-                                    execution_context.post_fill_accounting_service.apply_fill(
-                                        uow=uow,
-                                        fill=fill_result.fill,
-                                        now_utc=now_utc,
-                                    )
-                                except Exception as _fill_acc_exc:
-                                    logger.warning(
-                                        "post_fill_accounting.failed",
-                                        extra={
-                                            "fill_id": fill_result.fill.fill_id,
-                                            "error": str(_fill_acc_exc),
-                                        },
-                                    )
-                                if portfolio_mode:
-                                    apply_fill_to_sleeve(
-                                        uow=uow,
-                                        fill=fill_result.fill,
-                                        strategy_id=submit_intent.strategy_id,
-                                    )
+                            except Exception as _fill_acc_exc:
+                                logger.warning(
+                                    "post_fill_accounting.failed",
+                                    extra={
+                                        "fill_id": submit_fill.fill_id,
+                                        "error": str(_fill_acc_exc),
+                                    },
+                                )
+                            if portfolio_mode:
+                                apply_fill_to_sleeve(
+                                    uow=uow,
+                                    fill=submit_fill,
+                                    strategy_id=submit_intent.strategy_id,
+                                )
 
                     if policy_result is not None and policy_config.record_fill_quality:
                         try:

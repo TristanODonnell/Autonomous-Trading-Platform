@@ -52,6 +52,7 @@ _OPEN_STATUSES = frozenset({"accepted", "pending_new", "new", "partially_filled"
 # Marks an execution that is released at the start of the next tick (plus its delay)
 # instead of a fixed number of seconds after the order was accepted.
 NEXT_TICK = "next_tick"
+IN_SUBMIT_ANSWER = "in_submit_answer"
 
 
 class SimulatedProcessDeath(BaseException):
@@ -109,7 +110,9 @@ class Execution:
     """One piece of a fill plan.
 
     ``delay_seconds`` counts from the order's acceptance, or from the start of the next
-    tick when ``anchor`` is ``NEXT_TICK``. ``quantity`` is in shares; ``fraction`` (of the
+    tick when ``anchor`` is ``NEXT_TICK``. With ``anchor`` ``IN_SUBMIT_ANSWER`` the piece
+    fills before the broker answers the submit, so the answer itself says
+    ``partially_filled`` (or ``filled``) with a quantity and a price. ``quantity`` is in shares; ``fraction`` (of the
     order) is used when quantity is None. ``price_offset_bps`` moves the price off the
     quote so the pieces of one order fill at different prices, as they do for real.
     """
@@ -647,6 +650,18 @@ class ScriptedBroker:
         for execution in script.executions:
             if execution.anchor == NEXT_TICK:
                 self._next_tick_queue.append((order.order_id, execution))
+                continue
+            if execution.anchor == IN_SUBMIT_ANSWER:
+                self._seq += 1
+                self._apply_event(
+                    _Event(
+                        at=self.now,
+                        seq=self._seq,
+                        kind="execution",
+                        order_id=order.order_id,
+                        execution=execution,
+                    )
+                )
                 continue
             at = self.now + timedelta(seconds=execution.delay_seconds)
             last = max(last, at)

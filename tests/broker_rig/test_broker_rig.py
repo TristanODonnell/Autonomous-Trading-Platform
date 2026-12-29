@@ -628,6 +628,66 @@ def test_a_freeze_survives_a_restart_of_the_process() -> None:
 # ----------------------------------------------------------------------
 
 
+def test_shares_filled_before_the_broker_answered_the_submit_are_booked() -> None:
+    """Replay finding 3. The answer to the submit says ``partially_filled`` 60 of 150:
+    those 60 are booked by the submit step, the other 90 by reconciliation."""
+    scenario = SCENARIOS["submit_answer_already_partly_filled"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.breaks == []
+    assert result.notes["executions_at_broker"] == 2
+
+
+def test_an_order_filled_in_the_submit_answer_is_booked_once() -> None:
+    scenario = SCENARIOS["submit_answer_already_filled"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.breaks == []
+    assert result.notes["executions_at_broker"] == 1
+
+
+def _track_the_answers_quantity_and_book_only_a_full_fill(_world: RigWorld):
+    """Put the old submit step back: the tracked order starts from the filled quantity
+    in the broker's answer, and a fill is booked there only when the answer says
+    FILLED."""
+    from autonomous_trading_platform.contracts.common.enums import OrderStatus
+    from autonomous_trading_platform.execution.mappers.broker_order_mapper import (
+        BrokerOrderMapper,
+        FillExtractionResult,
+    )
+
+    real_record = OrderRuntimeStateService.record_submitted_order
+    real_extract = BrokerOrderMapper.extract_incremental_fill
+
+    def record(self, **kwargs):
+        kwargs["booked_filled_qty"] = kwargs["broker_order"].filled_qty
+        return real_record(self, **kwargs)
+
+    def extract(self, **kwargs):
+        broker_order = kwargs["broker_order"]
+        at_submit = kwargs["previous_filled_qty"] == 0 and broker_order.submitted_to_broker_at
+        if at_submit and broker_order.status == OrderStatus.PARTIALLY_FILLED:
+            return FillExtractionResult(fill=None, new_filled_qty=broker_order.filled_qty)
+        return real_extract(self, **kwargs)
+
+    stack = ExitStack()
+    stack.enter_context(
+        mock.patch.object(OrderRuntimeStateService, "record_submitted_order", record)
+    )
+    stack.enter_context(mock.patch.object(BrokerOrderMapper, "extract_incremental_fill", extract))
+    return stack
+
+
+def test_with_the_old_submit_step_a_partly_filled_answer_is_never_booked() -> None:
+    codes = _red(
+        "submit_answer_already_partly_filled",
+        _track_the_answers_quantity_and_book_only_a_full_fill,
+    )
+    assert codes == {"cash_ledger_differs_from_broker", "position_ledger_differs_from_broker"}
+
+
 def test_a_failed_submit_is_not_tried_again_after_the_kill_switch_goes_on() -> None:
     """Found by the 200-session soak (seed 40), not by a scenario written in advance."""
     scenario = SCENARIOS["kill_switch_during_a_submit_retry"]

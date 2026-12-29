@@ -14,6 +14,7 @@ from autonomous_trading_platform.execution.clients.alpaca_broker_client import (
     BrokerOrderRejectedError,
 )
 from autonomous_trading_platform.execution.clients.scripted_broker_client import (
+    IN_SUBMIT_ANSWER,
     NEXT_TICK,
     BrokerFaultMix,
     Execution,
@@ -110,6 +111,27 @@ def test_a_cancelled_remainder_and_an_expiry_at_the_close() -> None:
     assert client.get_order_by_id(cancelled)["filled_qty"] == "50"
     broker.close_market(T0 + timedelta(hours=6))
     assert client.get_order_by_id(resting)["status"] == "expired"
+
+
+def test_a_piece_can_fill_before_the_broker_answers_the_submit() -> None:
+    broker = _broker()
+    client = ScriptedBrokerClient(broker)
+    broker.script_order(
+        OrderScript(
+            executions=(
+                Execution(fraction=Decimal("0.4"), anchor=IN_SUBMIT_ANSWER),
+                Execution(delay_seconds=30, fraction=Decimal(1)),
+            )
+        )
+    )
+
+    answer = client.submit_order(_order())
+
+    assert answer["status"] == "partially_filled"
+    assert answer["filled_qty"] == "40" and Decimal(answer["filled_avg_price"]) == Decimal("50")
+    assert broker.position_quantities() == {"SPY": Decimal(40)}
+    broker.advance_to(T0 + timedelta(seconds=60))
+    assert client.get_order_by_id(answer["id"])["status"] == "filled"
 
 
 def test_a_5xx_where_the_order_landed_leaves_a_live_order_and_refuses_the_copy() -> None:

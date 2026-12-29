@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from autonomous_trading_platform.execution.clients.scripted_broker_client import (
+    IN_SUBMIT_ANSWER,
     NEXT_TICK,
     BrokerFaultMix,
     Execution,
@@ -579,6 +580,45 @@ def open_partial_fill_prices(sabotage: Sequence[Sabotage] = ()) -> ScenarioResul
     return stage.result
 
 
+def submit_answer_already_partly_filled(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The broker's answer to the submit already says ``partially_filled``: 40% of the
+    order filled before the answer left. Those shares must be booked like any other
+    fill (replay finding 3: the tracked order started from the answer's filled quantity
+    while the submit step booked a fill only when the answer said ``filled``, so the
+    first piece was never booked and the books stayed short of the broker by it)."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "submit_answer_already_partly_filled"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            OrderScript(
+                executions=(
+                    Execution(fraction=Decimal("0.4"), anchor=IN_SUBMIT_ANSWER),
+                    Execution(delay_seconds=90, fraction=Decimal(1), price_offset_bps=Decimal(40)),
+                )
+            ),
+            symbol="SPY",
+        )
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["executions_at_broker"] = len(stage.world.broker.executions)
+    return stage.result
+
+
+def submit_answer_already_filled(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The broker's answer to the submit says ``filled``. The fill is booked once, by
+    the submit step, and reconciliation does not book it again."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "submit_answer_already_filled"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(anchor=IN_SUBMIT_ANSWER),)), symbol="SPY"
+        )
+        for index in range(3):
+            stage.tick(index)
+        stage.result.notes["executions_at_broker"] = len(stage.world.broker.executions)
+    return stage.result
+
+
 def open_two_runs_fill_in_one_tick(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """One tick books late fills of the previous bar's orders and fills of its own.
     The cash ledger must stay one chain (fixed: the tick writes two cash snapshots with
@@ -1094,6 +1134,28 @@ SCENARIOS: dict[str, Scenario] = {
             "a submit that failed is not tried again once the kill switch is on",
             ("order_sent_with_kill_switch_on",),
             kill_switch_during_a_submit_retry,
+        ),
+        Scenario(
+            "submit_answer_already_partly_filled",
+            (),
+            "shares filled before the broker answered the submit are booked",
+            (
+                "fill_received_but_not_booked",
+                "position_ledger_differs_from_broker",
+                "cash_ledger_differs_from_broker",
+            ),
+            submit_answer_already_partly_filled,
+        ),
+        Scenario(
+            "submit_answer_already_filled",
+            (),
+            "an order filled in the broker's answer to the submit is booked once",
+            (
+                "fill_received_but_not_booked",
+                "position_ledger_differs_from_broker",
+                "cash_ledger_differs_from_broker",
+            ),
+            submit_answer_already_filled,
         ),
         Scenario(
             "open_kill_switch_between_orders",
