@@ -272,6 +272,8 @@ def test_auto_swap_moves_both_sides_and_reweights(db_session: Session) -> None:
     assert kinds[ReviewDecisionType.REWEIGHT].applied is True
     assert kinds[ReviewDecisionType.REWEIGHT].reason == "reweighted"
     assert reallocation.calls and reallocation.calls[0]["now"] == T0
+    # Keyed by the review, so a retried review does not re-weight twice ([3.8 #6]).
+    assert reallocation.calls[0]["rebalance_run_id"] == result.review_id
     # Auto-rebalance actor, or the next rebalance treats these overrides as manual.
     assert reallocation.calls[0]["actor"] == "auto_rebalance"
     assert reallocation.calls[0]["trigger_source"] == "portfolio_review"

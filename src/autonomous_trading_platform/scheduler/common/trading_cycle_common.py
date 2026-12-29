@@ -36,7 +36,9 @@ from autonomous_trading_platform.safety.contexts.build_safety_context import (
     build_safety_context,
 )
 from autonomous_trading_platform.safety.environment_policy import EnvironmentSafetyPolicy
-from autonomous_trading_platform.safety.readers.order_activity_reader import StubOrderActivityReader
+from autonomous_trading_platform.safety.readers.order_activity_reader import (
+    PersistedOrderActivityReader,
+)
 from autonomous_trading_platform.safety.readers.risk_state_reader import (
     PositionAwareRiskStateReader,
 )
@@ -499,7 +501,9 @@ def build_trading_cycle_dependencies(
     # Real symbol-level state (positions/exposure) so risk-reducing sells pass and the
     # per-symbol cap reflects actual holdings; aggregate limits keep per-order semantics.
     risk_state_reader = PositionAwareRiskStateReader.from_session(session)
-    order_activity_reader = StubOrderActivityReader()
+    # Earlier orders as the database has them: the idempotency window, the repeat rule
+    # and the frequency caps see what other runs did ([3.8 #1]).
+    order_activity_reader = PersistedOrderActivityReader.from_session(session)
 
     safety_context = build_safety_context(
         settings=settings,

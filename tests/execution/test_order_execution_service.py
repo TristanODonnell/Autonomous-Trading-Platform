@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import random
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
+import autonomous_trading_platform.execution.services.order_execution_service as order_execution_module
 from autonomous_trading_platform.execution.errors import BrokerOrderRejectedError
 from autonomous_trading_platform.execution.services.order_execution_service import (
     OrderExecutionService,
@@ -230,9 +232,9 @@ def test_retry_exhaustion_raises_after_max_attempts() -> None:
         svc.submit(_intent())  # type: ignore[arg-type]
 
     # attempt 1: submit fails (ambiguous) → lookup (not found) → retry
-    # attempt 2: submit fails → max_attempts reached → raise
+    # attempt 2: submit fails → max_attempts reached → last lookup (not found) → raise
     assert client.submit_calls == 2
-    assert client.lookup_calls == 1
+    assert client.lookup_calls == 2
 
 
 def test_retry_exhaustion_records_no_successful_order() -> None:
@@ -244,9 +246,9 @@ def test_retry_exhaustion_records_no_successful_order() -> None:
 
     # attempt 1: fail → lookup (not found) → retry
     # attempt 2: fail → lookup (not found) → retry
-    # attempt 3: fail → max_attempts → raise (no final lookup)
+    # attempt 3: fail → max_attempts → last lookup (not found) → raise
     assert client.submit_calls == 3
-    assert client.lookup_calls == 2
+    assert client.lookup_calls == 3
 
 
 # ---------------------------------------------------------------------------
@@ -325,3 +327,270 @@ def test_broker_refusal_is_raised_on_the_first_attempt_without_retry() -> None:
     assert excinfo.value.status_code == 403
     assert client.submit_calls == 1, "a refusal is final; retrying cannot change it"
     assert client.lookup_calls == 0
+
+
+# ---------------------------------------------------------------------------
+# 5xx from the broker ([3.8 #8]): as ambiguous as a timeout. A 500/502/503/504 says
+# nothing about whether the order was booked before the answer went wrong, so the
+# order is looked up before it is sent again.
+# ---------------------------------------------------------------------------
+
+
+class _ServerErrorClient:
+    """Fails the first ``failures`` submits with ``status_code``; the lookup answers
+    from ``existing``."""
+
+    def __init__(
+        self,
+        status_code: int,
+        *,
+        existing: dict[str, Any] | None,
+        failures: int = 1,
+    ) -> None:
+        self._status_code = status_code
+        self._existing = existing
+        self._failures = failures
+        self.submit_calls = 0
+        self.lookup_calls = 0
+
+    def submit_order(self, _payload: Any) -> dict[str, Any]:
+        self.submit_calls += 1
+        if self.submit_calls <= self._failures:
+            raise _http_error(self._status_code)
+        return dict(_BROKER_ORDER)
+
+    def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
+        self.lookup_calls += 1
+        return dict(self._existing) if self._existing is not None else None
+
+
+@pytest.mark.parametrize("status_code", [500, 502, 503, 504])
+def test_server_error_with_the_order_at_the_broker_is_not_sent_again(status_code: int) -> None:
+    client = _ServerErrorClient(status_code, existing=_BROKER_ORDER)
+    svc = _make_service(client)
+
+    result = svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER
+    assert client.lookup_calls == 1
+    assert client.submit_calls == 1, "the broker already has the order; a retry is a duplicate"
+
+
+def test_server_error_with_no_order_at_the_broker_is_retried() -> None:
+    client = _ServerErrorClient(503, existing=None)
+    svc = _make_service(client)
+
+    result = svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER
+    assert client.lookup_calls == 1, "looked up before the retry"
+    assert client.submit_calls == 2, "a legitimate order must still go out after a 5xx"
+
+
+def test_server_error_whose_lookup_fails_is_not_sent_again() -> None:
+    class _LookupDown(_ServerErrorClient):
+        def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
+            self.lookup_calls += 1
+            raise httpx.ConnectError("lookup connection failed")
+
+    client = _LookupDown(500, existing=None)
+    svc = _make_service(client)
+
+    with pytest.raises(httpx.ConnectError, match="lookup connection failed"):
+        svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert client.submit_calls == 1, "broker state unknown: do not send a second order"
+
+
+def test_rate_limit_is_retried_without_a_lookup() -> None:
+    # 429: the broker turned the request away before looking at it. Nothing was booked,
+    # and a lookup would only spend more of the rate limit.
+    client = _ServerErrorClient(429, existing=None)
+    svc = _make_service(client)
+
+    result = svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER
+    assert client.lookup_calls == 0
+    assert client.submit_calls == 2
+
+
+# ---------------------------------------------------------------------------
+# The last attempt, and a retry the broker refuses as a repeat. Both used to end
+# with the order recorded as failed or rejected while it could be live at the broker.
+# ---------------------------------------------------------------------------
+
+
+class _LandsLateClient:
+    """Every submit times out; the order shows up at the broker from the
+    ``visible_from_lookup``-th lookup on."""
+
+    def __init__(self, *, visible_from_lookup: int) -> None:
+        self._visible_from_lookup = visible_from_lookup
+        self.submit_calls = 0
+        self.lookup_calls = 0
+
+    def submit_order(self, _payload: Any) -> dict[str, Any]:
+        self.submit_calls += 1
+        raise _timeout()
+
+    def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
+        self.lookup_calls += 1
+        if self.lookup_calls >= self._visible_from_lookup:
+            return dict(_BROKER_ORDER)
+        return None
+
+
+def test_last_attempt_that_reached_the_broker_is_returned_not_raised() -> None:
+    client = _LandsLateClient(visible_from_lookup=2)
+    svc = _make_service(client, max_attempts=2)
+
+    result = svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER, "the order is live: it must come back as submitted"
+    assert client.submit_calls == 2
+    assert client.lookup_calls == 2
+
+
+def test_last_attempt_whose_lookup_fails_raises_the_submit_error() -> None:
+    class _LookupDownAtTheEnd(_LandsLateClient):
+        def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
+            self.lookup_calls += 1
+            raise httpx.ConnectError("lookup connection failed")
+
+    client = _LookupDownAtTheEnd(visible_from_lookup=99)
+    svc = _make_service(client, max_attempts=1)
+
+    with pytest.raises(httpx.ReadTimeout):
+        svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert client.submit_calls == 1
+    assert client.lookup_calls == 1
+
+
+def test_a_plain_error_status_on_the_last_attempt_is_not_looked_up() -> None:
+    client = _HttpErrorClient(429)
+    svc = _make_service(client, max_attempts=2)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert client.submit_calls == 2
+    assert client.lookup_calls == 0
+
+
+class _RetryRefusedAsRepeatClient:
+    """First submit times out after the broker booked the order, the lookup that
+    follows does not see it yet, and the retry is refused because the broker already
+    has an order with this client_order_id."""
+
+    def __init__(self, *, order_exists: bool) -> None:
+        self._order_exists = order_exists
+        self.submit_calls = 0
+        self.lookup_calls = 0
+
+    def submit_order(self, _payload: Any) -> dict[str, Any]:
+        self.submit_calls += 1
+        if self.submit_calls == 1:
+            raise _timeout()
+        raise BrokerOrderRejectedError(
+            "Broker rejected order for AAPL: HTTP 422 client_order_id must be unique",
+            status_code=422,
+            body="client_order_id must be unique",
+            symbol="AAPL",
+        )
+
+    def get_order_by_client_order_id(self, _client_order_id: str) -> dict[str, Any] | None:
+        self.lookup_calls += 1
+        if self._order_exists and self.lookup_calls >= 2:
+            return dict(_BROKER_ORDER)
+        return None
+
+
+def test_a_retry_refused_because_the_first_attempt_landed_returns_that_order() -> None:
+    client = _RetryRefusedAsRepeatClient(order_exists=True)
+    svc = _make_service(client)
+
+    result = svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER
+    assert client.submit_calls == 2
+    assert client.lookup_calls == 2
+
+
+def test_a_retry_refused_with_no_order_at_the_broker_stays_a_refusal() -> None:
+    client = _RetryRefusedAsRepeatClient(order_exists=False)
+    svc = _make_service(client)
+
+    with pytest.raises(BrokerOrderRejectedError):
+        svc.submit(_intent())  # type: ignore[arg-type]
+
+    assert client.submit_calls == 2
+    assert client.lookup_calls == 2
+
+
+# ---------------------------------------------------------------------------
+# [3.8 #10] Retry waits are jittered
+# ---------------------------------------------------------------------------
+
+
+class _RateLimitedTwiceClient:
+    """429 on the first two attempts (plain retries, no lookup), then accepted."""
+
+    def __init__(self) -> None:
+        self.submit_calls = 0
+
+    def submit_order(self, _payload: Any) -> dict[str, Any]:
+        self.submit_calls += 1
+        if self.submit_calls <= 2:
+            raise _http_error(429)
+        return _BROKER_ORDER
+
+    def get_order_by_client_order_id(self, _id: str) -> dict[str, Any] | None:
+        raise AssertionError("a rate limit is not an ambiguous failure")
+
+
+def _retry_waits(monkeypatch: pytest.MonkeyPatch, **service_kwargs: Any) -> list[float]:
+    """Submit once against a broker that rate-limits twice; return the two waits."""
+    waits: list[float] = []
+    monkeypatch.setattr(order_execution_module.time, "sleep", waits.append)
+    service = OrderExecutionService(
+        broker_client=_RateLimitedTwiceClient(),
+        adapter=_FixedAdapter(),
+        paper_runtime_order_guard=_PermissiveGuard(),  # type: ignore[arg-type]
+        max_attempts=3,
+        **service_kwargs,
+    )
+    assert service.submit(_intent()) == _BROKER_ORDER
+    return waits
+
+
+def test_retry_waits_are_not_the_same_every_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without jitter every order that hits a rate limit waits exactly 0.5 s and then
+    exactly 1 s, so a batch of them comes back at the same instant."""
+    first_waits = {_retry_waits(monkeypatch, initial_backoff_seconds=0.5)[0] for _ in range(20)}
+
+    assert len(first_waits) > 1
+
+
+def test_retry_waits_stay_within_half_and_one_and_a_half_times_the_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for _ in range(50):
+        first, second = _retry_waits(monkeypatch, initial_backoff_seconds=0.5)
+        assert 0.25 <= first <= 0.75
+        # The backoff itself still doubles; only the wait is jittered.
+        assert 0.5 <= second <= 1.5
+
+
+def test_retry_wait_uses_the_given_random_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits_a = _retry_waits(monkeypatch, initial_backoff_seconds=0.5, random_source=random.Random(7))
+    waits_b = _retry_waits(monkeypatch, initial_backoff_seconds=0.5, random_source=random.Random(7))
+    expected = random.Random(7)
+
+    assert waits_a == waits_b
+    assert waits_a == [0.5 * expected.uniform(0.5, 1.5), 1.0 * expected.uniform(0.5, 1.5)]
+
+
+def test_zero_backoff_still_means_no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _retry_waits(monkeypatch, initial_backoff_seconds=0) == [0, 0]

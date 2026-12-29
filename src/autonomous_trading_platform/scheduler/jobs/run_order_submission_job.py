@@ -45,6 +45,7 @@ from autonomous_trading_platform.observability.metrics import (
 )
 from autonomous_trading_platform.observability.tracing import start_span
 from autonomous_trading_platform.safety.errors import (
+    DuplicateIdempotencyKeyError,
     OrdersPerBarLimitExceededError,
     OrdersPerHourLimitExceededError,
     RepeatedOrderInBarError,
@@ -121,6 +122,7 @@ def run_order_submission_job(
 
             order_intents_created = False
             throttle_rejected_count = 0
+            duplicate_rejected_count = 0
             risk_limit_rejected_count = 0
             broker_rejected_count = 0
             # Portfolio mode: intents come from several strategies, each with its own
@@ -175,12 +177,40 @@ def run_order_submission_job(
 
                 order_status = OrderStatus.NEW
 
-                idempotency_key = (
-                    safety_context.order_idempotency_service.assert_not_duplicate_within_window(
-                        intent,
-                        now_utc,
+                try:
+                    idempotency_key = (
+                        safety_context.order_idempotency_service.assert_not_duplicate_within_window(
+                            intent,
+                            now_utc,
+                        )
                     )
-                )
+                except DuplicateIdempotencyKeyError as duplicate_exc:
+                    # The key is already on record: this order was attempted before.
+                    # Drop the repeat and go on. Nothing is written for it beyond the
+                    # audit row the idempotency service added: the repeat can share its
+                    # intent_id with the first attempt, and booking a rejection here
+                    # would overwrite that order's tracked row (the order would then
+                    # never be reconciled). Not a failed tick either: failing here would
+                    # also lose every other intent of the bar.
+                    duplicate_rejected_count += 1
+                    order_submission_risk_rejection_count.add(
+                        1, {"component": component, "job": job}
+                    )
+                    logger.warning(
+                        "order_submission_job.intent_rejected_as_duplicate",
+                        extra={
+                            "run_id": str(run_id),
+                            "intent_id": str(intent.intent_id),
+                            "symbol": intent.symbol,
+                            "strategy_id": intent.strategy_id,
+                            "side": intent.side.value,
+                            "bar_timestamp": intent.bar_timestamp.isoformat(),
+                            "error": str(duplicate_exc),
+                        },
+                    )
+                    with SorUnitOfWork(session):
+                        pass  # commit the ORDER_IDEMPOTENCY_DUPLICATE_DETECTED audit row
+                    continue
                 intent.idempotency_key = idempotency_key
 
                 with SorUnitOfWork(session) as uow:
@@ -630,7 +660,11 @@ def run_order_submission_job(
             job_span.set_attribute(
                 "ratp.order_submission.broker_rejected_count", broker_rejected_count
             )
+            job_span.set_attribute(
+                "ratp.order_submission.duplicate_rejected_count", duplicate_rejected_count
+            )
             for summary_event, rejected in (
+                ("order_submission_job.intents_rejected_as_duplicate", duplicate_rejected_count),
                 ("order_submission_job.intents_rejected_by_throttle", throttle_rejected_count),
                 (
                     "order_submission_job.intents_rejected_by_risk_limit",

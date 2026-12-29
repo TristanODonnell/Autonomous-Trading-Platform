@@ -74,10 +74,6 @@ class TestOrderIdempotencyServiceCurrentBehavior:
     @pytest.mark.parametrize(
         ("field_name", "changed_order_intent"),
         [
-            (
-                "run_id",
-                make_order_intent(run_id=UUID("00000000-0000-0000-0000-000000000299")),
-            ),
             ("strategy_id", make_order_intent(strategy_id="strategy-beta")),
             (
                 "bar_timestamp",
@@ -88,7 +84,7 @@ class TestOrderIdempotencyServiceCurrentBehavior:
             ("qty", make_order_intent(qty=Decimal("11"))),
         ],
     )
-    def test_build_idempotency_key_is_sensitive_to_all_fields(
+    def test_build_idempotency_key_is_sensitive_to_every_field_of_the_order(
         self,
         service: OrderIdempotencyService,
         field_name: str,
@@ -100,6 +96,18 @@ class TestOrderIdempotencyServiceCurrentBehavior:
         changed_key = service.build_idempotency_key(changed_order_intent)
 
         assert baseline_key != changed_key, f"Key should change when {field_name} changes"
+
+    def test_build_idempotency_key_is_the_same_for_another_run_of_the_same_order(
+        self,
+        service: OrderIdempotencyService,
+    ) -> None:
+        """[3.8 #3] A second run of the same bar builds the same order under a new run
+        id; the deduplication window has to recognise it."""
+        first_run = make_order_intent()
+        second_run = make_order_intent(run_id=UUID("00000000-0000-0000-0000-000000000299"))
+
+        assert first_run.run_id != second_run.run_id
+        assert service.build_idempotency_key(first_run) == service.build_idempotency_key(second_run)
 
     def test_build_idempotency_key_normalizes_symbol_case(
         self,

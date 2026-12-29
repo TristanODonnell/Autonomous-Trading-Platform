@@ -77,8 +77,18 @@ _REBALANCE_ADVISORY_LOCK_KEY = (
     & 0x7FFFFFFFFFFFFFFF
 )
 
+# A run whose history row has one of these statuses is finished: the same
+# rebalance_run_id arriving again is a retry and is not run a second time.
 _TERMINAL_STATUSES = frozenset(
-    {"completed", "noop", "skipped_interval", "skipped_concurrent", "skipped_disabled", "failed"}
+    {
+        "completed",
+        "noop",
+        "skipped_interval",
+        "skipped_concurrent",
+        "skipped_disabled",
+        "skipped_kill_switch",
+        "failed",
+    }
 )
 
 logger = get_logger(__name__)
@@ -254,7 +264,34 @@ class QualityBasedReallocationService:
                 now=now,
             )
 
-        # --- Idempotency guard: detect retries of an already-completed run ---
+        # --- Advisory lock (PostgreSQL): transaction-scoped, auto-releases on commit/rollback ---
+        # Taken before the retry and interval guards, so every guard below reads what
+        # the previous holder committed. With the guards ahead of the lock, a caller
+        # could read "nothing recent", wait out another rebalance, then take the free
+        # lock and rebalance again inside the interval ([3.8 #5]).
+        if not self._try_acquire_advisory_lock(self._session):
+            logger.warning(
+                "REBALANCE_SKIPPED_CONCURRENT",
+                extra={
+                    "rebalance_id": rebalance_id,
+                    "skip_reason": "advisory_lock_unavailable",
+                    "lock_key": _REBALANCE_ADVISORY_LOCK_KEY,
+                    "actor": actor,
+                    "run_id": run_id,
+                },
+            )
+            return self._record_skipped(
+                run_id=run_id,
+                rebalance_id=rebalance_id,
+                actor=actor,
+                trigger_source=trigger_source,
+                settings=settings,
+                skipped_reason="concurrent_lock",
+                status="skipped_concurrent",
+                now=now,
+            )
+
+        # --- Idempotency guard (inside the lock): retries of an already-completed run ---
         if rebalance_run_id is not None:
             existing = self._rebalance_history_repo.get_by_rebalance_id(rebalance_run_id)
             if existing is not None and existing.status in _TERMINAL_STATUSES:
@@ -267,7 +304,7 @@ class QualityBasedReallocationService:
                     now=now,
                 )
 
-        # --- Interval guard ---
+        # --- Interval guard (inside the lock) ---
         _raw_interval = getattr(settings, "min_rebalance_interval_hours", None)
         interval_hours = (
             float(_raw_interval) if _raw_interval is not None else _DEFAULT_INTERVAL_HOURS
@@ -301,53 +338,13 @@ class QualityBasedReallocationService:
                         now=now,
                     )
 
-        # --- Advisory lock (PostgreSQL): transaction-scoped, auto-releases on commit/rollback ---
-        if not self._try_acquire_advisory_lock(self._session):
-            logger.warning(
-                "REBALANCE_SKIPPED_CONCURRENT",
-                extra={
-                    "rebalance_id": rebalance_id,
-                    "skip_reason": "advisory_lock_unavailable",
-                    "lock_key": _REBALANCE_ADVISORY_LOCK_KEY,
-                    "actor": actor,
-                    "run_id": run_id,
-                },
-            )
-            return self._record_skipped(
-                run_id=run_id,
-                rebalance_id=rebalance_id,
-                actor=actor,
-                trigger_source=trigger_source,
-                settings=settings,
-                skipped_reason="concurrent_lock",
-                status="skipped_concurrent",
-                now=now,
-            )
-
-        # --- Row-based concurrent guard (defense-in-depth; primary guard for SQLite) ---
-        active_lock = self._rebalance_history_repo.get_active_lock(now=now)
-        if active_lock is not None:
-            logger.warning(
-                "REBALANCE_SKIPPED_CONCURRENT",
-                extra={
-                    "rebalance_id": rebalance_id,
-                    "skip_reason": "active_running_row",
-                    "lock_held_by": active_lock.rebalance_id,
-                    "lock_started_at": active_lock.started_at.isoformat(),
-                    "actor": actor,
-                    "run_id": run_id,
-                },
-            )
-            return self._record_skipped(
-                run_id=run_id,
-                rebalance_id=rebalance_id,
-                actor=actor,
-                trigger_source=trigger_source,
-                settings=settings,
-                skipped_reason="concurrent_lock",
-                status="skipped_concurrent",
-                now=now,
-            )
+        # The advisory lock above is the only concurrency guard. The "running" row
+        # written next is a record, not a lock: it lives in this transaction and is
+        # committed only with its final status, so under READ COMMITTED no other
+        # session can read status="running" while this rebalance is in flight. A guard
+        # that looked for such a row used to sit here; it could never see a concurrent
+        # rebalance, and a leftover row would have blocked every rebalance for four
+        # hours ([3.8 #4]).
 
         # --- Lock acquired: log and persist the running row ---
         logger.info(
@@ -374,6 +371,12 @@ class QualityBasedReallocationService:
 
         wall_start = perf_counter()
 
+        # Nothing below may commit or roll back until the single commit at the end of
+        # this block: either would release the advisory lock and let a second
+        # rebalance start while this one is still writing overrides. Everything here
+        # only flushes. Held in place by tests/application/services/
+        # test_rebalance_concurrency.py (one commit after the lock) and, on Postgres,
+        # tests/integration/test_rebalance_lock_postgres.py (lock held at every step).
         try:
             inputs = self._load_strategy_inputs(
                 settings=settings, now=now, rebalance_id=rebalance_id
@@ -551,17 +554,30 @@ class QualityBasedReallocationService:
             settings=settings,
             skipped_reason=skipped_reason,
         )
-        history_row = AllocationRebalanceHistory(
-            rebalance_id=rebalance_id,
-            run_id=run_id,
-            actor=actor,
-            trigger_source=trigger_source,
-            status=status,
-            skipped_reason=skipped_reason,
-            started_at=now,
-            completed_at=now,
-        )
-        self._rebalance_history_repo.insert(history_row)
+        # A caller-supplied id can come round again (a retried run that meets the same
+        # switch, or the same busy lock). Its first row stands; the skip is audited
+        # again but a second row under the same id is not written.
+        if self._rebalance_history_repo.get_by_rebalance_id(rebalance_id) is None:
+            history_row = AllocationRebalanceHistory(
+                rebalance_id=rebalance_id,
+                run_id=run_id,
+                actor=actor,
+                trigger_source=trigger_source,
+                status=status,
+                skipped_reason=skipped_reason,
+                started_at=now,
+                completed_at=now,
+            )
+            self._rebalance_history_repo.insert(history_row)
+        else:
+            logger.info(
+                "REBALANCE_SKIP_REPEATED_FOR_RUN",
+                extra={
+                    "rebalance_id": rebalance_id,
+                    "run_id": run_id,
+                    "skip_reason": skipped_reason,
+                },
+            )
         self._audit(result=result, actor=actor, occurred_at=now)
         self._session.flush()
         self._session.commit()
@@ -681,8 +697,10 @@ class QualityBasedReallocationService:
     def _try_acquire_advisory_lock(session: Session) -> bool:
         """Attempt a PostgreSQL transaction-scoped advisory lock.
 
-        Returns True when acquired or when running against a non-PostgreSQL backend
-        (advisory locks are not available in SQLite; the row-based guard handles that path).
+        Returns True when acquired, and always on a non-PostgreSQL backend: SQLite has
+        no advisory locks and is only used by tests, which run one rebalance at a time.
+        The lock is released by the first commit or rollback on the session, so nothing
+        may commit between this call and the rebalance's final commit.
         """
         try:
             dialect = session.bind.dialect.name  # type: ignore[union-attr]

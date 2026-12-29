@@ -69,6 +69,9 @@ def build_safety_context(
     order_throttle_service = OrderThrottleService(
         settings=settings,
         order_activity_reader=order_activity_reader,
+        # Account positions, so an order that only reduces one is never held back by
+        # the hourly cap (see OrderThrottleService).
+        position_reader=risk_state_reader,
     )
     portfolio_risk_state_reader = PortfolioRiskStateReader.from_session(session)
     sector_exposure_reader = (

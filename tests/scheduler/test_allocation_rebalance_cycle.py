@@ -10,6 +10,9 @@ from autonomous_trading_platform.contracts.common.enums import RunType
 from autonomous_trading_platform.scheduler.cycles.run_allocation_rebalance_cycle import (
     run_allocation_rebalance_cycle,
 )
+from autonomous_trading_platform.storage.sor.models.allocation_rebalance_history import (
+    AllocationRebalanceHistory,
+)
 from autonomous_trading_platform.storage.sor.models.run_manifests import RunManifestRow
 from autonomous_trading_platform.storage.sor.models.runtime_job_runs import RuntimeJobRuns
 from autonomous_trading_platform.storage.sor.repositories.core.operator_settings_repository import (
@@ -88,6 +91,11 @@ def test_allocation_rebalance_cycle_runs_when_flag_true(
         "STRATEGY_ALLOCATION_REBALANCED"
     )
     assert telemetry_events == ["started", "completed"]
+    # The cycle hands its run id to the rebalance ([3.8 #6]): the history row carries
+    # it, so a second call for the same run is recognised as a retry.
+    history = db_session.query(AllocationRebalanceHistory).one()
+    assert history.rebalance_id == job.correlation_id
+    assert history.status == "completed"
 
 
 def test_portfolio_governance_fail_open_rolls_back_session(monkeypatch) -> None:

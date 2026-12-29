@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 from sqlalchemy.orm import Session
 
@@ -323,23 +324,11 @@ def test_concurrent_rebalance_execution_blocked(db_session: Session) -> None:
     _seed_strategy(db_session, "s1")
     _enable_rebalance(db_session)
 
-    now = datetime.now(UTC)
-
-    # Simulate a concurrent "running" lock row (committed by another process)
-    lock_row = AllocationRebalanceHistory(
-        rebalance_id="concurrent_lock_row",
-        run_id=None,
-        actor="scheduler",
-        trigger_source=None,
-        status="running",
-        skipped_reason=None,
-        started_at=now - timedelta(minutes=2),
-        completed_at=None,
-    )
-    db_session.add(lock_row)
-    db_session.flush()
-
-    result = QualityBasedReallocationService(session=db_session).rebalance(actor="test")
+    # Another process holds the rebalance lock.
+    with patch.object(
+        QualityBasedReallocationService, "_try_acquire_advisory_lock", return_value=False
+    ):
+        result = QualityBasedReallocationService(session=db_session).rebalance(actor="test")
 
     assert result.skipped_reason == "concurrent_lock"
     assert result.allocation_changes_count == 0
@@ -349,6 +338,32 @@ def test_concurrent_rebalance_execution_blocked(db_session: Session) -> None:
         db_session.query(AllocationRebalanceHistory).filter_by(status="skipped_concurrent").all()
     )
     assert len(skipped) == 1
+
+
+def test_leftover_running_row_does_not_block_rebalance(db_session: Session) -> None:
+    """A "running" history row is a record, not a lock ([3.8 #4]): a rebalance in flight
+    never shows one to another session, so a visible one is a leftover."""
+    _seed_policy(db_session)
+    _seed_strategy(db_session, "s1")
+    _enable_rebalance(db_session)
+
+    db_session.add(
+        AllocationRebalanceHistory(
+            rebalance_id="leftover_running_row",
+            run_id=None,
+            actor="scheduler",
+            trigger_source=None,
+            status="running",
+            skipped_reason=None,
+            started_at=datetime.now(UTC) - timedelta(minutes=2),
+            completed_at=None,
+        )
+    )
+    db_session.flush()
+
+    result = QualityBasedReallocationService(session=db_session).rebalance(actor="test")
+
+    assert result.skipped_reason != "concurrent_lock"
 
 
 def test_stale_lock_does_not_block_rebalance(db_session: Session) -> None:
@@ -520,22 +535,11 @@ def test_audit_event_emitted_for_concurrent_lock_skip(db_session: Session) -> No
     _seed_policy(db_session)
     _seed_strategy(db_session, "s1")
     _enable_rebalance(db_session)
-    now = datetime.now(UTC)
-    db_session.add(
-        AllocationRebalanceHistory(
-            rebalance_id="lock_row",
-            run_id=None,
-            actor="scheduler",
-            trigger_source=None,
-            status="running",
-            skipped_reason=None,
-            started_at=now - timedelta(minutes=3),
-            completed_at=None,
-        )
-    )
-    db_session.flush()
 
-    QualityBasedReallocationService(session=db_session).rebalance(actor="test")
+    with patch.object(
+        QualityBasedReallocationService, "_try_acquire_advisory_lock", return_value=False
+    ):
+        QualityBasedReallocationService(session=db_session).rebalance(actor="test")
 
     events = (
         db_session.query(AuditLogRow)
@@ -634,7 +638,7 @@ def test_rebalance_lock_released_on_failure(db_session: Session) -> None:
     )
     db_session.flush()
 
-    # Also confirm that a committed running row > 4h old is treated as stale
+    # A leftover running row does not block either (the row is not a lock)
     db_session.add(
         AllocationRebalanceHistory(
             rebalance_id="stale_running",

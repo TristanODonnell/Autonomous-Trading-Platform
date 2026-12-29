@@ -104,12 +104,18 @@ class AlpacaBrokerClient:
         """
         Fetch an order by client_order_id. Returns None if not found (404).
         Used for idempotency verification before retrying ambiguous submissions.
+
+        Route: ``GET /v2/orders:by_client_order_id?client_order_id=...``, the one the
+        official alpaca-py SDK sends. ``/v2/orders/{id}`` takes the broker's own order
+        id: a client order id put there is an unknown order, so every lookup came back
+        404 and was read as "the order did not land" ([3.8 #2]).
+        Any answer other than 200 or 404 raises: it leaves the question open.
         """
         response = self._raw_request(
             "GET",
-            f"/v2/orders/{client_order_id}",
+            "/v2/orders:by_client_order_id",
             endpoint_tag="orders.get_by_client_order_id",
-            params={"by": "client_order_id"},
+            params={"client_order_id": client_order_id},
         )
         if response.status_code == 404:
             return None

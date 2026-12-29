@@ -311,6 +311,8 @@ def _shadow_trade(
 
     # Throttle, per strategy. Real submission skips a rejected intent and goes on; the
     # shadow stops at the first rejection, which for the per-bar limit comes to the same.
+    # The stub reader is deliberate: shadow intents go to no broker and are not recorded
+    # as order intents, and the real account's orders must not use up a shadow's caps.
     throttle = OrderThrottleService(deps.settings, StubOrderActivityReader())
     allowed: list[OrderIntent] = []
     for index, intent in enumerate(generated):
