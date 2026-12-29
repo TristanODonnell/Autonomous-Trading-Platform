@@ -3,12 +3,14 @@ and each must-have finding turns the rig red when its bug is put back."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 import autonomous_trading_platform.scheduler.cycles.run_trading_cycle as trading_cycle
 import autonomous_trading_platform.scheduler.jobs.portfolio_evaluation as portfolio_evaluation
+from autonomous_trading_platform.execution.clients.alpaca_broker_client import AlpacaBrokerClient
 from autonomous_trading_platform.execution.services.broker_runtime_sync_service import (
     BrokerRuntimeSyncService,
 )
@@ -27,6 +29,11 @@ from autonomous_trading_platform.scheduler.broker_rig.scenarios import (
     finding_18_stale_drawdown_peak,
     finding_24_resync_covers_sleeves,
 )
+from autonomous_trading_platform.scheduler.broker_rig.world import (
+    RigNetworkError,
+    RigWorld,
+    WorldConfig,
+)
 
 FIXED = sorted(name for name, scenario in SCENARIOS.items() if scenario.open_defect is None)
 OPEN = sorted(name for name, scenario in SCENARIOS.items() if scenario.open_defect is not None)
@@ -44,6 +51,24 @@ def test_a_broker_that_behaves_leaves_the_books_equal_and_nothing_to_report() ->
     assert report.orders > 0, "the sessions must actually trade"
     assert report.breaks == [], report.format()
     assert max(world.max_cash_gap for world in report.worlds) == 0
+
+
+def test_a_rig_world_cannot_reach_a_network() -> None:
+    """Belt and braces for "never call the real broker": a real Alpaca client built
+    while a world is open cannot send anything."""
+    settings = SimpleNamespace(
+        alpaca_base_url="https://paper-api.alpaca.markets",
+        broker_api_key="ci-paper-key",
+        broker_api_secret="ci-paper-secret",
+    )
+    with RigWorld(WorldConfig(seed=1)) as world:
+        real_client = AlpacaBrokerClient(settings)
+        try:
+            with pytest.raises(RigNetworkError, match=r"paper-api\.alpaca\.markets"):
+                real_client.get_account()
+        finally:
+            real_client.close()
+        assert world.client.get_account()["cash"] == "100000.00"  # the scripted one works
 
 
 def test_a_seed_replays_exactly() -> None:

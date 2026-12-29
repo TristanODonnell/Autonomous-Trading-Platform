@@ -34,6 +34,7 @@ from typing import Any
 from unittest import mock
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+import httpx
 from sqlalchemy import JSON, String, Text, create_engine
 from sqlalchemy.dialects import sqlite as _sqlite
 from sqlalchemy.engine import Engine
@@ -95,6 +96,10 @@ DEFAULT_ENVIRONMENT: dict[str, str] = {
 }
 
 SignalPlan = Callable[[str, datetime], Sequence[tuple[str, str]]]
+
+
+class RigNetworkError(RuntimeError):
+    """Something inside a rig run tried to open a real HTTP connection."""
 
 
 @dataclass(frozen=True)
@@ -425,8 +430,19 @@ class RigWorld:
             with contextlib.redirect_stdout(io.StringIO()):  # it prints; the rig records
                 real_freeze(service, reason=reason, source=source)
 
+        def no_network(_transport: Any, request: Any) -> Any:
+            raise RigNetworkError(
+                f"a rig run tried to reach {request.url.host}: the broker rig never talks "
+                "to a network (some code built its own HTTP client instead of using the "
+                "scripted broker)"
+            )
+
         symbols = list(self.config.symbols)
         patches = [
+            # A fence, not a seam: every real httpx transport is shut while a world is
+            # open, so a client the rig did not hand out fails loudly instead of calling
+            # the broker. The scripted broker's MockTransport is a different class.
+            mock.patch.object(httpx.HTTPTransport, "handle_request", no_network),
             mock.patch.object(
                 evaluation_module.StrategyEvaluationService, "evaluate", scripted_evaluate
             ),
