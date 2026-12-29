@@ -40,7 +40,8 @@ def configured_postgres_url() -> str | None:
     return None
 
 
-def _unavailable(reason: str) -> None:
+def postgres_unavailable(reason: str) -> None:
+    """Skip on a developer's machine, fail in CI."""
     if os.environ.get("CI"):
         pytest.fail(f"Postgres is required in CI: {reason}", pytrace=False)
     pytest.skip(reason)
@@ -50,7 +51,7 @@ def require_postgres_url() -> str:
     """The Postgres URL for integration tests; skips (fails in CI) when there is none."""
     url = configured_postgres_url()
     if url is None:
-        _unavailable(
+        postgres_unavailable(
             f"set {TEST_POSTGRES_URL_ENV_VAR} or a PostgreSQL DATABASE_URL to run this test"
         )
         raise AssertionError("unreachable")
@@ -59,7 +60,9 @@ def require_postgres_url() -> str:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
     except OperationalError as exc:
-        _unavailable(f"Postgres at {make_url(url).render_as_string(hide_password=True)}: {exc}")
+        postgres_unavailable(
+            f"Postgres at {make_url(url).render_as_string(hide_password=True)}: {exc}"
+        )
         raise AssertionError("unreachable") from exc
     finally:
         engine.dispose()

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import Engine
 
 from autonomous_trading_platform.contracts.accounting.cash_snapshot import (
@@ -151,11 +151,13 @@ from autonomous_trading_platform.storage.sor.models.universe_versions import (
 from autonomous_trading_platform.storage.sor.models.universe_versions import (
     UniverseVersion as UniverseVersionOrm,
 )
+from tests.utilities.postgres import TEST_POSTGRES_URL_ENV_VAR, postgres_unavailable
 
 from .schema_drift_helpers import (
     ContractOrmSchemaPair,
     assert_contract_matches_orm,
     assert_orm_matches_database,
+    assert_table_matches_database,
 )
 
 SCHEMA_PAIRS: tuple[ContractOrmSchemaPair, ...] = (
@@ -474,18 +476,22 @@ def migrated_postgres_engine() -> Iterator[Engine]:
     database_url = _schema_drift_database_url()
 
     if database_url is None:
-        pytest.skip(
-            "Set STORAGE_SCHEMA_DRIFT_DATABASE_URL or a PostgreSQL DATABASE_URL "
-            "to run migrated database schema drift checks."
+        postgres_unavailable(
+            "Set STORAGE_SCHEMA_DRIFT_DATABASE_URL, TEST_POSTGRES_URL or a PostgreSQL "
+            "DATABASE_URL to run migrated database schema drift checks."
         )
-        raise AssertionError("unreachable after pytest.skip")
-
-    os.environ["DATABASE_URL"] = database_url
+        raise AssertionError("unreachable")
 
     alembic_config = Config(str(_repo_root() / "infra" / "db" / "alembic.ini"))
     alembic_config.set_main_option("sqlalchemy.url", database_url)
 
-    command.upgrade(alembic_config, "head")
+    # infra/db/alembic/env.py lets DATABASE_URL override the ini option, so the variable has
+    # to name this database while the migration runs. It is set for exactly that long and
+    # then put back: this fixture is session-scoped, and a value left behind redirected every
+    # later test that reads DATABASE_URL to this Postgres.
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("DATABASE_URL", database_url)
+        command.upgrade(alembic_config, "head")
 
     engine = create_engine(database_url)
 
@@ -495,6 +501,20 @@ def migrated_postgres_engine() -> Iterator[Engine]:
         engine.dispose()
 
 
+# Read at import, before any fixture runs: what DATABASE_URL was when the session started.
+_DATABASE_URL_AT_IMPORT = os.environ.get("DATABASE_URL")
+
+
+@pytest.mark.integration
+def test_migrated_engine_fixture_leaves_database_url_alone(
+    migrated_postgres_engine: Engine,
+) -> None:
+    # The fixture is session-scoped. When it wrote os.environ["DATABASE_URL"] directly, every
+    # test that ran after it and read DATABASE_URL (get_engine(), Settings()) was pointed at
+    # this Postgres for the rest of the session instead of the SQLite default.
+    assert os.environ.get("DATABASE_URL") == _DATABASE_URL_AT_IMPORT
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("schema_pair", SCHEMA_PAIRS, ids=_schema_pair_id)
 def test_orm_matches_migrated_database_columns(
@@ -502,6 +522,30 @@ def test_orm_matches_migrated_database_columns(
     migrated_postgres_engine: Engine,
 ) -> None:
     assert_orm_matches_database(schema_pair, migrated_postgres_engine)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("table_name", sorted(Base.metadata.tables))
+def test_every_orm_table_matches_migrated_database(
+    table_name: str,
+    migrated_postgres_engine: Engine,
+) -> None:
+    """Column names and nullability of every table, not only the tables with a contract pair.
+
+    The pair-based check above covers 27 of the tables. This covers all of them, so the
+    tables still waiting for a contract review (UNREVIEWED_MODELS) are at least held to the
+    migrations.
+    """
+    assert_table_matches_database(Base.metadata.tables[table_name], migrated_postgres_engine)
+
+
+@pytest.mark.integration
+def test_migrated_database_has_no_table_the_models_do_not_declare(
+    migrated_postgres_engine: Engine,
+) -> None:
+    database_tables = set(inspect(migrated_postgres_engine).get_table_names())
+
+    assert database_tables - {"alembic_version"} == set(Base.metadata.tables)
 
 
 _MODELS_PREFIX = "storage.sor.models."
@@ -572,8 +616,10 @@ def test_unreviewed_models_list_only_shrinks() -> None:
 
 
 def _schema_drift_database_url() -> str | None:
-    database_url = os.environ.get("STORAGE_SCHEMA_DRIFT_DATABASE_URL") or os.environ.get(
-        "DATABASE_URL"
+    database_url = (
+        os.environ.get("STORAGE_SCHEMA_DRIFT_DATABASE_URL")
+        or os.environ.get(TEST_POSTGRES_URL_ENV_VAR)
+        or os.environ.get("DATABASE_URL")
     )
     if database_url is None:
         return None
