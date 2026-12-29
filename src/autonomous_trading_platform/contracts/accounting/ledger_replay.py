@@ -92,6 +92,9 @@ class DifferenceCause(enum.StrEnum):
     PENDING_FILL = "pending_fill"
     # --- hand repair ---------------------------------------------------------
     OPERATOR_TRADE = "operator_trade"
+    # Not a difference against the broker: a recorded rewrite of the books (a resync
+    # command, the nightly sleeve resync, an adoption) moved them with no fill.
+    BOOKS_REWRITTEN = "books_rewritten"
     # --- unexplained ---------------------------------------------------------
     # The broker filled an order; a tick that reconciled afterwards did not apply it.
     MISSED_FILL = "missed_fill"
@@ -136,6 +139,7 @@ class DifferenceCause(enum.StrEnum):
 VERDICT_BY_CAUSE: dict[DifferenceCause, DifferenceVerdict] = {
     DifferenceCause.PENDING_FILL: DifferenceVerdict.EXPLAINED,
     DifferenceCause.OPERATOR_TRADE: DifferenceVerdict.HAND_REPAIR,
+    DifferenceCause.BOOKS_REWRITTEN: DifferenceVerdict.HAND_REPAIR,
 }
 
 
@@ -260,6 +264,8 @@ class LedgerReplayReport(BaseModel):
     checkpoints: tuple[BrokerCheckpoint, ...]
     # Count of rows (ticks and rewrites) by cause, unexplained causes only.
     unexplained_by_cause: dict[str, int] = Field(default_factory=dict)
+    # Recorded sleeve ledger entries the sleeve ledger code refuses to apply.
+    sleeve_entries_refused: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
     inputs: dict[str, Any] = Field(default_factory=dict)
 
@@ -272,8 +278,13 @@ class LedgerReplayReport(BaseModel):
         return tuple(row for row in self.rows if row.verdict is DifferenceVerdict.UNEXPLAINED)
 
     @property
+    def checkpoint_gaps(self) -> tuple[BrokerCheckpoint, ...]:
+        return tuple(c for c in self.checkpoints if c.gap != 0)
+
+    @property
     def passed(self) -> bool:
-        return not self.unexplained_rows
+        """Zero unexplained differences, and the broker's book itself adds up."""
+        return not (self.unexplained_rows or self.checkpoint_gaps or self.sleeve_entries_refused)
 
 
 # ---------------------------------------------------------------------------
