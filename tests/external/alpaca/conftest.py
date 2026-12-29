@@ -9,6 +9,10 @@ from autonomous_trading_platform.config.broker_config_validator import ALPACA_PA
 from autonomous_trading_platform.config.enums import TradingEnvironment
 from autonomous_trading_platform.config.settings import Settings
 from autonomous_trading_platform.execution.clients.alpaca_broker_client import AlpacaBrokerClient
+from tests.utilities.network_guard import (
+    DUMMY_PAPER_BROKER_API_KEY,
+    DUMMY_PAPER_BROKER_API_SECRET,
+)
 
 REQUIRED_EXTERNAL_ENV_VARS = (
     "ALPACA_EXTERNAL_SMOKE_ENABLED",
@@ -17,8 +21,16 @@ REQUIRED_EXTERNAL_ENV_VARS = (
 )
 
 
+# tests/conftest.py gives the suite dummy broker credentials; they are not credentials.
+_PLACEHOLDER_VALUES = frozenset({DUMMY_PAPER_BROKER_API_KEY, DUMMY_PAPER_BROKER_API_SECRET})
+
+
 def _missing_external_env_vars() -> list[str]:
-    return [name for name in REQUIRED_EXTERNAL_ENV_VARS if not os.getenv(name)]
+    return [
+        name
+        for name in REQUIRED_EXTERNAL_ENV_VARS
+        if not os.getenv(name) or os.getenv(name) in _PLACEHOLDER_VALUES
+    ]
 
 
 @pytest.fixture(scope="session")
