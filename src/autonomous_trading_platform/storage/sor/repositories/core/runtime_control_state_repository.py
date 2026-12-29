@@ -6,7 +6,10 @@ from sqlalchemy import select
 from autonomous_trading_platform.storage.sor.models.runtime_control_state import (
     RuntimeControlState,
 )
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 GLOBAL_CONTROL_ID = "global"
 
@@ -52,8 +55,7 @@ class RuntimeControlStateRepository(BaseRepository):
             self.session.flush()
             return row
 
-        for column in RuntimeControlState.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         self.session.flush()
         return existing

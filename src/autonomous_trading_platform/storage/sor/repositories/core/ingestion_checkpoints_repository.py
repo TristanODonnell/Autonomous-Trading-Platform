@@ -8,7 +8,10 @@ from autonomous_trading_platform.contracts.common.types import UTCDateTime
 from autonomous_trading_platform.storage.sor.models.ingestion_checkpoint import (
     IngestionCheckpoint,
 )
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class IngestionCheckpointsRepository(BaseRepository):
@@ -29,8 +32,7 @@ class IngestionCheckpointsRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in IngestionCheckpoint.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

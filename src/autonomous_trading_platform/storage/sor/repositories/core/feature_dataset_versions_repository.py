@@ -9,7 +9,10 @@ from autonomous_trading_platform.contracts.runtime.feature_dataset_version impor
 from autonomous_trading_platform.storage.sor.models.feature_dataset_versions import (
     FeatureDatasetVersions,
 )
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class FeatureDatasetVersionsRepository(BaseRepository):
@@ -38,8 +41,7 @@ class FeatureDatasetVersionsRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in FeatureDatasetVersions.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

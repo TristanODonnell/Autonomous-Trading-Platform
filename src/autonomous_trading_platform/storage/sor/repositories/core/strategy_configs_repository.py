@@ -6,7 +6,10 @@ from sqlalchemy import select
 
 from autonomous_trading_platform.contracts.runtime.strategy_config import StrategyConfig
 from autonomous_trading_platform.storage.sor.models.strategy_configs import StrategyConfigs
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class StrategyConfigsRepository(BaseRepository):
@@ -31,8 +34,7 @@ class StrategyConfigsRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in StrategyConfigs.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

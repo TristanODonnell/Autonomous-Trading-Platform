@@ -3,7 +3,10 @@ from uuid import UUID
 from sqlalchemy import select
 
 from autonomous_trading_platform.storage.sor.models.order_intents import OrderIntents
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class OrderIntentRepository(BaseRepository):
@@ -51,9 +54,7 @@ class OrderIntentRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        # Update fields (explicit updates recommended)
-        for column in OrderIntents.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 
