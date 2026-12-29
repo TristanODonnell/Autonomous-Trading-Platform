@@ -21,9 +21,12 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GRAFANA_DIR = REPO_ROOT / "infra/observability/grafana"
+DASHBOARD_DIR = GRAFANA_DIR / "dashboards"
+DATASOURCES_YAML = GRAFANA_DIR / "provisioning/datasources/datasources.yaml"
 
 LOKI_STREAM_SELECTOR = '{service_name=~".+"}'
 # Drill-down links carry one id, so they match it exactly.
@@ -60,6 +63,11 @@ def _walk(node: object) -> Iterator[dict]:
             yield from _walk(value)
 
 
+def _provisioned_datasources() -> dict[str, str]:
+    config = yaml.safe_load(DATASOURCES_YAML.read_text(encoding="utf-8"))
+    return {datasource["uid"]: datasource["type"] for datasource in config["datasources"]}
+
+
 def _targets(dashboard: dict, datasource_type: str) -> Iterator[tuple[str, dict]]:
     for panel in _walk(dashboard.get("panels", [])):
         for target in panel.get("targets", []) if isinstance(panel.get("targets"), list) else []:
@@ -85,6 +93,50 @@ def _explore_left_param(url: str) -> dict:
 
 def test_there_are_dashboards_to_check() -> None:
     assert len(ALL_DASHBOARD_FILES) >= 11
+
+
+@pytest.mark.parametrize("path", ALL_DASHBOARD_FILES, ids=_dashboard_id)
+def test_dashboard_parses_and_sits_where_grafana_serves_it(path: Path) -> None:
+    dashboard = _load(path)
+
+    assert path.parent == DASHBOARD_DIR, (
+        f"{_dashboard_id(path)}: Grafana serves infra/observability/grafana/dashboards only "
+        "(docker-compose mounts it at /var/lib/grafana/dashboards); "
+        "provisioning/dashboards holds the provider YAML, not dashboards"
+    )
+    assert dashboard["uid"].startswith("ratp-")
+    assert dashboard["title"]
+    assert dashboard["panels"]
+
+
+@pytest.mark.parametrize("path", ALL_DASHBOARD_FILES, ids=_dashboard_id)
+def test_dashboard_names_provisioned_datasources_directly(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    dashboard = json.loads(text)
+    provisioned = _provisioned_datasources()
+
+    # "__inputs" and ${DS_*} only resolve in the UI's import dialog.
+    assert "__inputs" not in dashboard
+    assert "${DS_" not in text and "$DS_" not in text
+    assert not [
+        variable["name"]
+        for variable in dashboard.get("templating", {}).get("list", [])
+        if variable.get("type") == "datasource"
+    ], "datasource variables are not used: name the provisioned uid"
+
+    seen = 0
+    for node in _walk(dashboard):
+        if "datasource" not in node or node["datasource"] is None:
+            continue
+        datasource = node["datasource"]
+        assert isinstance(datasource, dict), (_dashboard_id(path), datasource)
+        uid, ds_type = datasource.get("uid"), datasource.get("type")
+        if (uid, ds_type) == ("-- Grafana --", "grafana"):
+            continue
+        assert uid in provisioned, (_dashboard_id(path), datasource)
+        assert provisioned[uid] == ds_type, (_dashboard_id(path), datasource)
+        seen += 1
+    assert seen > 0
 
 
 @pytest.mark.parametrize("path", ALL_DASHBOARD_FILES, ids=_dashboard_id)
