@@ -24,19 +24,22 @@ def test_clean_sessions_print_the_report_and_exit_zero(capsys) -> None:
 
 
 def test_breaks_come_with_seed_session_tick_and_a_replay_command(capsys) -> None:
+    # The run needs a fault that still breaks an invariant. It used to be a 5xx on a
+    # submit the broker accepted; that defect is fixed (backlog [3.8 #8]) and such a run
+    # now exits 0. A broker read that times out inside reconciliation still fails its
+    # tick, which the rig reports as `tick_failed` (by design: the tick fails whole and
+    # asks for a freeze).
     code, out = _run(
         capsys,
         "--sessions", "2", "--seed", "0", "--ticks-per-session", "4", "--json",
-        "--faults", "submit_5xx_landed=1",
+        "--faults", "read_timeout=0.5",
     )  # fmt: skip
     payload = json.loads(out)
     assert code == 2
-    assert payload["faults_thrown"]["submit_5xx_landed"] > 0
-    first = next(b for b in payload["breaks"] if b["code"] == "live_order_recorded_as_rejected")
-    assert (first["seed"], first["session"], first["tick"]) == (0, 0, 0)
-    assert first["replay"].startswith(
-        "atp runtime broker-rig --replay 0 --faults submit_5xx_landed=1"
-    )
+    assert payload["faults_thrown"]["read_timeout"] > 0
+    first = next(b for b in payload["breaks"] if b["code"] == "tick_failed")
+    assert (first["seed"], first["session"], first["tick"]) == (0, 1, 4)
+    assert first["replay"].startswith("atp runtime broker-rig --replay 0 --faults read_timeout=0.5")
 
 
 def test_scenario_list_names_every_case_and_what_is_not_modelled(capsys) -> None:
