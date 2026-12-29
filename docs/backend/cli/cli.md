@@ -59,6 +59,7 @@ The main parser registers these top-level domains:
 | `execution` | `src/autonomous_trading_platform/cli/commands/execution.py` | 5 | Execution, broker reconciliation, cash/position inspection | `docs/backend/execution/README.md` |
 | `features` | `src/autonomous_trading_platform/cli/commands/features.py` | 1 | Feature datasets and storage lineage | `docs/backend/storage-lineage/README.md` |
 | `ingestion` | `src/autonomous_trading_platform/cli/commands/ingestion.py` | 4 | Market data and corporate action ingestion | `docs/backend/ingestion/README.md` |
+| `ledger` | `src/autonomous_trading_platform/cli/commands/ledger.py` | 2 | Ledger proof: `ledger replay` (read-only, mandatory `--cutoff`) and `ledger export-activity` (reads the broker's account activity) | `docs/operations/runbooks/ledger-replay.md` |
 | `operations` | `src/autonomous_trading_platform/cli/commands/operations.py` | 1 | Runtime soak verification | `docs/backend/observability/README.md`, `docs/operations/runbooks/README.md` |
 | `research` | `src/autonomous_trading_platform/cli/commands/research.py` | 11 | Research, strategy generation, simulations, checkpoints | `docs/backend/research/README.md` |
 | `runtime` | `src/autonomous_trading_platform/cli/commands/runtime.py`, `runtime_soak_loop.py` | 10 | Runtime cycles, job triggering, replay, soak loops | `docs/backend/runtime/README.md` |

@@ -9,6 +9,7 @@ Use `docs/backend/cli/cli.md` as the central CLI index.
 - `postgres-backup-restore.md` — Box A nightly backup and restore
 - `worker-box.md` — Box B (research worker): setup, dataset pull, jobs, deploy
 - `ledger-resync.md` — Box A: rewrite the ledger's cash/position snapshots from the broker after a flatten or a bad seed
+- `ledger-replay.md` — prove the books against the broker tick by tick (`atp ledger replay`, read-only; built on generated data, not yet run on the paper account's history)
 
 ## CLI Entry Points
 
