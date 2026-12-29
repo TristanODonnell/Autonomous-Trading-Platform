@@ -16,9 +16,12 @@ run is how a check stops protecting anything.
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -26,6 +29,8 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError
 
 TEST_POSTGRES_URL_ENV_VAR = "TEST_POSTGRES_URL"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ALEMBIC_INI = REPO_ROOT / "infra" / "db" / "alembic.ini"
 
 
 def _is_postgres_url(value: str | None) -> bool:
@@ -89,3 +94,35 @@ def scratch_database(prefix: str) -> Iterator[str]:
                 connection.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
     finally:
         admin.dispose()
+
+
+def run_alembic(*args: str, database_url: str) -> subprocess.CompletedProcess[str]:
+    """Run ``alembic -c infra/db/alembic.ini <args>`` against ``database_url`` in a subprocess.
+
+    A subprocess, not ``alembic.command`` in this process, for two reasons. The migration
+    environment (infra/db/alembic/env.py) calls ``logging.config.fileConfig``, which disables
+    every logger that already exists: run in-process, each later test that reads log records
+    from an application logger sees none. And env.py takes its database from ``DATABASE_URL``,
+    which then has to be set in this process, where other tests read it.
+
+    Raises ``AssertionError`` with alembic's output when the command fails.
+    """
+    env = dict(os.environ)
+    env["DATABASE_URL"] = database_url
+    src = str(REPO_ROOT / "src")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [src, env.get("PYTHONPATH")]))
+    completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), *args],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(
+            f"alembic {' '.join(args)} failed ({completed.returncode}):\n"
+            f"{completed.stdout[-4000:]}\n{completed.stderr[-4000:]}"
+        )
+    return completed

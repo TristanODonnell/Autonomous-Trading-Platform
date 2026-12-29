@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, inspect
@@ -151,7 +151,11 @@ from autonomous_trading_platform.storage.sor.models.universe_versions import (
 from autonomous_trading_platform.storage.sor.models.universe_versions import (
     UniverseVersion as UniverseVersionOrm,
 )
-from tests.utilities.postgres import TEST_POSTGRES_URL_ENV_VAR, postgres_unavailable
+from tests.utilities.postgres import (
+    TEST_POSTGRES_URL_ENV_VAR,
+    postgres_unavailable,
+    run_alembic,
+)
 
 from .schema_drift_helpers import (
     ContractOrmSchemaPair,
@@ -468,11 +472,6 @@ def test_contract_matches_orm_mapping(schema_pair: ContractOrmSchemaPair) -> Non
 
 @pytest.fixture(scope="session")
 def migrated_postgres_engine() -> Iterator[Engine]:
-    pytest.importorskip("alembic")
-
-    from alembic import command
-    from alembic.config import Config
-
     database_url = _schema_drift_database_url()
 
     if database_url is None:
@@ -482,16 +481,11 @@ def migrated_postgres_engine() -> Iterator[Engine]:
         )
         raise AssertionError("unreachable")
 
-    alembic_config = Config(str(_repo_root() / "infra" / "db" / "alembic.ini"))
-    alembic_config.set_main_option("sqlalchemy.url", database_url)
-
-    # infra/db/alembic/env.py lets DATABASE_URL override the ini option, so the variable has
-    # to name this database while the migration runs. It is set for exactly that long and
-    # then put back: this fixture is session-scoped, and a value left behind redirected every
-    # later test that reads DATABASE_URL to this Postgres.
-    with pytest.MonkeyPatch.context() as environment:
-        environment.setenv("DATABASE_URL", database_url)
-        command.upgrade(alembic_config, "head")
+    # In a subprocess, with DATABASE_URL set for the child only. This fixture is
+    # session-scoped, and running the migration in this process left two things behind for
+    # every later test: os.environ["DATABASE_URL"] pointing at this Postgres, and the
+    # application's loggers disabled by alembic's logging setup.
+    run_alembic("upgrade", "head", database_url=database_url)
 
     engine = create_engine(database_url)
 
@@ -513,6 +507,22 @@ def test_migrated_engine_fixture_leaves_database_url_alone(
     # test that ran after it and read DATABASE_URL (get_engine(), Settings()) was pointed at
     # this Postgres for the rest of the session instead of the SQLite default.
     assert os.environ.get("DATABASE_URL") == _DATABASE_URL_AT_IMPORT
+
+
+@pytest.mark.integration
+def test_migrated_engine_fixture_leaves_application_loggers_enabled(
+    migrated_postgres_engine: Engine,
+) -> None:
+    # alembic's env.py calls logging.config.fileConfig, which disables every logger that
+    # already exists. Run in this process, the migration silenced the application's loggers
+    # for every later test that reads log records (caplog) in the same session.
+    disabled = sorted(
+        name
+        for name, logger in logging.root.manager.loggerDict.items()
+        if name.startswith("autonomous_trading_platform") and getattr(logger, "disabled", False)
+    )
+
+    assert disabled == []
 
 
 @pytest.mark.integration
@@ -626,7 +636,3 @@ def _schema_drift_database_url() -> str | None:
     if not database_url.startswith(("postgresql://", "postgresql+")):
         return None
     return database_url
-
-
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[3]

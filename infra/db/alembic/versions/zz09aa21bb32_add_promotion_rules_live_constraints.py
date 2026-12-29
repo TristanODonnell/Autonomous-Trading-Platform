@@ -49,6 +49,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # The metadata's naming convention ("ck_%(table_name)s_%(constraint_name)s") renamed
+    # the constraints when the upgrade created them, so in the database they are
+    # ck_promotion_rules_ck_prom_rules_live_*. Dropping them by the short name failed with
+    # 'constraint "ck_prom_rules_live_min_trade_count" ... does not exist'. op.f() marks a
+    # name as final, so the convention is not applied a second time.
     with op.batch_alter_table("promotion_rules") as batch_op:
-        batch_op.drop_constraint("ck_prom_rules_live_min_trade_count")
-        batch_op.drop_constraint("ck_prom_rules_live_min_days")
+        batch_op.drop_constraint(
+            op.f("ck_promotion_rules_ck_prom_rules_live_min_trade_count"), type_="check"
+        )
+        batch_op.drop_constraint(
+            op.f("ck_promotion_rules_ck_prom_rules_live_min_days"), type_="check"
+        )

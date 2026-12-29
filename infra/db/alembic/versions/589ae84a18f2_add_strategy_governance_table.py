@@ -34,4 +34,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("strategy_governance")
+    # IF EXISTS: revision 3f5e6f4b281f drops and recreates this table, and its own
+    # downgrade drops it again, so on the way down from head the table is already gone here.
+    op.execute("DROP TABLE IF EXISTS strategy_governance")
