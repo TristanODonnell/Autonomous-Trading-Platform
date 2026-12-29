@@ -47,7 +47,7 @@ def _client(monkeypatch) -> AlpacaBrokerClient:
     _PagedHttpClient.requests = []
     monkeypatch.setattr(alpaca_broker_client.httpx, "Client", _PagedHttpClient)
     return AlpacaBrokerClient(
-        SimpleNamespace(
+        SimpleNamespace(  # type: ignore[arg-type]
             broker_api_key="paper-key",
             broker_api_secret="paper-secret",
             alpaca_base_url="https://paper-api.alpaca.markets",

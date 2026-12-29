@@ -720,7 +720,8 @@ def open_equity_read_failure_moves_the_peak(sabotage: Sequence[Sabotage] = ()) -
 def _read_failure(request: object) -> Exception:
     import httpx  # noqa: PLC0415
 
-    return httpx.ReadTimeout("scripted read timeout", request=request)  # type: ignore[arg-type]
+    error: Exception = httpx.ReadTimeout("scripted read timeout", request=request)  # type: ignore[arg-type]
+    return error
 
 
 _BOOKS = (

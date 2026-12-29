@@ -598,7 +598,8 @@ class _SessionPlan:
 
 
 def _is_order_post(request: httpx.Request) -> bool:
-    return request.method == "POST" and request.url.path == "/v2/orders"
+    is_order_post: bool = request.method == "POST" and request.url.path == "/v2/orders"
+    return is_order_post
 
 
 def _flip_kill_switch_after_first_post(

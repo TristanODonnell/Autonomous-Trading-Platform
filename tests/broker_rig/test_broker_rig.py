@@ -63,7 +63,7 @@ def test_a_rig_world_cannot_reach_a_network() -> None:
         broker_api_secret="ci-paper-secret",
     )
     with RigWorld(WorldConfig(seed=1)) as world:
-        real_client = AlpacaBrokerClient(settings)
+        real_client = AlpacaBrokerClient(settings)  # type: ignore[arg-type]
         try:
             with pytest.raises(RigNetworkError, match=r"paper-api\.alpaca\.markets"):
                 real_client.get_account()
@@ -84,6 +84,7 @@ def test_a_world_runs_on_its_own_database_and_leaves_the_process_as_it_found_it(
 
     with RigWorld(WorldConfig(seed=1)) as world:
         assert platform_db._engine is world.engine is not engine_before
+        assert world.engine is not None
         assert str(world.engine.url) == "sqlite://"  # private, in memory
         assert os.environ["NO_LIVE_TRADING"] == "true"
 
