@@ -27,6 +27,7 @@ not change: a gate that read "closed" still reads "closed".
 | `live_trading_gate.check_errored_gate_closed` | A live gate could not be read (an error, not a refusal) | The gate reads closed |
 | `risk_state_reader.broker_positions_unavailable` | Pre-trade caps could not read live positions | The caps use the ledger view, one tick old |
 | `risk_state_reader.position_without_market_value` | A held position has no market value and no price | The exposure caps count it as $0 |
+| `pre_trade_risk.percent_cap_not_enforced_no_equity` | A percent-of-equity cap (per symbol or per sector) is set and equity is zero or missing | The percentage is taken as 0% and the cap lets the order through |
 | `portfolio_drawdown_governance.broker_equity_unavailable`, `..._unusable` | The drawdown breaker could not read a usable equity from the broker | It measures the ledger's equity |
 | `order_intent.skipped_missing_price` | An order (an exit included) had no price | The order is dropped for this bar |
 | `corporate_actions.price_fetch_failed` | Prices for due corporate actions could not be fetched | The actions are applied without those prices |

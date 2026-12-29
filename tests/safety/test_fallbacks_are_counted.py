@@ -330,3 +330,102 @@ def test_a_failed_corporate_action_price_fetch_is_counted(
     assert record.symbols == ["NVDA"]
     assert record.exc_info is not None
     assert counter.events() == ["corporate_actions.price_fetch_failed"]
+
+
+# ── percent caps with no equity to divide by ─────────────────────────────────
+
+
+def _pct_cap_service(*, total_equity: str, **kwargs: Any) -> PreTradeRiskService:
+    from unittest.mock import MagicMock
+
+    from autonomous_trading_platform.safety.readers.risk_state_reader import StubRiskStateReader
+
+    settings = MagicMock()
+    settings.max_gross_exposure = 1_000_000.0
+    settings.max_symbol_exposure = 500_000.0
+    settings.max_daily_notional_traded = 500_000.0
+    settings.max_reserved_cash = 1_000_000.0
+    settings.max_portfolio_symbol_exposure_usd = None
+    settings.max_portfolio_symbol_pct = None
+    settings.max_sector_exposure_pct = None
+    settings.default_max_sector_exposure_pct = None
+    return PreTradeRiskService(
+        settings=settings,
+        risk_state_reader=StubRiskStateReader(),
+        portfolio_risk_state_reader=PortfolioRiskStateReader(
+            symbol_exposures_usd={"AAPL": Decimal("5000")}, total_equity=Decimal(total_equity)
+        ),
+        **kwargs,
+    )
+
+
+def _buy(symbol: str = "AAPL"):
+    from autonomous_trading_platform.contracts.common.enums import OrderType, Side, TimeInForce
+    from autonomous_trading_platform.contracts.trading.order_intent import OrderIntent
+
+    now = datetime.now(UTC)
+    return OrderIntent(
+        intent_id=UUID("00000000-0000-0000-0000-000000000701"),
+        idempotency_key="k-701",
+        run_id=UUID("00000000-0000-0000-0000-000000000702"),
+        strategy_id="strat-1",
+        timestamp=now,
+        bar_timestamp=now,
+        symbol=symbol,
+        side=Side.BUY,
+        qty=Decimal("100"),
+        order_type=OrderType.LIMIT,
+        limit_price=Decimal("100"),
+        time_in_force=TimeInForce.DAY,
+        extended_hours=False,
+        client_order_id="c-701",
+    )
+
+
+def test_a_symbol_percent_cap_with_no_equity_is_reported_as_not_enforced(
+    counter: _Counter, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With equity at zero the percentage is taken as 0%, so a 20% cap passes anything."""
+    service = _pct_cap_service(total_equity="0", max_portfolio_symbol_pct=0.20)
+
+    with caplog.at_level(logging.WARNING):
+        service.assert_order_allowed(_buy(), now=datetime.now(UTC))  # unchanged: allowed
+
+    record = _record(caplog, "pre_trade_risk.percent_cap_not_enforced_no_equity")
+    assert record.cap == "max_portfolio_symbol_pct"
+    assert record.symbol == "AAPL"
+    assert counter.events() == ["pre_trade_risk.percent_cap_not_enforced_no_equity"]
+
+
+def test_a_sector_percent_cap_with_no_equity_is_reported_as_not_enforced(
+    counter: _Counter, caplog: pytest.LogCaptureFixture
+) -> None:
+    from autonomous_trading_platform.safety.readers.sector_exposure_reader import (
+        SectorExposureReader,
+    )
+
+    service = _pct_cap_service(
+        total_equity="0",
+        sector_exposure_reader=SectorExposureReader(
+            symbol_exposures_usd={"AAPL": Decimal("5000")},
+            symbol_sector_map={"AAPL": "Technology"},
+            total_equity=Decimal("0"),
+        ),
+        default_max_sector_exposure_pct=0.30,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        service.assert_order_allowed(_buy(), now=datetime.now(UTC))  # unchanged: allowed
+
+    record = _record(caplog, "pre_trade_risk.percent_cap_not_enforced_no_equity")
+    assert record.cap == "max_sector_exposure_pct"
+    assert record.sector == "Technology"
+    assert counter.events() == ["pre_trade_risk.percent_cap_not_enforced_no_equity"]
+
+
+def test_percent_caps_with_equity_report_nothing(counter: _Counter) -> None:
+    service = _pct_cap_service(total_equity="1000000", max_portfolio_symbol_pct=0.20)
+
+    service.assert_order_allowed(_buy(), now=datetime.now(UTC))
+
+    assert counter.adds == []
