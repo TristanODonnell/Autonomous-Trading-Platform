@@ -209,6 +209,37 @@ def _usable_drawdown_limit(raw: Any) -> float | None:
     return value
 
 
+def _kill_switch_for(governance_repo: Any) -> Any | None:
+    """
+    The real kill switch on the governance repository's session, or None.
+
+    No caller on the trading or rebalance path hands this service a kill switch,
+    so ``activate_kill_switch`` used to pause trading without enabling the switch
+    ([8.8 #1]). The switch is built here from the same session, so it is written
+    in the same transaction as the breach.
+    """
+    from sqlalchemy.orm import Session
+
+    session = getattr(governance_repo, "session", None)
+    if not isinstance(session, Session):
+        return None
+
+    from autonomous_trading_platform.safety.services.kill_switch_service import (
+        KillSwitchService,
+    )
+    from autonomous_trading_platform.storage.sor.repositories.core.kill_switch_state_repository import (
+        KillSwitchStateRepository,
+    )
+    from autonomous_trading_platform.storage.sor.repositories.core.runtime_control_state_repository import (
+        RuntimeControlStateRepository,
+    )
+
+    return KillSwitchService(
+        repository=KillSwitchStateRepository(session=session),
+        runtime_control_repo=RuntimeControlStateRepository(session=session),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Result / evaluation output
 # ---------------------------------------------------------------------------
@@ -278,7 +309,11 @@ class PortfolioDrawdownGovernanceService:
     ) -> None:
         self._repo = governance_repo
         self._audit = audit_repo
-        self._kill_switch = kill_switch_service
+        self._kill_switch = (
+            kill_switch_service
+            if kill_switch_service is not None
+            else _kill_switch_for(governance_repo)
+        )
 
     # ------------------------------------------------------------------
     # Primary evaluation entry point

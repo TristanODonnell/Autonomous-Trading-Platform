@@ -1,5 +1,6 @@
 """
 [9.8 #5] The operator's ``max_drawdown_limit`` is read on the trading path.
+[8.8 #1] A portfolio drawdown breach trips the real kill switch.
 
 The platform replay (the "two-year backtest"), paper and live all run the same
 ``run_trading_cycle``; its portfolio drawdown guard is
@@ -8,7 +9,8 @@ real database, real repositories and a broker stub that only reports equity.
 
 Before: the guard read ``portfolio_max_drawdown_pct`` (0.15) only, so the
 ``max_drawdown_limit`` an operator or a replay fixture set (0.12 in
-``two_year_full.yaml``) was read by nothing.
+``two_year_full.yaml``) was read by nothing, and no caller handed the guard a kill
+switch, so ``activate_kill_switch`` paused trading without enabling the switch.
 """
 
 from __future__ import annotations
@@ -26,13 +28,26 @@ from autonomous_trading_platform.application.services.platform_replay import ini
 from autonomous_trading_platform.execution.services.portfolio_drawdown_governance_service import (
     PortfolioDrawdownConfig,
 )
+from autonomous_trading_platform.runtime.services.runtime_control_service import (
+    RuntimeControlService,
+)
+from autonomous_trading_platform.safety.errors import KillSwitchEnabledError
 from autonomous_trading_platform.safety.services.kill_switch_service import KillSwitchService
 from autonomous_trading_platform.storage.sor.models.audit_logs import AuditLogRow
+from autonomous_trading_platform.storage.sor.models.runtime_control_state import (
+    RuntimeControlState,
+)
 from autonomous_trading_platform.storage.sor.repositories.core.kill_switch_state_repository import (
     KillSwitchStateRepository,
 )
 from autonomous_trading_platform.storage.sor.repositories.core.operator_settings_repository import (
     OperatorSettingsRepository,
+)
+from autonomous_trading_platform.storage.sor.repositories.core.portfolio_drawdown_governance_repository import (
+    PortfolioDrawdownGovernanceRepository,
+)
+from autonomous_trading_platform.storage.sor.repositories.core.runtime_control_state_repository import (
+    RuntimeControlStateRepository,
 )
 
 _LOGGER = logging.getLogger("test.portfolio_drawdown_limit_wiring")
@@ -166,3 +181,72 @@ def test_rebalance_path_reads_the_same_limit(db_session: Session) -> None:
 
     assert _guard(100_000.0) is None
     assert _guard(87_000.0) == "portfolio_drawdown_governance_paused"
+
+
+# ── [8.8 #1] the kill switch auto-trip ───────────────────────────────────────
+
+
+def test_breach_with_activate_kill_switch_trips_the_real_kill_switch(db_session: Session) -> None:
+    _settings(
+        db_session,
+        max_drawdown_limit="0.12",
+        portfolio_max_drawdown_pct="0.15",
+        portfolio_drawdown_action="activate_kill_switch",
+    )
+    kill_switch = KillSwitchService(KillSwitchStateRepository(session=db_session))
+
+    assert _trading_guard(db_session, 100_000.0) is None
+    assert kill_switch.is_enabled() is False
+
+    assert _trading_guard(db_session, 87_000.0) == "portfolio_drawdown_governance_paused"
+
+    # The dedicated kill switch table: what the live gate reads.
+    assert kill_switch.is_enabled() is True
+    with pytest.raises(KillSwitchEnabledError, match="portfolio_drawdown_breach"):
+        kill_switch.assert_not_enabled()
+    # The runtime control row: what the trading cycle's first block check reads.
+    control = db_session.query(RuntimeControlState).one()
+    assert control.kill_switch_enabled is True
+    assert (
+        RuntimeControlService(
+            RuntimeControlStateRepository(session=db_session)
+        ).get_cycle_block_reason(expected_trading_mode="paper")
+        == "kill_switch_enabled"
+    )
+    # The governance row and the audit trail say the switch was tripped.
+    state = PortfolioDrawdownGovernanceRepository(db_session).get_current_state()
+    assert state.kill_switch_auto_activated is True
+    assert state.governance_paused is True
+    assert state.rebalancing_paused is True
+    (event,) = _breach_events(db_session)
+    assert event.metadata_["kill_switch_activated"] is True
+
+
+def test_the_tripped_switch_stays_on_when_equity_recovers(db_session: Session) -> None:
+    """Freeze until human reset (safety doctrine 7): a recovery does not clear it."""
+    _settings(
+        db_session,
+        max_drawdown_limit="0.12",
+        portfolio_drawdown_action="activate_kill_switch",
+        portfolio_drawdown_recovery_mode="auto_resume",
+    )
+    _trading_guard(db_session, 100_000.0)
+    _trading_guard(db_session, 87_000.0)
+
+    _trading_guard(db_session, 100_000.0)
+
+    assert KillSwitchService(KillSwitchStateRepository(session=db_session)).is_enabled() is True
+
+
+def test_a_drawdown_inside_the_limit_does_not_trip_the_switch(db_session: Session) -> None:
+    _settings(
+        db_session,
+        max_drawdown_limit="0.12",
+        portfolio_drawdown_action="activate_kill_switch",
+    )
+
+    assert _trading_guard(db_session, 100_000.0) is None
+    assert _trading_guard(db_session, 89_000.0) is None
+
+    assert KillSwitchService(KillSwitchStateRepository(session=db_session)).is_enabled() is False
+    assert _breach_events(db_session) == []
