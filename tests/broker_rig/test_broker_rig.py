@@ -463,3 +463,23 @@ def test_a_cancel_the_broker_refuses_is_reported_and_the_real_state_is_recorded(
     assert scenario.caught(result) == []
     assert result.notes["broker_statuses"] == ["filled"]
     assert "tick_failed" not in result.codes()
+
+
+def test_a_kill_switch_that_lands_mid_tick_stops_the_orders_still_to_come() -> None:
+    scenario = SCENARIOS["open_kill_switch_between_orders"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    assert result.notes["orders_at_broker"] == 1, "the one sent before the halt"
+    assert "tick_failed" not in result.codes()
+
+
+def test_without_the_check_before_each_order_the_rest_of_the_tick_goes_out() -> None:
+    """Put the old submission step back (controls read once, before the step)."""
+    import autonomous_trading_platform.scheduler.jobs.run_order_submission_job as submission
+
+    codes = _red(
+        "open_kill_switch_between_orders",
+        lambda _world: mock.patch.object(submission, "trading_halt_reason", lambda **_: None),
+    )
+    assert codes == {"order_sent_with_kill_switch_on"}

@@ -1,6 +1,7 @@
 # autonomous_trading_platform/scheduler/jobs/run_order_submission_job.py
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from time import perf_counter
@@ -44,9 +45,14 @@ from autonomous_trading_platform.observability.metrics import (
     order_submission_latency_seconds,
     order_submission_risk_rejection_count,
 )
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.observability.tracing import start_span
+from autonomous_trading_platform.runtime.services.runtime_control_service import (
+    RuntimeControlService,
+)
 from autonomous_trading_platform.safety.errors import (
     DuplicateIdempotencyKeyError,
+    KillSwitchEnabledError,
     OrdersPerBarLimitExceededError,
     OrdersPerHourLimitExceededError,
     RepeatedOrderInBarError,
@@ -57,6 +63,9 @@ from autonomous_trading_platform.scheduler.common.trading_cycle_common import (
     TradingCycleDependencies,
 )
 from autonomous_trading_platform.storage.sor.models.order_intents import OrderIntents
+from autonomous_trading_platform.storage.sor.repositories.core.runtime_control_state_repository import (
+    RuntimeControlStateRepository,
+)
 from autonomous_trading_platform.storage.sor.services.unit_of_work import SorUnitOfWork
 
 logger = get_logger(__name__)
@@ -72,6 +81,31 @@ ORDER_SUBMISSION_JOB_METRICS = JobMetricSet(
     failures=order_submission_job_failures,
     duration=order_submission_job_duration,
 )
+
+
+def trading_halt_reason(*, session, settings) -> str | None:
+    """Why no order may go out right now, or None. Read from the database each time.
+
+    The same answer the trading cycle asks for at the start of a tick (kill switch,
+    trading disabled, paused, wrong mode), over whatever this session loaded earlier:
+    another process writes these. Controls that cannot be read block the order.
+    """
+    try:
+        repository = RuntimeControlStateRepository(session)
+        repository.reload_global_state()
+        return RuntimeControlService(repository).get_cycle_block_reason(
+            expected_trading_mode=settings.trading_environment.value,
+        )
+    except Exception as exc:
+        record_swallowed_fault(
+            logger,
+            "order_submission_job.control_state_unreadable",
+            component="scheduler.jobs.order_submission_job",
+            level=logging.ERROR,
+            exc=exc,
+            fallback="order_blocked",
+        )
+        return "control_state_unreadable"
 
 
 def _resolve_execution_policy(intent) -> ExecutionPolicyConfig:
@@ -126,6 +160,7 @@ def run_order_submission_job(
             duplicate_rejected_count = 0
             risk_limit_rejected_count = 0
             broker_rejected_count = 0
+            halt_blocked_count = 0
             # Portfolio mode: intents come from several strategies, each with its own
             # runtime state and sleeve. Legacy mode: one strategy, manifest.strategy_id.
             portfolio_mode = manifest.strategy_id == PORTFOLIO_STRATEGY_ID
@@ -385,6 +420,39 @@ def run_order_submission_job(
                             policy_span.set_attribute("ratp.policy_error", str(policy_exc))
                             submit_intent = intent
                             policy_result = None
+
+                    # ── HALT CHECK ────────────────────────────────────────────
+                    # The cycle read the operator's controls before this step. A kill
+                    # switch or pause that lands while the step is sending its orders
+                    # must stop the ones still to come, so the controls are read
+                    # again, from the database, right before each order goes out.
+                    halt_reason = trading_halt_reason(
+                        session=session, settings=trading_cycle_dependencies.settings
+                    )
+                    if halt_reason is not None:
+                        halt_blocked_count += 1
+                        _record_pre_trade_rejection(
+                            session=session,
+                            execution_context=execution_context,
+                            audit_logger=audit_logger,
+                            intent=intent,
+                            order_status=order_status,
+                            run_id=run_id,
+                            account_id=manifest.broker_account_id,
+                            now_utc=now_utc,
+                            component=component,
+                            exc=KillSwitchEnabledError(
+                                f"trading halted before this order was sent: {halt_reason}"
+                            ),
+                            event_type="ORDER_BLOCKED_BY_TRADING_HALT",
+                            log_event="order_submission_job.intent_blocked_by_trading_halt",
+                            message=(
+                                f"Order intent for {intent.symbol} not sent: trading was "
+                                f"halted mid-tick ({halt_reason})"
+                            ),
+                            extra_metadata={"halt_reason": halt_reason},
+                        )
+                        continue
 
                     # ── SUBMIT ────────────────────────────────────────────────
                     try:
@@ -684,6 +752,7 @@ def run_order_submission_job(
             job_span.set_attribute(
                 "ratp.order_submission.duplicate_rejected_count", duplicate_rejected_count
             )
+            job_span.set_attribute("ratp.order_submission.halt_blocked_count", halt_blocked_count)
             for summary_event, rejected in (
                 ("order_submission_job.intents_rejected_as_duplicate", duplicate_rejected_count),
                 ("order_submission_job.intents_rejected_by_throttle", throttle_rejected_count),
@@ -692,6 +761,7 @@ def run_order_submission_job(
                     risk_limit_rejected_count,
                 ),
                 ("order_submission_job.intents_rejected_by_broker", broker_rejected_count),
+                ("order_submission_job.intents_blocked_by_trading_halt", halt_blocked_count),
             ):
                 if rejected:
                     logger.warning(

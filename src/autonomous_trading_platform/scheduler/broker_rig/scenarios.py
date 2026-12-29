@@ -633,7 +633,8 @@ def open_freeze_does_not_stop_orders(sabotage: Sequence[Sabotage] = ()) -> Scena
 
 def open_kill_switch_between_orders(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The operator hits the kill switch while a tick is sending its orders. No order
-    may be sent after it (new: the switch is read between steps, not between orders)."""
+    may be sent after it (fixed: the switch was read between steps, not between
+    orders; it is now read again right before each order goes out)."""
     plan = {0: {"rig_momentum": [("SPY", "buy"), ("QQQ", "buy"), ("TLT", "buy")]}}
     name = "open_kill_switch_between_orders"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
@@ -990,7 +991,6 @@ SCENARIOS: dict[str, Scenario] = {
             "no order is sent after the kill switch goes on, even mid-tick",
             ("order_sent_with_kill_switch_on",),
             open_kill_switch_between_orders,
-            open_defect="new",
         ),
         Scenario(
             "open_kill_switch_with_an_order_working",
