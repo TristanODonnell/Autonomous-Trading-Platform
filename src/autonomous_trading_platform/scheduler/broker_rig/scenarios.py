@@ -369,13 +369,18 @@ def finding_19_exits_before_entries(sabotage: Sequence[Sabotage] = ()) -> Scenar
 
 def finding_20_fill_before_evaluation(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """Momentum sells AAPL late in bar T (the fill lands after that tick's
-    reconciliation); at T+1 mean reversion buys AAPL. The sold shares must leave
-    momentum's sleeve before T+1 is evaluated, or they are crossed to mean reversion
-    and the broker ends up holding fewer shares than the sleeves say."""
+    reconciliation); at T+1 momentum still signals the exit and mean reversion buys
+    AAPL. The sold shares must leave momentum's sleeve before T+1 is evaluated, or they
+    are crossed to mean reversion and the broker ends up holding fewer shares than the
+    sleeves say.
+
+    The fix has two halves (reconcile before evaluating; no crossing on a symbol with
+    an open order). Either one alone keeps this scenario green; it goes red only with
+    both taken out."""
     plan = {
         0: {"rig_momentum": [("AAPL", "buy")]},
         1: {"rig_momentum": [("AAPL", "sell")]},
-        2: {"rig_reversion": [("AAPL", "buy")]},
+        2: {"rig_momentum": [("AAPL", "sell")], "rig_reversion": [("AAPL", "buy")]},
     }
     name = "finding_20_fill_before_evaluation"
     with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:

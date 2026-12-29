@@ -189,6 +189,41 @@ def test_finding_19_put_back_exits_starved_by_entries() -> None:
     assert codes == {"exit_refused_while_entry_sent", "inherited_book_not_exited"}
 
 
+def _skip_reconciliation_before_evaluation(world: RigWorld):
+    """Take the pre-evaluation reconciliation out: the first reconciliation call of
+    each tick does nothing, the one after submission still runs."""
+    real = trading_cycle.run_order_reconciliation_job
+    calls: dict[int, int] = {}
+
+    def reconcile(*args, **kwargs):
+        calls[world.tick_index] = calls.get(world.tick_index, 0) + 1
+        return None if calls[world.tick_index] == 1 else real(*args, **kwargs)
+
+    return mock.patch.object(trading_cycle, "run_order_reconciliation_job", reconcile)
+
+
+def _no_hold_back(_world: RigWorld):
+    return mock.patch.object(
+        portfolio_evaluation, "_split_by_symbols", lambda intents, _symbols: (list(intents), [])
+    )
+
+
+def test_finding_20_put_back_sold_shares_crossed_to_the_other_sleeve() -> None:
+    """Finding 20's fix has two halves and each one alone covers the case. With both
+    out, momentum's sold AAPL is crossed to mean reversion, the late fill is dropped as
+    fill_not_applied, and the sleeves hold 46 shares the broker does not."""
+    scenario = SCENARIOS["finding_20_fill_before_evaluation"]
+
+    for one_half in (_skip_reconciliation_before_evaluation, _no_hold_back):
+        assert scenario.caught(scenario.run([one_half])) == []
+
+    result = scenario.run([_skip_reconciliation_before_evaluation, _no_hold_back])
+    assert {item.code for item in scenario.caught(result)} == {
+        "sleeves_differ_from_broker",
+        "fill_received_but_not_booked",
+    }
+
+
 def test_finding_21_put_back_ladder_reads_the_drifted_ledger() -> None:
     """Take the broker-equity read away from the drawdown guard: it falls back to the
     ledger's $121k and records a peak the $97k account never had."""
@@ -205,15 +240,7 @@ def test_finding_23_put_back_second_sell_leaves_the_account_short() -> None:
     """Stop holding back intents on symbols with an open order: the 2-share sell goes
     out again and the broker ends up short 2 TLT, as on 2026-11-04."""
     scenario = SCENARIOS["finding_23_partial_fill_across_tick"]
-    result = scenario.run(
-        [
-            lambda _world: mock.patch.object(
-                portfolio_evaluation,
-                "_split_by_symbols",
-                lambda intents, _symbols: (list(intents), []),
-            )
-        ]
-    )
+    result = scenario.run([_no_hold_back])
     assert {item.code for item in scenario.caught(result)} == {
         "order_stacked_on_own_open_order",
         "short_at_broker",
