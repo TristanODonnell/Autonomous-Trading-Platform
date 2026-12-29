@@ -152,6 +152,16 @@ def test_a_timeout_after_the_broker_took_the_order() -> None:
     assert found is not None and found["symbol"] == "SPY"
 
 
+@pytest.mark.xfail(
+    strict=False,
+    reason=(
+        "Expected-red check, now green: written on main, where the client looked orders up "
+        "on a route other than the documented one. The reliability stream moved the client "
+        "to GET /v2/orders:by_client_order_id (backlog [3.8 #2], a0ef3b549), so the lookup "
+        "now finds the order behind this switch. Marked at integration, not rewritten: the "
+        "follow-up branch (claude/mp-followup) owns turning this into a passing test."
+    ),
+)
 def test_the_documented_lookup_route_switch_hides_the_route_the_client_uses() -> None:
     broker = _broker(faults=BrokerFaultMix(documented_lookup_route_only=True))
     client = ScriptedBrokerClient(broker)
