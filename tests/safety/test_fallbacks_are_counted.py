@@ -429,3 +429,49 @@ def test_percent_caps_with_equity_report_nothing(counter: _Counter) -> None:
     service.assert_order_allowed(_buy(), now=datetime.now(UTC))
 
     assert counter.adds == []
+
+
+# ── a sector cap that is set but has nothing to check against ────────────────
+
+
+def test_a_configured_sector_cap_with_no_sector_data_is_reported(
+    counter: _Counter, caplog: pytest.LogCaptureFixture
+) -> None:
+    """MAX_SECTOR_EXPOSURE_PCT set, no sector map handed in: the check returns at once."""
+    with caplog.at_level(logging.WARNING):
+        service = _pct_cap_service(
+            total_equity="1000000",
+            max_sector_exposure_pct={"Technology": 0.30},
+            default_max_sector_exposure_pct=0.25,
+        )
+
+    record = _record(caplog, "pre_trade_risk.sector_cap_configured_not_enforced")
+    assert record.sectors == ["Technology"]
+    assert record.default_limit_pct == 0.25
+    assert counter.events() == ["pre_trade_risk.sector_cap_configured_not_enforced"]
+
+    service.assert_order_allowed(_buy(), now=datetime.now(UTC))  # unchanged: allowed
+
+
+def test_no_sector_cap_configured_reports_nothing(counter: _Counter) -> None:
+    _pct_cap_service(total_equity="1000000")
+
+    assert counter.adds == []
+
+
+def test_a_sector_cap_with_sector_data_reports_nothing(counter: _Counter) -> None:
+    from autonomous_trading_platform.safety.readers.sector_exposure_reader import (
+        SectorExposureReader,
+    )
+
+    _pct_cap_service(
+        total_equity="1000000",
+        sector_exposure_reader=SectorExposureReader(
+            symbol_exposures_usd={},
+            symbol_sector_map={"AAPL": "Technology"},
+            total_equity=Decimal("1000000"),
+        ),
+        default_max_sector_exposure_pct=0.30,
+    )
+
+    assert counter.adds == []

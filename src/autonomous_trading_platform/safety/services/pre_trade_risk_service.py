@@ -70,6 +70,31 @@ class PreTradeRiskService:
             )
         self._unknown_sector_policy = unknown_sector_policy
         self._audit_log_repo = audit_log_repo
+        self._report_sector_cap_without_sector_data()
+
+    def _report_sector_cap_without_sector_data(self) -> None:
+        """A sector cap is configured and this service was given no sector data.
+
+        `_assert_sector_concentration` returns at once without a sector reader, so
+        the configured cap checks nothing. Whether to trade is unchanged; the gap is
+        reported each time the service is built.
+        """
+        if self._sector_reader is not None:
+            return
+        per_sector = self._max_sector_exposure_pct
+        sectors = sorted(per_sector) if isinstance(per_sector, dict) else []
+        default = self._default_max_sector_exposure_pct
+        has_default = isinstance(default, int | float) and not isinstance(default, bool)
+        if not sectors and not has_default:
+            return
+        record_swallowed_fault(
+            logger,
+            "pre_trade_risk.sector_cap_configured_not_enforced",
+            component="safety.pre_trade_risk",
+            sectors=sectors,
+            default_limit_pct=default if has_default else None,
+            reason="no sector map was given to the safety context",
+        )
 
     def assert_order_allowed(self, order_intent: OrderIntent, now: datetime) -> None:
         order_notional = self._estimate_order_notional(order_intent)
