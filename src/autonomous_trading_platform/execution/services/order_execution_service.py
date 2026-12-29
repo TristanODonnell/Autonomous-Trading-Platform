@@ -21,6 +21,33 @@ COMPONENT = "execution.order_execution"
 
 logger = logging.getLogger(__name__)
 
+# Statuses below 500 after which the broker may still have booked the order.
+# 408: the answer timed out somewhere between us and the broker.
+_AMBIGUOUS_CLIENT_STATUSES = frozenset({408})
+
+
+def _status_code(exc: BaseException) -> int | None:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code
+    return None
+
+
+def _may_have_reached_broker(exc: httpx.HTTPError) -> bool:
+    """Whether the broker may have booked the order although the call failed.
+
+    A transport error (timeout, dropped connection) says nothing about what happened on
+    the other side, and neither does a 5xx: a 500, 502, 503 or 504 can come from a proxy
+    or from the broker after the order was already accepted. A 429 is a definite "not
+    processed". (A 4xx refusal never gets here: the client raises it as
+    BrokerOrderRejectedError.)
+    """
+    if isinstance(exc, httpx.TransportError):
+        return True
+    status = _status_code(exc)
+    if status is None:
+        return False
+    return status >= 500 or status in _AMBIGUOUS_CLIENT_STATUSES
+
 
 class OrderExecutionService:
     def __init__(
@@ -90,10 +117,10 @@ class OrderExecutionService:
                         )
                         raise
 
-                    # Ambiguous failures (transport errors) may have reached the broker.
-                    # Check whether the broker already accepted the order before retrying
-                    # to prevent duplicate submission.
-                    if isinstance(exc, httpx.TransportError):
+                    # Ambiguous failures (transport errors, 5xx answers) may have reached
+                    # the broker. Check whether the broker already accepted the order
+                    # before retrying to prevent duplicate submission.
+                    if _may_have_reached_broker(exc):
                         logger.warning(
                             "ambiguous_submit_failure",
                             extra={
@@ -103,6 +130,7 @@ class OrderExecutionService:
                                 "attempt": attempt,
                                 "broker": "alpaca",
                                 "exception_type": type(exc).__name__,
+                                "status_code": _status_code(exc),
                             },
                         )
                         span.set_attribute("ratp.submit_ambiguous_failure", True)
