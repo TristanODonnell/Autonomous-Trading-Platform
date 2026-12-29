@@ -13,6 +13,37 @@ Prometheus alert rules are provisioned from `infra/observability/prometheus/aler
 
 Alert rules use existing aggregate metrics only. They do not add `run_id`, `correlation_id`, `order_id`, or `symbol` as Prometheus labels.
 
+## Routing (opt-in)
+
+By default the rules route nowhere. `docker-compose.yml` starts no Alertmanager, the
+Prometheus inside the LGTM container has no `alerting:` block and Grafana has no
+provisioned contact point: a firing rule is visible in Grafana (Alerting, data
+source-managed rules) and notifies nobody. That is the launch decision ("dashboard only
+at launch; push channel later").
+
+To send alerts somewhere:
+
+1. Set `OWNER_ALERT_WEBHOOK_URL` in `.env`. It is the one value the routing needs and
+   nothing in the repository supplies it.
+2. `docker compose -f docker-compose.yml -f docker-compose.alerting.yml up -d alertmanager lgtm`
+
+The overlay adds an `alertmanager` service (`prom/alertmanager`, not published on the
+host) and mounts `infra/observability/prometheus-config.alerting.yaml` over the LGTM
+container's Prometheus config, which is the base config plus
+`alerting.alertmanagers -> alertmanager:9093`. Compose refuses to start the overlay while
+`OWNER_ALERT_WEBHOOK_URL` is unset.
+
+Routing lives in `infra/observability/alertmanager/alertmanager.yml`: every rule ends at
+the one receiver `owner-contact-point`, grouped by `alertname` and `category`; `critical`
+repeats hourly while firing, `warning` every 6 hours, anything else every 12; a firing
+`critical` silences the `warning`s of the same category. The receiver is a generic
+webhook (Alertmanager POSTs its JSON to the URL). For Slack, PagerDuty or email, replace
+the receiver's `webhook_configs` block with that service's block and keep the name.
+
+To check it after starting: `docker compose ... logs alertmanager` shows the config
+loaded, and a rule that is firing in Grafana should arrive at the URL within a minute.
+To stop routing, start the stack again without the overlay file.
+
 ## Operator response state
 
 Operator alert state is persisted in `operational_alerts` and exposed through:

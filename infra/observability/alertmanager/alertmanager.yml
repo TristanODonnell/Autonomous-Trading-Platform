@@ -1,0 +1,46 @@
+# Alert routing for the 18 Prometheus rules in ../prometheus/alerts/ratp-alerts.yaml.
+#
+# Opt-in: this file is only used by docker-compose.alerting.yml. The Box A deployment
+# (docker-compose.yml) does not start Alertmanager, so without the overlay the rules are
+# evaluated and visible, and notify nobody.
+#
+# The one thing the owner fills in is OWNER_ALERT_WEBHOOK_URL (in .env). The overlay
+# writes it to /etc/alertmanager/contact/OWNER_ALERT_WEBHOOK_URL inside the container and
+# every route below ends at that one contact point. No address is committed here.
+#
+# The contact point is a generic webhook: Alertmanager POSTs its JSON to that URL. To use
+# a service with its own format (Slack, PagerDuty, email), replace the receiver's
+# `webhook_configs` block with that service's block and keep the receiver's name.
+
+route:
+  receiver: owner-contact-point
+  group_by: [alertname, category]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  routes:
+    # Trading halts, broker down, reconciliation drift, freeze / kill switch: tell the
+    # owner again every hour while it is still firing.
+    - matchers:
+        - severity = "critical"
+      receiver: owner-contact-point
+      group_wait: 10s
+      repeat_interval: 1h
+    - matchers:
+        - severity = "warning"
+      receiver: owner-contact-point
+      repeat_interval: 6h
+
+# A critical alert of a category silences that category's warnings while it fires.
+inhibit_rules:
+  - source_matchers:
+      - severity = "critical"
+    target_matchers:
+      - severity = "warning"
+    equal: [category]
+
+receivers:
+  - name: owner-contact-point
+    webhook_configs:
+      - url_file: /etc/alertmanager/contact/OWNER_ALERT_WEBHOOK_URL
+        send_resolved: true
