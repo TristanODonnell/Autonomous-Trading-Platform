@@ -1,5 +1,7 @@
 # autonomous_trading_platform/execution/clients/alpaca_broker_client.py
 
+from collections.abc import Iterator, Sequence
+from datetime import datetime
 from time import perf_counter
 from typing import Any, cast
 from uuid import uuid4
@@ -27,6 +29,16 @@ from autonomous_trading_platform.observability.tracing import start_span
 COMPONENT = "execution.broker_client"
 
 logger = get_logger(__name__)
+
+# Account activities on the Trading API (fills, dividends, fees, journals). Read-only.
+# The query parameters and response fields are the ones alpaca-py 0.43.2 uses for this
+# resource (TradeActivity / NonTradeActivity, GetAccountActivitiesRequest). That library
+# only wraps the Broker-API route (/v1/accounts/activities); the Trading-API route below
+# is the one Alpaca documents for a single account and could not be re-read from the
+# build environment (docs host not reachable), so `atp ledger export-activity` reports a
+# 404 from it in plain words instead of an empty export.
+ACCOUNT_ACTIVITIES_PATH = "/v2/account/activities"
+ACCOUNT_ACTIVITIES_PAGE_SIZE = 100
 
 # 4xx statuses that mean "try again later", not "this order is refused".
 _RETRYABLE_CLIENT_STATUSES = frozenset({408, 429})
@@ -168,6 +180,68 @@ class AlpacaBrokerClient:
             list[dict[str, Any]],
             self._request("GET", "/v2/positions", endpoint_tag="positions.list"),
         )
+
+    def get_account_activities(
+        self,
+        *,
+        after: datetime | None = None,
+        until: datetime | None = None,
+        activity_types: Sequence[str] | None = None,
+        page_token: str | None = None,
+        page_size: int = ACCOUNT_ACTIVITIES_PAGE_SIZE,
+    ) -> list[dict[str, Any]]:
+        """One page of account activities, oldest first, exactly as the broker returns them.
+
+        Trade activities (``activity_type`` = ``FILL``) carry ``transaction_time``,
+        ``order_id``, ``side``, ``qty``, ``price``, ``cum_qty``, ``leaves_qty``;
+        non-trade activities carry ``date`` and ``net_amount``. ``page_token`` is the
+        ``id`` of the last activity of the previous page.
+        """
+        params: dict[str, Any] = {"direction": "asc", "page_size": page_size}
+        if after is not None:
+            params["after"] = after.isoformat()
+        if until is not None:
+            params["until"] = until.isoformat()
+        if activity_types:
+            params["activity_types"] = ",".join(activity_types)
+        if page_token is not None:
+            params["page_token"] = page_token
+        return cast(
+            list[dict[str, Any]],
+            self._request(
+                "GET",
+                ACCOUNT_ACTIVITIES_PATH,
+                endpoint_tag="account.activities",
+                params=params,
+            ),
+        )
+
+    def iter_account_activities(
+        self,
+        *,
+        after: datetime | None = None,
+        until: datetime | None = None,
+        activity_types: Sequence[str] | None = None,
+        page_size: int = ACCOUNT_ACTIVITIES_PAGE_SIZE,
+    ) -> Iterator[dict[str, Any]]:
+        """Every account activity in the window, following the broker's paging."""
+        page_token: str | None = None
+        while True:
+            page = self.get_account_activities(
+                after=after,
+                until=until,
+                activity_types=activity_types,
+                page_token=page_token,
+                page_size=page_size,
+            )
+            if not page:
+                return
+            yield from page
+            next_token = str(page[-1].get("id") or "")
+            if not next_token or next_token == page_token:
+                # No id to continue from: stop rather than fetch the same page for ever.
+                return
+            page_token = next_token
 
     def get_position(self, symbol: str) -> dict[str, Any] | None:
         """
