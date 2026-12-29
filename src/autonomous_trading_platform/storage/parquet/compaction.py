@@ -23,17 +23,28 @@ that overlap by ``bar_id`` (see ``reader.py``) and the next compaction removes i
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from .atomic import WRITING_PREFIX, WRITING_SUFFIX, _temporary_path
+from .atomic import WRITING_PREFIX, WRITING_SUFFIX, _temporary_path, write_text_atomically
+from .compute_checksum import TABLE_CHECKSUM_ALGORITHM, compute_table_checksum
 from .datasets import ParquetDataset
+from .metadata import build_dataset_artifact_metadata
 from .paths import dataset_version_root
+from .verification import (
+    METADATA_FILE,
+    list_data_files,
+    read_artifact_metadata,
+    read_version_rows,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +243,53 @@ def compact_bar_dataset_version(
     ]
 
 
+def write_compacted_version_metadata(
+    dataset: ParquetDataset,
+    base_path: str | Path,
+    dataset_version: str,
+    *,
+    compacted_at: datetime,
+) -> dict[str, Any]:
+    """Rewrites ``_metadata.json`` to describe the rows on disk after a compaction.
+
+    While a version is appended to, the file carries running totals: every appended
+    row counted (a bar ingested twice counts twice) and a chain over the appends'
+    checksums. Once the version is compacted the real numbers are cheap to state: the
+    row count on disk and the table checksum of those rows, which
+    ``verification.verify_table_checksum`` can then recompute at any time. What the
+    appends recorded (first and last append time, how many, rows appended) is kept.
+
+    Call it only when no fragment was left behind: it reads every file of the version.
+    """
+    root = dataset_version_root(base_path, dataset, dataset_version)
+    try:
+        previous = read_artifact_metadata(dataset, base_path, dataset_version) or {}
+    except ValueError:
+        previous = {}
+    rows = read_version_rows(dataset, base_path, dataset_version)
+    files = list_data_files(dataset, base_path, dataset_version)
+    stamp = compacted_at.isoformat()
+    metadata: dict[str, Any] = {
+        **previous,
+        **build_dataset_artifact_metadata(
+            dataset=dataset,
+            dataset_version=dataset_version,
+            ingestion_timestamp=str(previous.get("ingestion_timestamp", stamp)),
+            checksum=compute_table_checksum(rows),
+            row_count=rows.num_rows,
+            file_count=len(files),
+            total_file_size_bytes=sum(path.stat().st_size for path in files),
+            partition_columns=dataset.partition_cols,
+            checksum_algorithm=TABLE_CHECKSUM_ALGORITHM,
+        ),
+        "compacted_at": stamp,
+    }
+    if "row_count" in previous:
+        metadata["appended_row_count"] = previous.get("appended_row_count", previous["row_count"])
+    write_text_atomically(root / METADATA_FILE, json.dumps(metadata, indent=2))
+    return metadata
+
+
 __all__ = [
     "COMPACTED",
     "DATA_FILE_NAME",
@@ -246,4 +304,5 @@ __all__ = [
     "compact_bar_dataset_version",
     "compact_bar_partition",
     "fragment_partition_dirs",
+    "write_compacted_version_metadata",
 ]

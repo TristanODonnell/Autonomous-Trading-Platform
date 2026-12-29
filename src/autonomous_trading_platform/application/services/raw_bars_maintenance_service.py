@@ -4,6 +4,9 @@
   bench window is built from, and of the rolling version in use, are compared with
   the sha256 registered for them in ``checksums``. A file that changed on disk stops
   the caller (``DatasetCorruptionError``) before anything is built from it.
+* **End-of-day compaction** (backlog [6.4]): live ingestion appends one small file per
+  symbol per 5-minute cycle; the day's version is compacted to one ``data.parquet``
+  per symbol-month, and its ``_metadata.json`` then states the rows on disk.
 * **Checksum rows across a compaction** ([6.5 #6]): compaction deletes fragments and
   writes ``data.parquet``; the rows of the deleted fragments are removed and the new
   file is registered, so the table never points at a file that is gone.
@@ -14,13 +17,18 @@ Parquet access is in ``storage.parquet`` (compaction, verification, reader); the
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.application.services.rolling_raw_bars_service import (
+    DAILY_LIFECYCLE,
+)
 from autonomous_trading_platform.observability.logging import get_logger
 from autonomous_trading_platform.storage.errors.errors import DatasetCorruptionError
 from autonomous_trading_platform.storage.parquet.compaction import (
@@ -28,6 +36,7 @@ from autonomous_trading_platform.storage.parquet.compaction import (
     PartitionCompactionResult,
     compact_bar_partition,
     fragment_partition_dirs,
+    write_compacted_version_metadata,
 )
 from autonomous_trading_platform.storage.parquet.compute_checksum import compute_file_checksum
 from autonomous_trading_platform.storage.parquet.datasets import RAW_BARS_DATASET
@@ -37,6 +46,9 @@ from autonomous_trading_platform.storage.parquet.verification import list_data_f
 from autonomous_trading_platform.storage.sor.services.unit_of_work import SorUnitOfWork
 
 logger = get_logger(__name__)
+
+# The switch for the end-of-day compaction of the day's version (default on).
+EOD_COMPACTION_ENV = "RAW_BARS_EOD_COMPACTION"
 
 
 @dataclass
@@ -63,6 +75,40 @@ class ChecksumVerificationResult:
             "mismatched": list(self.mismatched),
             "missing": list(self.missing),
         }
+
+
+@dataclass
+class DailyCompactionResult:
+    # disabled | skipped_no_daily_version | skipped_not_a_daily_version |
+    # nothing_to_compact | compacted | compacted_with_problems | failed
+    status: str
+    dataset_version_id: str | None = None
+    partitions_compacted: int = 0
+    fragments_merged: int = 0
+    # Rows in the version after compaction (in the compacted partitions when there
+    # were problems).
+    rows: int = 0
+    problems: list[str] = field(default_factory=list)
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "dataset_version_id": self.dataset_version_id,
+            "partitions_compacted": self.partitions_compacted,
+            "fragments_merged": self.fragments_merged,
+            "rows": self.rows,
+            "problems": list(self.problems),
+        }
+
+
+def eod_compaction_enabled() -> bool:
+    """On unless ``RAW_BARS_EOD_COMPACTION`` is set to off / false / 0 / no."""
+    return os.environ.get(EOD_COMPACTION_ENV, "on").strip().lower() not in (
+        "off",
+        "false",
+        "0",
+        "no",
+    )
 
 
 class RawBarsMaintenanceService:
@@ -125,6 +171,69 @@ class RawBarsMaintenanceService:
             )
         logger.info("raw_bars_maintenance.checksums_verified", extra=result.summary())
         return result
+
+    # ------------------------------------------------------ end-of-day compaction
+
+    def compact_daily_version(
+        self, dataset_version_id: str | None, *, now_utc: datetime
+    ) -> DailyCompactionResult:
+        """Compacts the day's live raw-bars version (backlog [6.4]).
+
+        Only a version registered as ``active_daily_incremental`` is touched: rolling,
+        backfill and research versions are written once and published as written.
+        Never raises: compaction is housekeeping, the fragments stay readable when it
+        does not happen, and the caller goes on. What went wrong is in ``problems``
+        and in the log.
+        """
+        if not eod_compaction_enabled():
+            return DailyCompactionResult(status="disabled", dataset_version_id=dataset_version_id)
+        if not dataset_version_id:
+            return DailyCompactionResult(status="skipped_no_daily_version")
+        result = DailyCompactionResult(status="failed", dataset_version_id=dataset_version_id)
+        try:
+            if not self._is_daily_raw_bars_version(dataset_version_id):
+                result.status = "skipped_not_a_daily_version"
+                return result
+            partitions, _synced = self.compact_keeping_checksums_true(dataset_version_id)
+            if not partitions:
+                result.status = "nothing_to_compact"
+                return result
+            compacted = [p for p in partitions if p.status == COMPACTED]
+            result.partitions_compacted = len(compacted)
+            result.fragments_merged = sum(len(p.fragments_merged) for p in compacted)
+            result.rows = sum(p.rows for p in compacted)
+            result.problems = [problem for p in partitions for problem in p.problems()]
+            if result.problems:
+                # A fragment is still on disk beside the compacted files: the totals of
+                # the version are not known, so _metadata.json is left as the appends
+                # wrote it.
+                result.status = "compacted_with_problems"
+            else:
+                metadata = write_compacted_version_metadata(
+                    RAW_BARS_DATASET, self._base_path, dataset_version_id, compacted_at=now_utc
+                )
+                result.rows = int(metadata["row_count"])
+                result.status = "compacted"
+        except Exception as exc:
+            logger.error(
+                "raw_bars_maintenance.daily_compaction_failed",
+                extra={"dataset_version_id": dataset_version_id, "error": str(exc)},
+                exc_info=True,
+            )
+            result.status = "failed"
+            result.problems.append(f"{type(exc).__name__}: {exc}")
+            return result
+        log = logger.warning if result.problems else logger.info
+        log("raw_bars_maintenance.daily_compaction", extra=result.summary())
+        return result
+
+    def _is_daily_raw_bars_version(self, dataset_version_id: str) -> bool:
+        with SorUnitOfWork(self._session) as uow:
+            row = uow.dataset_versions.get_by_dataset_version_id(dataset_version_id)
+            if row is None or row.dataset_name != RAW_BARS_DATASET.dataset_key:
+                return False
+            lifecycle = (row.metadata_json or {}).get("dataset_lifecycle")
+        return bool(lifecycle == DAILY_LIFECYCLE)
 
     # ---------------------------------------------------- checksums and compaction
 
