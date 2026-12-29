@@ -580,8 +580,8 @@ def open_partial_fill_prices(sabotage: Sequence[Sabotage] = ()) -> ScenarioResul
 
 def open_two_runs_fill_in_one_tick(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """One tick books late fills of the previous bar's orders and fills of its own.
-    The cash ledger must stay one chain (new: the tick writes two cash snapshots with
-    one timestamp, an update clears ``recorded_at``, and the next fill can chain from
+    The cash ledger must stay one chain (fixed: the tick writes two cash snapshots with
+    one timestamp, an update cleared ``recorded_at``, and the next fill could chain from
     the older one)."""
     plan = {
         0: {"rig_momentum": [("SPY", "buy"), ("QQQ", "buy")]},
@@ -853,7 +853,6 @@ SCENARIOS: dict[str, Scenario] = {
             "fills of two ticks' orders booked in one tick keep the cash ledger one chain",
             ("cash_ledger_does_not_sum_its_own_fills", "cash_ledger_differs_from_broker"),
             open_two_runs_fill_in_one_tick,
-            open_defect="new",
         ),
         Scenario(
             "open_freeze_does_not_stop_orders",

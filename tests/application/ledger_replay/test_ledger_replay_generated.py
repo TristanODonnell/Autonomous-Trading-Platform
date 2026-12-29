@@ -24,6 +24,10 @@ from autonomous_trading_platform.contracts.accounting.ledger_replay import (
     ReplayRow,
 )
 from autonomous_trading_platform.contracts.common.enums import Side
+from autonomous_trading_platform.storage.sor.repositories.base import copy_column_values
+from autonomous_trading_platform.storage.sor.repositories.core.cash_snapshot_repository import (
+    CashSnapshotRepository,
+)
 from tests.application.ledger_replay.conftest import LAST_DAY, RESYNC_NIGHT, TEST_SESSIONS
 from tests.utilities.ledger_replay_harness import PARITY_SYMBOLS
 
@@ -241,18 +245,51 @@ def test_fill_the_ledger_refused_goes_red_at_that_tick(recorded, replay) -> None
     assert not report.checkpoint_gaps
 
 
-def test_fills_of_two_runs_in_one_tick_are_named_as_a_ledger_defect(recorded, replay) -> None:
-    """Found while building this proof: when one tick applies a fill of an earlier
-    run and then two fills of another run, the cash book keeps only the first.
-    The recorded data here is what the platform's own ledger code writes."""
+def _two_runs_in_one_tick(recorded):
+    """A tick that books a late fill of the tick before and two or more of its own."""
     day = TEST_SESSIONS[0]
-    ticks = recorded.ticks_with_fills(day)
     tick = next(
         t
-        for t in ticks
+        for t in recorded.ticks_with_fills(day)
         if len(recorded.fills_at(recorded.tick_after(t))) >= 2 and recorded.fills_at(t)
     )
-    applying_tick = recorded.tick_after(tick)
+    return tick, recorded.tick_after(tick)
+
+
+def test_fills_of_two_runs_in_one_tick_stay_in_the_cash_book(recorded, replay) -> None:
+    """Found while building this proof and fixed since: when one tick applied a fill
+    of an earlier run and then two fills of another run, the cash book kept only the
+    first (``CashSnapshotRepository.upsert`` cleared ``recorded_at``). The recorded
+    data here is what the platform's own ledger code writes, so the replay is clean."""
+    tick, applying_tick = _two_runs_in_one_tick(recorded)
+    recorded.make_fill_late(recorded.pick_fill(tick).fill_id)
+
+    report = replay(recorded)
+
+    assert _tick_row(report, tick).verdict is EXPLAINED
+    assert _causes(_tick_row(report, tick)) == {DifferenceCause.PENDING_FILL}
+    assert _tick_row(report, applying_tick).verdict is None
+    assert not _red_ticks(report)
+    assert report.passed
+
+
+def _upsert_that_clears_recorded_at(self, row):
+    """``CashSnapshotRepository.upsert`` as it was before the fix."""
+    existing = self.get_by_snapshot_id(row.snapshot_id)
+    if existing is None:
+        self.session.add(row)
+        return row
+    copy_column_values(source=row, target=existing)
+    return existing
+
+
+def test_the_cash_book_bug_put_back_is_named_as_a_ledger_defect(
+    recorded, replay, monkeypatch
+) -> None:
+    """With the upsert bug put back the ledger code (which the replay runs as it is)
+    drops the later fills again, and the replay names the class."""
+    monkeypatch.setattr(CashSnapshotRepository, "upsert", _upsert_that_clears_recorded_at)
+    tick, applying_tick = _two_runs_in_one_tick(recorded)
     lost = sum(
         (Decimal(1) if f.side == Side.SELL else Decimal(-1))
         * Decimal(f.quantity)
