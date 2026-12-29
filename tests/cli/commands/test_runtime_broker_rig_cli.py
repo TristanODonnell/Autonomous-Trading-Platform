@@ -27,16 +27,17 @@ def test_breaks_come_with_seed_session_tick_and_a_replay_command(capsys) -> None
     code, out = _run(
         capsys,
         "--sessions", "2", "--seed", "0", "--ticks-per-session", "4", "--json",
-        "--faults", "submit_5xx_landed=1",
+        "--faults", "read_timeout=0.3",
     )  # fmt: skip
+    # A broker read that times out inside reconciliation fails the tick: the one kind
+    # of break the platform still produces by design. (This test used a landed 5xx
+    # booked as rejected; that defect is fixed, so that run no longer breaks.)
     payload = json.loads(out)
     assert code == 2
-    assert payload["faults_thrown"]["submit_5xx_landed"] > 0
-    first = next(b for b in payload["breaks"] if b["code"] == "live_order_recorded_as_rejected")
+    assert payload["faults_thrown"]["read_timeout"] > 0
+    first = next(b for b in payload["breaks"] if b["code"] == "tick_failed")
     assert (first["seed"], first["session"], first["tick"]) == (0, 0, 0)
-    assert first["replay"].startswith(
-        "atp runtime broker-rig --replay 0 --faults submit_5xx_landed=1"
-    )
+    assert first["replay"].startswith("atp runtime broker-rig --replay 0 --faults read_timeout=0.3")
 
 
 def test_scenario_list_names_every_case_and_what_is_not_modelled(capsys) -> None:
