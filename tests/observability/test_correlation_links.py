@@ -8,12 +8,14 @@ from urllib.parse import unquote
 from autonomous_trading_platform.observability.correlation_links import loki_link, tempo_link
 
 
-def _left(url: str) -> dict:
+def _left(url: str | None) -> dict:
     """Decode ``left=`` the way Grafana does: ``+`` is a space, then percent-decoding."""
+    assert url is not None
     path, query_string = url.split("?", 1)
     assert path == "/explore"
     assert query_string.startswith("left=")
-    return json.loads(unquote(query_string[len("left=") :].replace("+", "%20")))
+    left: dict = json.loads(unquote(query_string[len("left=") :].replace("+", "%20")))
+    return left
 
 
 def test_loki_link_filters_structured_metadata_not_a_stream_label() -> None:
@@ -27,6 +29,7 @@ def test_loki_link_filters_structured_metadata_not_a_stream_label() -> None:
 
 def test_loki_link_survives_grafana_url_decoding() -> None:
     url = loki_link("corr-123")
+    assert url is not None
 
     # A raw "+" would reach Loki as {service_name=~". "}; raw quotes inside the
     # query would end the JSON string early.

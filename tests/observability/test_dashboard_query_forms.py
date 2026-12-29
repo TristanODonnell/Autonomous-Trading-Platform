@@ -52,7 +52,8 @@ def _dashboard_id(path: Path) -> str:
 
 
 def _load(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    dashboard: dict = json.loads(path.read_text(encoding="utf-8"))
+    return dashboard
 
 
 def _walk(node: object) -> Iterator[dict]:
@@ -90,7 +91,8 @@ def _explore_left_param(url: str) -> dict:
     query_string = url.split("?", 1)[1]
     assert query_string.startswith("left="), url
     raw = query_string[len("left=") :]
-    return json.loads(unquote(raw.replace("+", "%20")))
+    left: dict = json.loads(unquote(raw.replace("+", "%20")))
+    return left
 
 
 def test_there_are_dashboards_to_check() -> None:

@@ -13,6 +13,7 @@ import logging
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import opentelemetry.sdk._logs as sdk_logs
 import pytest
@@ -103,7 +104,8 @@ def test_log_export_attaches_one_handler(monkeypatch: pytest.MonkeyPatch) -> Non
 
     assert [type(handler) for handler in target.handlers] == [new_handler]
     assert target.handlers[0].level == logging.INFO
-    assert target.handlers[0].logger_provider is provider
+    attached: Any = target.handlers[0]
+    assert attached.logger_provider is provider
 
 
 def test_missing_handler_is_reported_not_raised(caplog: pytest.LogCaptureFixture) -> None:
