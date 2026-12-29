@@ -25,12 +25,20 @@ class OrderIdempotencyService:
         self.audit_log_repository = audit_log_repository
 
     def build_idempotency_key(self, order_intent: OrderIntent) -> str:
+        """The identity of an order decision: strategy, bar, symbol, side and quantity.
+
+        The run id is deliberately not part of it ([3.8 #3]). Every tick is a new run,
+        so a key that included the run could only ever match inside one run, and a
+        second run of the same bar (a restart, or a manual run beside the loop) would
+        pass the deduplication window with the same order. The bar timestamp keeps the
+        next bar's order distinct. ``client_order_id`` and ``intent_id`` stay
+        run-scoped: they are row and broker identities, not the duplicate check.
+        """
         if order_intent.qty is None:
             raise ValueError("Order intent qty must be set for idempotency key generation.")
 
         raw_key = "|".join(
             [
-                str(order_intent.run_id),
                 order_intent.strategy_id,
                 order_intent.bar_timestamp.astimezone(UTC).isoformat(),
                 order_intent.symbol.upper(),

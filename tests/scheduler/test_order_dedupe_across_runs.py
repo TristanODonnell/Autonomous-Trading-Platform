@@ -160,6 +160,49 @@ def test_the_next_bar_may_send_the_same_symbol_and_side_again(
     assert db_session.query(BrokerOrder).count() == 2
 
 
+def test_the_idempotency_window_alone_stops_a_second_run_of_the_same_bar(
+    broker, db_session, monkeypatch
+) -> None:
+    """[3.8 #3] With the same-bar repeat rule switched off, the 15-minute idempotency
+    window is the only check left. Its key used to include the run id, so it could
+    never match an order from an earlier run."""
+    monkeypatch.setenv("BLOCK_REPEAT_ORDERS_SAME_BAR", "false")
+    specs = [("baseline_strategy", "SPY", 5)]
+
+    _run_tick(monkeypatch, now_utc=PAPER_CYCLE_NOW_UTC, specs=specs)
+    _run_tick(monkeypatch, now_utc=PAPER_CYCLE_NOW_UTC + timedelta(seconds=30), specs=specs)
+
+    assert _sent(broker) == [("SPY", "buy", "5")], "the same order went to the broker twice"
+    assert db_session.query(BrokerOrder).count() == 1
+    assert len(_audit_events(db_session, "ORDER_IDEMPOTENCY_DUPLICATE_DETECTED")) == 1
+    assert _latest_manifest(db_session).status == "completed"
+
+
+def test_the_idempotency_window_lets_the_next_bar_and_other_orders_through(
+    broker, db_session, monkeypatch
+) -> None:
+    monkeypatch.setenv("BLOCK_REPEAT_ORDERS_SAME_BAR", "false")
+
+    _run_tick(monkeypatch, now_utc=PAPER_CYCLE_NOW_UTC, specs=[("baseline_strategy", "SPY", 5)])
+    # Same bar, second run: another symbol and the other side are different orders.
+    _run_tick(
+        monkeypatch,
+        now_utc=PAPER_CYCLE_NOW_UTC + timedelta(seconds=30),
+        specs=[("baseline_strategy", "QQQ", 5), ("baseline_strategy", "SPY", -2)],
+    )
+    # Next bar: the same order again is a new decision.
+    _run_tick(
+        monkeypatch,
+        now_utc=PAPER_CYCLE_NOW_UTC + timedelta(minutes=5),
+        specs=[("baseline_strategy", "SPY", 5)],
+    )
+
+    assert sorted(_sent(broker)) == sorted(
+        [("SPY", "buy", "5"), ("QQQ", "buy", "5"), ("SPY", "sell", "2"), ("SPY", "buy", "5")]
+    )
+    assert _audit_events(db_session, "ORDER_IDEMPOTENCY_DUPLICATE_DETECTED") == []
+
+
 def test_a_second_run_of_the_bar_still_sends_what_the_first_never_attempted(
     broker, db_session, monkeypatch
 ) -> None:
