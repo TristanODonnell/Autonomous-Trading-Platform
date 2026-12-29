@@ -20,7 +20,8 @@ which costs time and never changes a result:
   runner, which owns the metric functions).
 
 What the run id does not cover is in the fingerprint: the code version, the strategy's
-settings, cash, cost and fill models, settlement, and corporate actions handed in with
+settings, cash, the cost and slippage models, how orders are filled (volume share,
+latency, the random fill settings), settlement, and corporate actions handed in with
 the request. Not covered by either: corporate actions the runner reads from its own
 source. A resume therefore belongs on the database the first attempt wrote to, with
 nothing ingested in between.
@@ -104,11 +105,16 @@ def reuse_fingerprint(
     code: str,
     cost_model: Mapping[str, Any] | None,
     fill_model: Mapping[str, Any] | None,
+    fill_settings: Mapping[str, Any] | None = None,
 ) -> str:
     """Everything that decides a run's result and is not in its run id.
 
     The run id holds the strategy id, seed, dataset, price basis, symbols, dates,
     experiment, stage, window role, cost multiplier and universe timeline.
+
+    ``fill_model`` is the slippage model's summary (the name is the run manifest's).
+    ``fill_settings`` is how orders are filled: the share of a bar's volume an order
+    may take, the bars it waits, the random fill settings and how they draw.
     """
     payload = {
         "code_version": code,
@@ -118,12 +124,13 @@ def reuse_fingerprint(
         "shuffle_timestamp": request.shuffle_timestamp,
         "resample_to_daily": request.resample_to_daily,
         "cost_multiplier": request.cost_multiplier,
-        "settlement_days": request.settlement_days,
+        "settlement_bars": request.settlement_bars,
         "execution_policy_config": _plain(request.execution_policy_config),
         "corporate_actions": _plain(request.corporate_actions),
         "dividend_events": _plain(request.dividend_events),
         "cost_model": cost_model,
         "fill_model": fill_model,
+        "fill_settings": fill_settings,
     }
     canonical = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

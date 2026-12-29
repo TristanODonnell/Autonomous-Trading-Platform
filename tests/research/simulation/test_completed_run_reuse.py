@@ -331,6 +331,7 @@ def _fingerprint(request: SimulationRunRequest, **changes: Any) -> str:
         "code": CODE,
         "cost_model": {"commission_per_share": "0.005"},
         "fill_model": {"model": "volume_share", "impact": 0.1},
+        "fill_settings": {"latency_bars": 0, "max_volume_participation_rate": 0.05},
     }
     given.update(changes)
     return reuse_fingerprint(request, **given)
@@ -364,7 +365,7 @@ def test_the_same_request_has_the_same_fingerprint() -> None:
             id="a setting changed under the same strategy id",
         ),
         pytest.param(_request(initial_cash=250_000.0), id="cash"),
-        pytest.param(_request(settlement_days=1), id="settlement"),
+        pytest.param(_request(settlement_bars=1), id="settlement"),
         pytest.param(_request(strict_data_loading=False), id="strict loading"),
         pytest.param(_request(shuffle_timestamp=True), id="shuffled"),
         pytest.param(_request(corporate_actions=[]), id="corporate actions handed in"),
@@ -382,10 +383,46 @@ def test_what_the_run_id_leaves_out_changes_the_fingerprint(other: SimulationRun
         pytest.param({"cost_model": {"commission_per_share": "0.01"}}, id="cost model"),
         pytest.param({"fill_model": {"model": "volume_share", "impact": 0.2}}, id="fill model"),
         pytest.param({"fill_model": None}, id="no fill model"),
+        pytest.param(
+            {"fill_settings": {"latency_bars": 1, "max_volume_participation_rate": 0.05}},
+            id="order waits a bar",
+        ),
+        pytest.param(
+            {"fill_settings": {"latency_bars": 0, "max_volume_participation_rate": 0.10}},
+            id="volume share",
+        ),
+        pytest.param({"fill_settings": None}, id="no fill settings"),
     ],
 )
 def test_the_code_and_the_models_change_the_fingerprint(changes: dict[str, Any]) -> None:
     assert _fingerprint(_request(), **changes) != _fingerprint(_request())
+
+
+def test_a_stand_in_execution_service_does_not_send_the_fingerprint_round_in_circles() -> None:
+    """A runner built on a MagicMock execution service (many runner tests are) hands
+    the fingerprint a MagicMock for every summary. A mock answers ``model_dump`` with
+    another mock, so walking into it never ends: it took 13 GB before the kernel
+    stopped it. Summaries are taken as they come, like the cost and slippage ones."""
+
+    class _AnswersEverything:
+        walked = 0
+
+        def model_dump(self, mode: str | None = None) -> _AnswersEverything:
+            type(self).walked += 1
+            if type(self).walked > 3:
+                raise AssertionError("the fingerprint walked into the stand-in")
+            return self
+
+        def __str__(self) -> str:
+            return "stand-in"
+
+    stand_in = _AnswersEverything()
+    fingerprint = _fingerprint(
+        _request(), cost_model=stand_in, fill_model=stand_in, fill_settings=stand_in
+    )
+
+    assert len(fingerprint) == 64
+    assert _AnswersEverything.walked == 0
 
 
 # ── the code version ─────────────────────────────────────────────────────────

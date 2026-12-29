@@ -24,7 +24,7 @@ Strategy commands read from `StrategyRegistry`. Component commands read from
 ```bash
 atp research generate-strategies --strategy-type momentum --generator grid
 atp research generate-strategies --strategy-type momentum --generator random --random-seed 7 --n-samples 10
-atp research generate-strategies --strategy-type momentum --generator evolutionary --population-size 8 --generations 2
+atp research generate-strategies --strategy-type momentum --generator mutation_search --population-size 8 --generations 2
 atp research generate-strategies --composite
 ```
 
@@ -82,5 +82,5 @@ counts when present, and config hashes when requested.
 ## Determinism
 
 Grid output is deterministic by sorted parameter keys and registry order.
-Random and evolutionary output are deterministic for the same seed, parameter
+Random and mutation-search output are deterministic for the same seed, parameter
 space, generator settings, and registry metadata.

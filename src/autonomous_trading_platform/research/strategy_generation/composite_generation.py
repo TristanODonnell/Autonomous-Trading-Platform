@@ -6,8 +6,10 @@ from itertools import combinations
 from typing import Any
 
 from autonomous_trading_platform.research.strategy_generation.generation_result import (
+    MUTATION_SEARCH,
     GenerationOptions,
     GenerationSummary,
+    canonical_generation_method,
 )
 from autonomous_trading_platform.research.strategy_generation.generators.utils import make_config
 from autonomous_trading_platform.research.strategy_generation.parameter_space_resolver import (
@@ -263,8 +265,9 @@ def generate_composite_rule_configs(
     configs: list[StrategyConfig] = []
     seen: set[str] = set()
     options = options or GenerationOptions()
+    method = canonical_generation_method(method)
     # `random` takes the first n distinct valid skeletons of the shuffled pool (at
-    # least one, as before); grid and evolutionary take everything they are offered.
+    # least one, as before); grid and mutation_search take everything they are offered.
     limit = max(1, options.n_samples) if method == "random" else None
     if limit is not None:
         summary.requested_count = limit
@@ -320,7 +323,9 @@ def _selected_templates(
         rng.shuffle(shuffled)
         yield from shuffled
         return
-    if method == "evolutionary":
+    if method == MUTATION_SEARCH:
+        # Every skeleton, then the first `generations` of them again with the
+        # aggregator swapped. Nothing is scored and nothing selected (plan R9, G6).
         yield from templates
         for index, template in enumerate(templates[: max(0, options.generations)]):
             mutated = deepcopy(template)

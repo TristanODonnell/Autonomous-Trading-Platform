@@ -18,6 +18,7 @@ tests/execution/test_reserved_cash_lifecycle.py.
 
 from __future__ import annotations
 
+import random
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -118,6 +119,9 @@ def _build_engine_and_svc(
     exec_svc = SimulatedExecutionService(
         simulation_cost_model_service=cost_svc,
         fill_model_config=fill_cfg,
+        # A random fill setting is refused without a seeded generator ([7.5 #2]).
+        # The tests here use a rejection probability of 1.0, so the seed decides nothing.
+        rng=random.Random(0),
     )
     engine = SimulationExecutionEngine(
         cash_ledger_service=CashLedgerService(),

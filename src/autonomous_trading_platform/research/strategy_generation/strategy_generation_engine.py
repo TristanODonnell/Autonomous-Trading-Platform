@@ -11,18 +11,20 @@ from autonomous_trading_platform.research.strategy_generation.composite_generati
     generate_composite_rule_configs,
 )
 from autonomous_trading_platform.research.strategy_generation.generation_result import (
+    MUTATION_SEARCH,
     GenerationOptions,
     GenerationResult,
     GenerationSummary,
+    canonical_generation_method,
 )
 from autonomous_trading_platform.research.strategy_generation.generators.base_generator import (
     BaseStrategyGenerator,
 )
-from autonomous_trading_platform.research.strategy_generation.generators.evolutionary_generator import (
-    EvolutionaryGenerator,
-)
 from autonomous_trading_platform.research.strategy_generation.generators.grid_search_generator import (
     GridSearchGenerator,
+)
+from autonomous_trading_platform.research.strategy_generation.generators.mutation_search_generator import (
+    MutationSearchGenerator,
 )
 from autonomous_trading_platform.research.strategy_generation.generators.random_sampling_generator import (
     RandomSamplingGenerator,
@@ -72,7 +74,9 @@ class StrategyGenerationEngine:
             )
             return GenerationResult(configs=[], summary=summary)
 
-        selected_method = method or _method_for_generator(self.generator)
+        selected_method = canonical_generation_method(
+            method or _method_for_generator(self.generator)
+        )
         if strategy_type == "composite_rule":
             composite_configs, summary = generate_composite_rule_configs(
                 options=opts,
@@ -156,10 +160,10 @@ class StrategyGenerationEngine:
             if isinstance(self.generator, RandomSamplingGenerator):
                 return self.generator
             return RandomSamplingGenerator()
-        if method == "evolutionary":
-            if isinstance(self.generator, EvolutionaryGenerator):
+        if method == MUTATION_SEARCH:
+            if isinstance(self.generator, MutationSearchGenerator):
                 return self.generator
-            return EvolutionaryGenerator()
+            return MutationSearchGenerator()
         raise ValueError(f"Unknown generation method {method!r}")
 
 
@@ -176,8 +180,8 @@ def _normalize_options(
 def _method_for_generator(generator: BaseStrategyGenerator) -> str:
     if isinstance(generator, RandomSamplingGenerator):
         return "random"
-    if isinstance(generator, EvolutionaryGenerator):
-        return "evolutionary"
+    if isinstance(generator, MutationSearchGenerator):
+        return MUTATION_SEARCH
     return "grid"
 
 

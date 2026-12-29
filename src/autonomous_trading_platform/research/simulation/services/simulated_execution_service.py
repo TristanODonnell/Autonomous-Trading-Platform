@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import enum
+import hashlib
 import random
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, cast
@@ -10,6 +12,7 @@ from uuid import NAMESPACE_URL, uuid5
 from autonomous_trading_platform.contracts.trading.fill import Fill
 from autonomous_trading_platform.research.simulation.models.fill_model import (
     SimulatedFillModelConfig,
+    StochasticDrawMode,
 )
 from autonomous_trading_platform.research.simulation.models.slippage_context import SlippageContext
 from autonomous_trading_platform.research.simulation.services.simulation_cost_model_service import (
@@ -20,6 +23,36 @@ from autonomous_trading_platform.research.simulation.services.simulation_cost_mo
 # These are fixed constants so the same logical key always maps to the same UUID.
 _FILL_NS = uuid5(NAMESPACE_URL, "autonomous-trading-platform:fill")
 _ORDER_NS = uuid5(NAMESPACE_URL, "autonomous-trading-platform:order")
+
+
+# The kinds of random decision. In keyed mode each has its own draw for an order
+# on a bar, so the three are independent of one another.
+_REJECTION = "rejection"
+_TOUCH = "touch"
+_PARTIAL_FILL = "partial_fill"
+
+# The fill-model settings that draw random numbers.
+_STOCHASTIC_SETTINGS = (
+    "partial_fill_probability",
+    "order_rejection_probability",
+    "fill_probability_on_touch",
+)
+
+
+class UnseededStochasticFillError(RuntimeError):
+    """A random fill setting is on and the service holds no seeded generator.
+
+    Such a run could not be replayed: its fills would differ every time. The service
+    refuses to fill rather than seed itself from the clock (backlog [7.5 #2]).
+    """
+
+
+def _iso(moment: Any) -> str:
+    """A time as text for a draw key: the same instant always reads the same."""
+    if moment is None:
+        return ""
+    isoformat = getattr(moment, "isoformat", None)
+    return str(isoformat()) if callable(isoformat) else str(moment)
 
 
 @dataclasses.dataclass(slots=True)
@@ -42,9 +75,14 @@ class SimulatedExecutionService:
         self.simulation_cost_model_service = simulation_cost_model_service
         self.fill_model_config = fill_model_config
         # Isolated RNG for all stochastic decisions (F-01 partial fills, F-02 rejection,
-        # R-07 touch probability). Caller must provide a seeded instance via reset_for_run()
-        # before each simulation run to guarantee deterministic replay.
-        self._rng: random.Random = rng if rng is not None else random.Random()
+        # R-07 touch probability). The caller provides a seeded instance, here or via
+        # reset_for_run() before each run. There is no fallback: with none, a fill model
+        # that has a random setting on is refused (UnseededStochasticFillError), and one
+        # with every random setting off (the platform's) never asks for it.
+        self._rng: random.Random | None = rng
+        # Keyed draws only: the run's root, taken once from the seeded generator the
+        # first time a keyed decision is made. None until then and after every reset.
+        self._keyed_root: int | None = None
         # Monotonic counter reset at the start of each run; used as part of the
         # deterministic key for fill_id / broker_order_id generation (P-01).
         self._fill_counter: int = 0
@@ -63,13 +101,18 @@ class SimulatedExecutionService:
           - isolated, seeded RNG (no cross-run state leakage)
           - cost multiplier from this run's request, never carried over from a
             previous stress run
+
+        ``rng`` replaces the generator every time. With none the service is left
+        without one: the previous run's generator, part-way through its stream, is
+        never carried into this run. That is fine for a fill model with no random
+        setting on; one that has a random setting on is then refused at its first fill.
         """
         if cost_multiplier < 0:
             raise ValueError(f"cost_multiplier must be >= 0, got {cost_multiplier}")
         self._fill_counter = 0
         self._cost_multiplier = Decimal(str(cost_multiplier))
-        if rng is not None:
-            self._rng = rng
+        self._rng = rng
+        self._keyed_root = None
 
     @property
     def cost_model_summary(self) -> dict:
@@ -85,12 +128,28 @@ class SimulatedExecutionService:
             self.simulation_cost_model_service.slippage_model.config_summary(),
         )
 
+    @property
+    def fill_settings_summary(self) -> dict[str, object]:
+        """How orders are filled: every setting of the fill model, as plain values.
+
+        Part of what decides a run's fills, so part of what a saved run is matched
+        on before it is read back (``completed_run_reuse.reuse_fingerprint``).
+        """
+        return {
+            name: (value.value if isinstance(value, enum.Enum) else value)
+            for name, value in dataclasses.asdict(self.fill_model_config).items()
+        }
+
     def fill(
         self,
         *,
         order_intents: list[Any],
         bars_at_timestamp: dict[str, Any],
     ) -> FillBatch:
+        # Before anything is filled: a pass that would draw unseeded random numbers
+        # is refused whole, not after the orders that happened to need no draw.
+        self._seeded_rng()
+
         fills: list[Fill] = []
         carry_forward: list[Any] = []
 
@@ -107,7 +166,7 @@ class SimulatedExecutionService:
 
             # F-02: Apply stochastic rejection before any order-type-specific logic.
             # Rejected orders produce no fill and do not carry forward.
-            if self._is_order_rejected():
+            if self._is_order_rejected(intent, bar):
                 continue
 
             if order_type == "limit":
@@ -129,7 +188,7 @@ class SimulatedExecutionService:
                 continue
 
             # Step 2 (F-01): Apply probabilistic partial-fill reduction.
-            actual_fill_qty = self._apply_probabilistic_fill(capped_qty)
+            actual_fill_qty = self._apply_probabilistic_fill(capped_qty, intent, bar)
 
             if actual_fill_qty <= Decimal("0"):
                 # Probabilistic decision: nothing executes this bar.
@@ -154,6 +213,84 @@ class SimulatedExecutionService:
     # Volume participation helpers (R-04)
     # ------------------------------------------------------------------
 
+    def _seeded_rng(self) -> random.Random | None:
+        """The seeded generator for this run's random decisions; None when no random
+        setting is on and none was given.
+
+        Raises UnseededStochasticFillError when a random setting is on and the service
+        holds no generator: the caller forgot to seed the run.
+        """
+        if self._rng is not None:
+            return self._rng
+        switched_on = [
+            name
+            for name in _STOCHASTIC_SETTINGS
+            if getattr(self.fill_model_config, name) is not None
+        ]
+        if switched_on:
+            raise UnseededStochasticFillError(
+                f"the fill model has a random setting on ({', '.join(switched_on)}) and the "
+                "execution service holds no seeded generator: pass rng=random.Random(seed) "
+                "to SimulatedExecutionService or to reset_for_run() before the run"
+            )
+        return None
+
+    def _draw_rng(self, kind: str, intent: Any, bar: Any) -> random.Random:
+        """The generator one random decision draws from.
+
+        Positional (the default): the run's one stream, so the draw depends on every
+        decision made before this one. Keyed: a generator of this decision's own,
+        seeded from the run's root, the order, the bar and the kind of decision
+        (StochasticDrawMode).
+        """
+        rng = self._seeded_rng()
+        if rng is None:  # pragma: no cover - only reached with a random setting on
+            raise UnseededStochasticFillError("no seeded generator for a random fill decision")
+        if self.fill_model_config.stochastic_draw_mode != StochasticDrawMode.KEYED:
+            return rng
+        if self._keyed_root is None:
+            # One draw from the seeded generator, the only one a keyed run takes
+            # from it: the root is a function of the run's seed and nothing else.
+            self._keyed_root = rng.getrandbits(64)
+        key = "|".join(
+            [
+                str(self._keyed_root),
+                kind,
+                *self._decision_identity(intent),
+                _iso(getattr(bar, "timestamp", None)),
+            ]
+        )
+        digest = hashlib.sha256(key.encode("utf-8")).digest()
+        return random.Random(int.from_bytes(digest[:8], "big"))
+
+    def _decision_identity(self, intent: Any) -> tuple[str, ...]:
+        """What names an order for a keyed draw: what the order says, not its id.
+
+        The simulation engine derives ``intent_id`` from the run id, and the run id
+        from the run's list of symbols. Keyed on that id, every draw would change
+        when a symbol is added to the run, which is the dependence keyed draws are
+        there to remove. So an order is named by its strategy, symbol, side, the time
+        it was decided and, for a slice of a parent order, its slice number. Its
+        quantity is left out on purpose: the same order resized draws the same.
+
+        An order that carries no strategy or no decision time (the simulated broker's
+        stand-in) has only its ``intent_id`` to go by.
+        """
+        strategy_id = getattr(intent, "strategy_id", None)
+        decided_at = getattr(intent, "bar_timestamp", None) or getattr(intent, "timestamp", None)
+        if strategy_id is None or decided_at is None:
+            return ("intent", str(getattr(intent, "intent_id", "")))
+        metadata = getattr(intent, "metadata", None)
+        slice_index = metadata.get("slice_index") if isinstance(metadata, dict) else None
+        return (
+            "order",
+            str(strategy_id),
+            str(intent.symbol),
+            self._normalize_enum_value(intent.side),
+            _iso(decided_at),
+            "" if slice_index is None else str(slice_index),
+        )
+
     def _cap_by_participation(self, qty: Decimal, bar: Any) -> Decimal:
         rate = self.fill_model_config.max_volume_participation_rate
         if rate is None:
@@ -173,7 +310,7 @@ class SimulatedExecutionService:
     # Probabilistic partial-fill helpers (F-01)
     # ------------------------------------------------------------------
 
-    def _apply_probabilistic_fill(self, qty: Decimal) -> Decimal:
+    def _apply_probabilistic_fill(self, qty: Decimal, intent: Any, bar: Any) -> Decimal:
         """Optionally reduce fill quantity stochastically to simulate queue fragmentation.
 
         When partial_fill_probability triggers:
@@ -185,8 +322,9 @@ class SimulatedExecutionService:
         if prob is None:
             return qty
 
-        if self._rng.random() < prob:
-            fraction = self._rng.uniform(
+        rng = self._draw_rng(_PARTIAL_FILL, intent, bar)
+        if rng.random() < prob:
+            fraction = rng.uniform(
                 self.fill_model_config.partial_fill_min_fraction,
                 self.fill_model_config.partial_fill_max_fraction,
             )
@@ -228,12 +366,12 @@ class SimulatedExecutionService:
         reference_price = bar.close if self.fill_model_config.latency_bars == 0 else bar.open
         return self._create_fill(intent=intent, bar=bar, reference_price=reference_price, qty=qty)
 
-    def _is_order_rejected(self) -> bool:
+    def _is_order_rejected(self, intent: Any, bar: Any) -> bool:
         """Draw from seeded RNG to determine if an order is stochastically rejected (F-02)."""
         prob = self.fill_model_config.order_rejection_probability
         if prob is None:
             return False
-        return self._rng.random() < prob
+        return self._draw_rng(_REJECTION, intent, bar).random() < prob
 
     def _unfilled_limit_result(self, intent: Any, original_qty: Decimal) -> FillBatch:
         """Return the appropriate empty-fill result for an eligible-but-unfilled limit order.
@@ -301,7 +439,10 @@ class SimulatedExecutionService:
         # the order was at the front of the queue.
         if not is_gap_open:
             touch_prob = self.fill_model_config.fill_probability_on_touch
-            if touch_prob is not None and self._rng.random() >= touch_prob:
+            if (
+                touch_prob is not None
+                and self._draw_rng(_TOUCH, intent, bar).random() >= touch_prob
+            ):
                 # Touch-rejected: expire or carry forward depending on DAY expiry config.
                 return self._unfilled_limit_result(intent, original_qty)
 
@@ -312,7 +453,7 @@ class SimulatedExecutionService:
             return self._unfilled_limit_result(intent, original_qty)
 
         # Step 2 (F-01): Apply probabilistic partial-fill reduction.
-        actual_fill_qty = self._apply_probabilistic_fill(capped_qty)
+        actual_fill_qty = self._apply_probabilistic_fill(capped_qty, intent, bar)
         if actual_fill_qty <= Decimal("0"):
             return self._unfilled_limit_result(intent, original_qty)
 

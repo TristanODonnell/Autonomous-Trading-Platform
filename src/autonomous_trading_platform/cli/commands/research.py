@@ -86,11 +86,11 @@ from autonomous_trading_platform.research.strategy_generation.generation_result 
 from autonomous_trading_platform.research.strategy_generation.generators.base_generator import (
     BaseStrategyGenerator,
 )
-from autonomous_trading_platform.research.strategy_generation.generators.evolutionary_generator import (
-    EvolutionaryGenerator,
-)
 from autonomous_trading_platform.research.strategy_generation.generators.grid_search_generator import (
     GridSearchGenerator,
+)
+from autonomous_trading_platform.research.strategy_generation.generators.mutation_search_generator import (
+    MutationSearchGenerator,
 )
 from autonomous_trading_platform.research.strategy_generation.generators.random_sampling_generator import (
     RandomSamplingGenerator,
@@ -2588,7 +2588,7 @@ def _register_generate_strategies(subparsers) -> None:
             "Examples:\n"
             "  atp research generate-strategies --strategy-type momentum --generator grid\n"
             "  atp research generate-strategies --strategy-type momentum --generator random --seed 7 --n-samples 10\n"
-            "  atp research generate-strategies --strategy-type momentum --generator evolutionary --population-size 8 --generations 2\n"
+            "  atp research generate-strategies --strategy-type momentum --generator mutation_search --population-size 8 --generations 2\n"
             "  atp research generate-strategies --composite --summary\n"
             "  atp research generate-strategies --strategy-type momentum --output artifacts/momentum.json\n"
             "  atp research summarize-generated-configs --input artifacts/momentum.json"
@@ -2613,9 +2613,14 @@ def _register_generate_strategies(subparsers) -> None:
         "--generator",
         "--method",
         dest="generator",
-        choices=["grid", "random", "evolutionary"],
+        choices=["grid", "random", "mutation_search", "evolutionary"],
         default="grid",
-        help="grid: exhaustive combinations. random/evolutionary: seed-driven sampling.",
+        help=(
+            "grid: exhaustive combinations. random: seed-driven sampling. "
+            "mutation_search: a seeded population mutated for --generations rounds, "
+            "with no fitness and no selection. evolutionary: the old name of "
+            "mutation_search, kept so saved commands still run."
+        ),
     )
     parser.add_argument(
         "--n-samples",
@@ -2751,7 +2756,7 @@ def handle_generate_strategies(args: argparse.Namespace) -> int:
             seed=args.random_seed,
         )
     else:
-        generator = EvolutionaryGenerator(
+        generator = MutationSearchGenerator(
             seed=args.random_seed,
             population_size=args.population_size,
             generations=args.generations,
