@@ -47,6 +47,7 @@ can be set from the YAML. Everything else uses the code default.
 | `portfolio_max_drawdown_pct` | `0.15` (15%) | Alias used by `PortfolioDrawdownGovernanceService` for the drawdown ladder trigger. If both this and `max_drawdown_limit` are set, the ladder uses this field. | no — set in code default |
 | `portfolio_drawdown_action` | `"pause_new_trading"` | What the portfolio drawdown ladder does at breach. Options: `"pause_new_trading"`, `"reduce_positions"`, `"halt_all"`. | no — set in code default |
 | `portfolio_drawdown_recovery_mode` | `"manual_resume_required"` | How the system recovers after a drawdown breach. `"manual_resume_required"` = operator must call the resume endpoint. `"auto_recover"` = resumes automatically once drawdown heals. | no — set in code default |
+| `drawdown_ladder_mode` | `"observe"` | **Per-strategy drawdown ladder mode** (`DrawdownGovernanceService`). `"observe"` = evaluate and emit events and metrics only. `"enforce"` = also store the ladder state and apply the allocation scalars (WARNING 0.5, PROBATION 0.25, SUSPENDED/BREACHED 0). Before 2026-12-29 the mode was not a setting and always ran as observe. Set through the settings API or `atp settings set`; any other value is refused. | yes |
 | `notify_drawdown_alerts` | `True` | Emit audit-log entries when drawdown thresholds are crossed. | no |
 | `notify_strategy_promotion_events` | `True` | Emit audit-log entries on every governance promotion. | no |
 | `notify_strategy_demotion_events` | `True` | Emit audit-log entries on every governance demotion. | no |

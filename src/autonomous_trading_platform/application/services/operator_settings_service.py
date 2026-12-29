@@ -3,6 +3,9 @@
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
+from autonomous_trading_platform.contracts.governance.drawdown_governance import (
+    DrawdownLadderMode,
+)
 from autonomous_trading_platform.storage.sor.repositories.core.operator_settings_repository import (
     OperatorSettingsRepository,
 )
@@ -40,6 +43,8 @@ class OperatorSettingsDTO:
     # Portfolio-rotation tier switches (plan 3.3(0), Finding 17)
     portfolio_mode_enabled: bool = False
     bench_management_enabled: bool = False
+    # Per-strategy drawdown ladder: observe (events only) or enforce ([9.8 #2])
+    drawdown_ladder_mode: str = "observe"
 
 
 class OperatorSettingsService:
@@ -66,6 +71,15 @@ class OperatorSettingsService:
         before = asdict(self._to_dto(current))
 
         clean_updates = {key: value for key, value in updates.items() if value is not None}
+
+        if "drawdown_ladder_mode" in clean_updates:
+            try:
+                clean_updates["drawdown_ladder_mode"] = DrawdownLadderMode(
+                    str(clean_updates["drawdown_ladder_mode"])
+                ).value
+            except ValueError as exc:
+                allowed = ", ".join(mode.value for mode in DrawdownLadderMode)
+                raise ValueError(f"drawdown_ladder_mode must be one of: {allowed}.") from exc
 
         updated = self._settings_repo.update_current(
             clean_updates,
@@ -160,4 +174,5 @@ class OperatorSettingsService:
             ),
             portfolio_mode_enabled=bool(getattr(row, "portfolio_mode_enabled", False)),
             bench_management_enabled=bool(getattr(row, "bench_management_enabled", False)),
+            drawdown_ladder_mode=str(getattr(row, "drawdown_ladder_mode", None) or "observe"),
         )

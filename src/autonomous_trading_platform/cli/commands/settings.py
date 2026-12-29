@@ -557,6 +557,7 @@ def _row_to_payload(row) -> dict[str, Any]:
         "portfolio_max_drawdown_pct",
         "portfolio_drawdown_action",
         "portfolio_drawdown_recovery_mode",
+        "drawdown_ladder_mode",
         "updated_by",
     ]
     payload = {field: getattr(row, field) for field in fields if hasattr(row, field)}

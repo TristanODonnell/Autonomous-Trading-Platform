@@ -189,6 +189,7 @@ def _apply_operator_settings(*, session: Session, patch: dict[str, Any], now: da
         "portfolio_drawdown_action": ("portfolio_drawdown_action", str),
         "portfolio_drawdown_recovery_mode": ("portfolio_drawdown_recovery_mode", str),
         "portfolio_max_drawdown_pct": ("portfolio_max_drawdown_pct", float),
+        "drawdown_ladder_mode": ("drawdown_ladder_mode", _to_drawdown_ladder_mode),
     }
 
     for fixture_key, (model_field, coerce) in field_map.items():
@@ -404,6 +405,15 @@ def _reset_strategy_checkpoint(*, session: Session, strategy_id: str) -> None:
     row = session.get(StrategyRuntimeState, strategy_id)
     if row is not None:
         row.last_evaluated_bar_timestamp = None
+
+
+def _to_drawdown_ladder_mode(value: Any) -> str:
+    from autonomous_trading_platform.contracts.governance.drawdown_governance import (
+        DrawdownLadderMode,
+    )
+
+    # Raises on an unknown mode: a fixture that asks for a mode must get that mode.
+    return DrawdownLadderMode(str(value).strip().lower()).value
 
 
 def _to_bool(value: Any) -> bool:
