@@ -221,3 +221,13 @@ def test_ci_checks_the_layer_rules() -> None:
 
     assert any(command.strip() == "lint-imports" for command in commands)
     assert any("-c requirements-dev.txt" in command for command in commands)
+
+
+def test_ci_generates_the_frontend_api_types() -> None:
+    job = _ci_job("frontend-types")
+    commands = _run_commands(job)
+
+    assert any("scripts/generate_frontend_api_types.sh" in command for command in commands)
+    assert (REPO_ROOT / "scripts" / "generate_frontend_api_types.sh").stat().st_mode & 0o111, (
+        "the script must be executable: the job runs it directly"
+    )
