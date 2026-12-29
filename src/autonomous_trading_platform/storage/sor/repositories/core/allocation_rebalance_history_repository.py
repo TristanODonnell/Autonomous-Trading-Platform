@@ -25,7 +25,9 @@ class AllocationRebalanceHistoryRepository:
     def get_by_rebalance_id(self, rebalance_id: str) -> AllocationRebalanceHistory | None:
         return cast(
             AllocationRebalanceHistory | None,
-            self._session.get(AllocationRebalanceHistory, rebalance_id),
+            # populate_existing: read the row as committed now, not as this session
+            # may have loaded it before the rebalance lock was taken.
+            self._session.get(AllocationRebalanceHistory, rebalance_id, populate_existing=True),
         )
 
     def get_last_completed(self) -> AllocationRebalanceHistory | None:

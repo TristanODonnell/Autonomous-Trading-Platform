@@ -254,7 +254,34 @@ class QualityBasedReallocationService:
                 now=now,
             )
 
-        # --- Idempotency guard: detect retries of an already-completed run ---
+        # --- Advisory lock (PostgreSQL): transaction-scoped, auto-releases on commit/rollback ---
+        # Taken before the retry and interval guards, so every guard below reads what
+        # the previous holder committed. With the guards ahead of the lock, a caller
+        # could read "nothing recent", wait out another rebalance, then take the free
+        # lock and rebalance again inside the interval ([3.8 #5]).
+        if not self._try_acquire_advisory_lock(self._session):
+            logger.warning(
+                "REBALANCE_SKIPPED_CONCURRENT",
+                extra={
+                    "rebalance_id": rebalance_id,
+                    "skip_reason": "advisory_lock_unavailable",
+                    "lock_key": _REBALANCE_ADVISORY_LOCK_KEY,
+                    "actor": actor,
+                    "run_id": run_id,
+                },
+            )
+            return self._record_skipped(
+                run_id=run_id,
+                rebalance_id=rebalance_id,
+                actor=actor,
+                trigger_source=trigger_source,
+                settings=settings,
+                skipped_reason="concurrent_lock",
+                status="skipped_concurrent",
+                now=now,
+            )
+
+        # --- Idempotency guard (inside the lock): retries of an already-completed run ---
         if rebalance_run_id is not None:
             existing = self._rebalance_history_repo.get_by_rebalance_id(rebalance_run_id)
             if existing is not None and existing.status in _TERMINAL_STATUSES:
@@ -267,7 +294,7 @@ class QualityBasedReallocationService:
                     now=now,
                 )
 
-        # --- Interval guard ---
+        # --- Interval guard (inside the lock) ---
         _raw_interval = getattr(settings, "min_rebalance_interval_hours", None)
         interval_hours = (
             float(_raw_interval) if _raw_interval is not None else _DEFAULT_INTERVAL_HOURS
@@ -300,29 +327,6 @@ class QualityBasedReallocationService:
                         status="skipped_interval",
                         now=now,
                     )
-
-        # --- Advisory lock (PostgreSQL): transaction-scoped, auto-releases on commit/rollback ---
-        if not self._try_acquire_advisory_lock(self._session):
-            logger.warning(
-                "REBALANCE_SKIPPED_CONCURRENT",
-                extra={
-                    "rebalance_id": rebalance_id,
-                    "skip_reason": "advisory_lock_unavailable",
-                    "lock_key": _REBALANCE_ADVISORY_LOCK_KEY,
-                    "actor": actor,
-                    "run_id": run_id,
-                },
-            )
-            return self._record_skipped(
-                run_id=run_id,
-                rebalance_id=rebalance_id,
-                actor=actor,
-                trigger_source=trigger_source,
-                settings=settings,
-                skipped_reason="concurrent_lock",
-                status="skipped_concurrent",
-                now=now,
-            )
 
         # --- Row-based concurrent guard (defense-in-depth; primary guard for SQLite) ---
         active_lock = self._rebalance_history_repo.get_active_lock(now=now)

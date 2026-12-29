@@ -38,7 +38,9 @@ def throwaway_postgres_schema() -> Iterator[tuple[Engine, sessionmaker[Session]]
 
     engine = create_engine(
         integration_database_url(),
-        connect_args={"options": f"-csearch_path={schema}"},
+        # lock_timeout: a test that would wait on another session's lock fails after
+        # ten seconds instead of hanging the run.
+        connect_args={"options": f"-csearch_path={schema} -clock_timeout=10000"},
     )
     try:
         Base.metadata.create_all(bind=engine)
