@@ -361,6 +361,12 @@ class QualityBasedReallocationService:
 
         wall_start = perf_counter()
 
+        # Nothing below may commit or roll back until the single commit at the end of
+        # this block: either would release the advisory lock and let a second
+        # rebalance start while this one is still writing overrides. Everything here
+        # only flushes. Held in place by tests/application/services/
+        # test_rebalance_concurrency.py (one commit after the lock) and, on Postgres,
+        # tests/integration/test_rebalance_lock_postgres.py (lock held at every step).
         try:
             inputs = self._load_strategy_inputs(
                 settings=settings, now=now, rebalance_id=rebalance_id

@@ -528,3 +528,108 @@ def test_rebalance_id_embedded_in_override_reason(db_session: Session) -> None:
     overrides = db_session.query(AllocationOverrides).filter_by(is_active=True).all()
     for override in overrides:
         assert fixed_id in override.override_reason
+
+
+# ---------------------------------------------------------------------------
+# Nothing commits while the lock is held ([3.8 #9])
+#
+# The advisory lock is transaction-scoped: the first commit or rollback on the session
+# releases it. A commit in the middle of a rebalance would hand the lock to a second
+# caller while the first is still writing overrides.
+# ---------------------------------------------------------------------------
+
+
+def _record_lock_and_transaction_ends(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    """Record, in order, the lock being taken and every commit or rollback after it."""
+    events: list[str] = []
+    real_commit, real_rollback = session.commit, session.rollback
+    real_acquire = QualityBasedReallocationService._try_acquire_advisory_lock
+
+    def commit() -> None:
+        events.append("commit")
+        real_commit()
+
+    def rollback() -> None:
+        events.append("rollback")
+        real_rollback()
+
+    def acquire(lock_session: Session) -> bool:
+        events.append("lock")
+        return real_acquire(lock_session)
+
+    monkeypatch.setattr(session, "commit", commit)
+    monkeypatch.setattr(session, "rollback", rollback)
+    monkeypatch.setattr(
+        QualityBasedReallocationService, "_try_acquire_advisory_lock", staticmethod(acquire)
+    )
+    return events
+
+
+def _seed_two_unequal_strategies(session: Session, **settings: object) -> None:
+    _seed_policy(session)
+    _seed_strategy(session, "alpha", sharpe=2.0, total_return=0.30)
+    _seed_strategy(session, "beta", sharpe=0.2, total_return=0.01)
+    OperatorSettingsRepository(session).update_current(
+        {"auto_rebalance_enabled": True, "notify_allocation_rebalance_events": True, **settings},
+        updated_by="test",
+    )
+
+
+def test_applied_rebalance_commits_once_after_taking_the_lock(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_two_unequal_strategies(db_session)
+    events = _record_lock_and_transaction_ends(db_session, monkeypatch)
+
+    result = _make_service(db_session).rebalance(actor="test")
+
+    assert result.skipped_reason is None
+    assert result.allocation_changes_count > 0
+    assert events[events.index("lock") :] == ["lock", "commit"]
+
+
+def test_noop_rebalance_commits_once_after_taking_the_lock(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_two_unequal_strategies(db_session, min_rebalance_interval_hours=0.0)
+    _make_service(db_session).rebalance(actor="test")
+    events = _record_lock_and_transaction_ends(db_session, monkeypatch)
+
+    result = _make_service(db_session).rebalance(actor="test")
+
+    assert result.noop is True
+    assert events[events.index("lock") :] == ["lock", "commit"]
+
+
+def test_interval_skip_commits_once_after_taking_the_lock(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_two_unequal_strategies(db_session)
+    _make_service(db_session).rebalance(actor="test")
+    events = _record_lock_and_transaction_ends(db_session, monkeypatch)
+
+    result = _make_service(db_session).rebalance(actor="test")
+
+    assert result.skipped_reason == "interval_guard"
+    assert events[events.index("lock") :] == ["lock", "commit"]
+
+
+def test_failed_rebalance_rolls_back_before_anything_else_is_committed(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_two_unequal_strategies(db_session)
+    events = _record_lock_and_transaction_ends(db_session, monkeypatch)
+    service = _make_service(db_session)
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("override write failed")
+
+    monkeypatch.setattr(service, "_write_auto_overrides", boom)
+    with pytest.raises(RuntimeError):
+        service.rebalance(actor="test")
+
+    # The rollback ends the rebalance (and releases the lock); the commit after it
+    # only records the failure.
+    assert events[events.index("lock") :][:2] == ["lock", "rollback"]

@@ -251,3 +251,46 @@ def test_the_running_row_of_a_rebalance_in_flight_is_invisible_to_other_connecti
         assert _statuses(sessions) == ["completed"]
     finally:
         session_a.close()
+
+
+# ---------------------------------------------------------------------------
+# [3.8 #9] the lock is held from the guards to the final commit
+# ---------------------------------------------------------------------------
+
+_STEPS_OF_AN_APPLIED_REBALANCE = (
+    "_load_strategy_inputs",
+    "_persist_quality_scores",
+    "_write_auto_overrides",
+    "_audit",
+    "_emit_rebalance_notification",
+)
+
+
+def test_the_lock_is_held_at_every_step_of_an_applied_rebalance(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit anywhere between taking the lock and the final commit would release it
+    early; another connection tries to take it at each step and must be refused."""
+    with sessions() as setup:
+        OperatorSettingsRepository(setup).update_current(
+            {"notify_allocation_rebalance_events": True}, updated_by="test"
+        )
+    session_a = sessions()
+    try:
+        lock_free_at: dict[str, bool] = {}
+        service_a = QualityBasedReallocationService(session=session_a)
+        for step in _STEPS_OF_AN_APPLIED_REBALANCE:
+
+            def probe(step: str = step) -> None:
+                lock_free_at[step] = _lock_is_free(sessions)
+
+            _run_other_process_when(service_a, step, probe, monkeypatch)
+
+        result = service_a.rebalance(actor="process-a")
+
+        assert result.skipped_reason is None
+        assert result.allocation_changes_count > 0
+        assert lock_free_at == dict.fromkeys(_STEPS_OF_AN_APPLIED_REBALANCE, False)
+        assert _lock_is_free(sessions)
+    finally:
+        session_a.close()
