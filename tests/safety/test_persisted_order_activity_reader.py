@@ -211,7 +211,8 @@ class TestRepeatInBar:
                 "strategy_id": "momentum_v1",
             }
             query.update(overrides)
-            return reader.has_matching_order_in_bar(**query)
+            matched: bool = reader.has_matching_order_in_bar(**query)
+            return matched
 
         assert matches()
         assert not matches(side=Side.SELL)

@@ -32,7 +32,8 @@ _BACKOFF_JITTER_RANGE = (0.5, 1.5)
 
 def _status_code(exc: BaseException) -> int | None:
     if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code
+        status_code: int = exc.response.status_code
+        return status_code
     return None
 
 

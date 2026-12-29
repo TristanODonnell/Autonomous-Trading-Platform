@@ -561,7 +561,7 @@ def _retry_waits(monkeypatch: pytest.MonkeyPatch, **service_kwargs: Any) -> list
         max_attempts=3,
         **service_kwargs,
     )
-    assert service.submit(_intent()) == _BROKER_ORDER
+    assert service.submit(_intent()) == _BROKER_ORDER  # type: ignore[arg-type]
     return waits
 
 
