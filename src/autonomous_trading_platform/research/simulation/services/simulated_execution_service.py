@@ -22,6 +22,22 @@ _FILL_NS = uuid5(NAMESPACE_URL, "autonomous-trading-platform:fill")
 _ORDER_NS = uuid5(NAMESPACE_URL, "autonomous-trading-platform:order")
 
 
+# The fill-model settings that draw random numbers.
+_STOCHASTIC_SETTINGS = (
+    "partial_fill_probability",
+    "order_rejection_probability",
+    "fill_probability_on_touch",
+)
+
+
+class UnseededStochasticFillError(RuntimeError):
+    """A random fill setting is on and the service holds no seeded generator.
+
+    Such a run could not be replayed: its fills would differ every time. The service
+    refuses to fill rather than seed itself from the clock (backlog [7.5 #2]).
+    """
+
+
 @dataclasses.dataclass(slots=True)
 class FillBatch:
     """Result of a fill pass: completed fills plus orders that could not be fully executed."""
@@ -42,9 +58,11 @@ class SimulatedExecutionService:
         self.simulation_cost_model_service = simulation_cost_model_service
         self.fill_model_config = fill_model_config
         # Isolated RNG for all stochastic decisions (F-01 partial fills, F-02 rejection,
-        # R-07 touch probability). Caller must provide a seeded instance via reset_for_run()
-        # before each simulation run to guarantee deterministic replay.
-        self._rng: random.Random = rng if rng is not None else random.Random()
+        # R-07 touch probability). The caller provides a seeded instance, here or via
+        # reset_for_run() before each run. There is no fallback: with none, a fill model
+        # that has a random setting on is refused (UnseededStochasticFillError), and one
+        # with every random setting off (the platform's) never asks for it.
+        self._rng: random.Random | None = rng
         # Monotonic counter reset at the start of each run; used as part of the
         # deterministic key for fill_id / broker_order_id generation (P-01).
         self._fill_counter: int = 0
@@ -63,13 +81,17 @@ class SimulatedExecutionService:
           - isolated, seeded RNG (no cross-run state leakage)
           - cost multiplier from this run's request, never carried over from a
             previous stress run
+
+        ``rng`` replaces the generator every time. With none the service is left
+        without one: the previous run's generator, part-way through its stream, is
+        never carried into this run. That is fine for a fill model with no random
+        setting on; one that has a random setting on is then refused at its first fill.
         """
         if cost_multiplier < 0:
             raise ValueError(f"cost_multiplier must be >= 0, got {cost_multiplier}")
         self._fill_counter = 0
         self._cost_multiplier = Decimal(str(cost_multiplier))
-        if rng is not None:
-            self._rng = rng
+        self._rng = rng
 
     @property
     def cost_model_summary(self) -> dict:
@@ -91,6 +113,10 @@ class SimulatedExecutionService:
         order_intents: list[Any],
         bars_at_timestamp: dict[str, Any],
     ) -> FillBatch:
+        # Before anything is filled: a pass that would draw unseeded random numbers
+        # is refused whole, not after the orders that happened to need no draw.
+        self._seeded_rng()
+
         fills: list[Fill] = []
         carry_forward: list[Any] = []
 
@@ -154,6 +180,35 @@ class SimulatedExecutionService:
     # Volume participation helpers (R-04)
     # ------------------------------------------------------------------
 
+    def _seeded_rng(self) -> random.Random | None:
+        """The seeded generator for this run's random decisions; None when no random
+        setting is on and none was given.
+
+        Raises UnseededStochasticFillError when a random setting is on and the service
+        holds no generator: the caller forgot to seed the run.
+        """
+        if self._rng is not None:
+            return self._rng
+        switched_on = [
+            name
+            for name in _STOCHASTIC_SETTINGS
+            if getattr(self.fill_model_config, name) is not None
+        ]
+        if switched_on:
+            raise UnseededStochasticFillError(
+                f"the fill model has a random setting on ({', '.join(switched_on)}) and the "
+                "execution service holds no seeded generator: pass rng=random.Random(seed) "
+                "to SimulatedExecutionService or to reset_for_run() before the run"
+            )
+        return None
+
+    def _draw_rng(self) -> random.Random:
+        """The generator a random decision draws from."""
+        rng = self._seeded_rng()
+        if rng is None:  # pragma: no cover - only reached with a random setting on
+            raise UnseededStochasticFillError("no seeded generator for a random fill decision")
+        return rng
+
     def _cap_by_participation(self, qty: Decimal, bar: Any) -> Decimal:
         rate = self.fill_model_config.max_volume_participation_rate
         if rate is None:
@@ -185,8 +240,9 @@ class SimulatedExecutionService:
         if prob is None:
             return qty
 
-        if self._rng.random() < prob:
-            fraction = self._rng.uniform(
+        rng = self._draw_rng()
+        if rng.random() < prob:
+            fraction = rng.uniform(
                 self.fill_model_config.partial_fill_min_fraction,
                 self.fill_model_config.partial_fill_max_fraction,
             )
@@ -233,7 +289,7 @@ class SimulatedExecutionService:
         prob = self.fill_model_config.order_rejection_probability
         if prob is None:
             return False
-        return self._rng.random() < prob
+        return self._draw_rng().random() < prob
 
     def _unfilled_limit_result(self, intent: Any, original_qty: Decimal) -> FillBatch:
         """Return the appropriate empty-fill result for an eligible-but-unfilled limit order.
@@ -301,7 +357,7 @@ class SimulatedExecutionService:
         # the order was at the front of the queue.
         if not is_gap_open:
             touch_prob = self.fill_model_config.fill_probability_on_touch
-            if touch_prob is not None and self._rng.random() >= touch_prob:
+            if touch_prob is not None and self._draw_rng().random() >= touch_prob:
                 # Touch-rejected: expire or carry forward depending on DAY expiry config.
                 return self._unfilled_limit_result(intent, original_qty)
 
