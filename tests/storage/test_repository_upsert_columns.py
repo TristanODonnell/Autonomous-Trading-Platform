@@ -199,10 +199,6 @@ def test_no_repository_copies_by_database_column_name() -> None:
 _LOOKUP_VALUES: dict[str, dict[str, Any]] = {
     "RuntimeControlStateRepository.save": {"control_id": "global"},
 }
-# Lookup columns that are neither the primary key nor under a unique constraint.
-_EXTRA_LOOKUP_COLUMNS: dict[str, set[str]] = {
-    "FillQualityMetricsRepository.upsert_by_intent_id": {"intent_id"},
-}
 
 # Methods that take an ORM row but deliberately do not copy every column onto the
 # existing row. Each needs a reason; anything else must copy everything.
@@ -315,7 +311,7 @@ def _build_row(model: type, variant: int, token: str, label: str) -> Any:
     """A row with every mapped column set. The key columns are the same for both
     variants (and unique per test through ``token``); every other column differs."""
     lookup = _LOOKUP_VALUES.get(label, {})
-    fixed = _fixed_columns(model) | _EXTRA_LOOKUP_COLUMNS.get(label, set())
+    fixed = _fixed_columns(model)
     values: dict[str, Any] = {}
     for attr in sa.inspect(model).column_attrs:
         (column,) = attr.columns
@@ -381,8 +377,8 @@ def test_upsert_onto_an_existing_row_writes_every_column(
 
     upsert(second)
     assert second not in db_session, (
-        "the second write did not find the first row and was added as a new one: put the "
-        "lookup columns under a unique constraint or add them to _LOOKUP_VALUES"
+        "the second write did not find the first row and was added as a new one: the "
+        "lookup columns must be the primary key or unique in the model, or in _LOOKUP_VALUES"
     )
     db_session.flush()
     db_session.expire_all()

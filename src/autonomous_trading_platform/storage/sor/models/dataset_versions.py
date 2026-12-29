@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from sqlalchemy import Date, Integer, String
+from sqlalchemy import Date, Index, Integer, String
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -17,6 +17,11 @@ from .helpers.sa_types import UTCDateTimeType
 
 class DatasetVersions(Base):
     __tablename__ = "dataset_versions"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_dataset_versions_created_at", "created_at"),
+        Index("ix_dataset_versions_validation_status", "validation_status"),
+    )
 
     dataset_version_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     dataset_name: Mapped[str] = mapped_column(String(64), nullable=False)

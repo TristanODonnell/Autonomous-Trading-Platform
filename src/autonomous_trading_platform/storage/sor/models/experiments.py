@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import String
+from sqlalchemy import Index, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -14,6 +14,8 @@ from .helpers.sa_types import UTCDateTimeType
 
 class Experiments(Base):
     __tablename__ = "experiments"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (Index("ix_experiments_status", "status"),)
 
     experiment_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     experiment_name: Mapped[str] = mapped_column(String(128), nullable=False)

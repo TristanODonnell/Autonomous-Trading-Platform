@@ -14,7 +14,7 @@ from autonomous_trading_platform.contracts.common.enums import SignalDirection
 from autonomous_trading_platform.contracts.common.types import Money, Quantity, UTCDateTime
 
 from .base import Base
-from .helpers.sa_types import UUID_PK, MoneyType, QuantityType, UTCDateTimeType
+from .helpers.sa_types import UUID_PK, QuantityType, UTCDateTimeType
 
 
 class Signal(Base):
@@ -34,7 +34,9 @@ class Signal(Base):
     params: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     strategy_version: Mapped[str | None] = mapped_column(String, nullable=True)
     feature_snapshot_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    target_exposure: Mapped[Money | None] = mapped_column(MoneyType(), nullable=True)
+    # A fraction of capital, NUMERIC(18, 9) in the database (migration jj00kk11ll22):
+    # the nine-decimal Decimal type, not the six-decimal money type.
+    target_exposure: Mapped[Money | None] = mapped_column(QuantityType(), nullable=True)
 
     __table_args__ = (
         UniqueConstraint(
