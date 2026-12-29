@@ -856,7 +856,8 @@ SCENARIOS: dict[str, Scenario] = {
             "after a reconciliation failure freezes trading, no order goes out",
             ("order_sent_after_trading_freeze",),
             open_freeze_does_not_stop_orders,
-            open_defect="new",
+            open_defect="known gap (docs/backend/runtime/failure-modes.md: the freeze is a stub), "
+            "not in the backlog",
         ),
         Scenario(
             "open_kill_switch_between_orders",

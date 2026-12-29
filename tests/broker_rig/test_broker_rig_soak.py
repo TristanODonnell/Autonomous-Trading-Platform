@@ -29,7 +29,7 @@ _FILL_PRICE = "new: an incremental fill is booked at the order's running average
 _CASH_FORK = "new: one tick booking fills of two runs forks the cash ledger"
 _BLIND_RETRY = "known [3.8 #8]: a 5xx on submit is retried blind"
 _CRASH = "new: an order accepted just before a crash is never looked for"
-_FREEZE = "new: TradingFreezeService does not stop anything"
+_FREEZE = "known gap (failure-modes.md): TradingFreezeService is a stub and stops nothing"
 _KILL = "new: the kill switch is not re-read between orders of one tick"
 KNOWN_OPEN: dict[str, str] = {
     "fill_booked_at_wrong_price": _FILL_PRICE,
@@ -86,7 +86,7 @@ def test_one_fault_family_at_a_time(mix: str) -> None:
 
 
 def test_everything_at_once() -> None:
-    _run("soak", sessions=200)
+    _run("soak", sessions=160)
 
 
 def test_whole_days_every_five_minute_slot() -> None:

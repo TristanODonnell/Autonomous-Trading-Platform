@@ -438,7 +438,7 @@ class RigWorld:
             )
 
         symbols = list(self.config.symbols)
-        patches = [
+        patches: list[Any] = [
             # A fence, not a seam: every real httpx transport is shut while a world is
             # open, so a client the rig did not hand out fails loudly instead of calling
             # the broker. The scripted broker's MockTransport is a different class.
@@ -750,7 +750,7 @@ def _new_engine() -> Engine:
     compiler = _sqlite.base.SQLiteTypeCompiler
     compiler.visit_JSONB = lambda self, type_, **kw: self.visit_JSON(JSON(), **kw)  # type: ignore[attr-defined]
     compiler.visit_ARRAY = lambda self, type_, **kw: self.visit_TEXT(Text(), **kw)  # type: ignore[attr-defined]
-    compiler.visit_UUID = lambda self, type_, **kw: self.visit_VARCHAR(String(36), **kw)  # type: ignore[attr-defined]
+    compiler.visit_UUID = lambda self, type_, **kw: self.visit_VARCHAR(String(36), **kw)  # type: ignore[method-assign]
     Base.metadata.create_all(bind=engine)
     return engine
 

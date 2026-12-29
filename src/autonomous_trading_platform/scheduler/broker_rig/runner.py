@@ -172,7 +172,8 @@ def parse_fault_mix(text: str) -> RigFaults:
             )
             mix = replace(mix, broker=replace(mix.broker, **{name: value}))
         elif name in own_names:
-            mix = replace(mix, **{name: raw if name == "calendar" else float(raw)})
+            own: dict[str, Any] = {name: raw if name == "calendar" else float(raw)}
+            mix = replace(mix, **own)
         else:
             known = ", ".join(sorted(broker_names | own_names))
             raise ValueError(f"unknown fault {name!r}; known: {known}")
@@ -588,9 +589,12 @@ class _SessionPlan:
         if self.death_at == position:
             hooks.append(_die_on_post(self.death_on_post, self.death_after, result))
         if hooks:
-            world.broker.on_request = lambda broker, request: (
-                [h(broker, request) for h in hooks] and None
-            )
+
+            def run_hooks(broker: ScriptedBroker, request: httpx.Request) -> None:
+                for hook in hooks:
+                    hook(broker, request)
+
+            world.broker.on_request = run_hooks
 
 
 def _is_order_post(request: httpx.Request) -> bool:
