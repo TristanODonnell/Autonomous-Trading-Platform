@@ -448,7 +448,10 @@ def test_percent_caps_with_equity_report_nothing(counter: _Counter) -> None:
 def test_a_configured_sector_cap_with_no_sector_data_is_reported(
     counter: _Counter, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """MAX_SECTOR_EXPOSURE_PCT set, no sector map handed in: the check returns at once."""
+    """MAX_SECTOR_EXPOSURE_PCT set, no sector map handed in: reported when the service
+    is built, and (safety N7) the buy is refused."""
+    from autonomous_trading_platform.safety.errors import SectorCapNotEnforceableError
+
     with caplog.at_level(logging.WARNING):
         service = _pct_cap_service(
             total_equity="1000000",
@@ -459,9 +462,11 @@ def test_a_configured_sector_cap_with_no_sector_data_is_reported(
     record = _record(caplog, "pre_trade_risk.sector_cap_configured_not_enforced")
     assert record.sectors == ["Technology"]
     assert record.default_limit_pct == 0.25
+    assert record.levelno == logging.ERROR
     assert counter.events() == ["pre_trade_risk.sector_cap_configured_not_enforced"]
 
-    service.assert_order_allowed(_buy(), now=datetime.now(UTC))  # unchanged: allowed
+    with pytest.raises(SectorCapNotEnforceableError):
+        service.assert_order_allowed(_buy(), now=datetime.now(UTC))
 
 
 def test_no_sector_cap_configured_reports_nothing(counter: _Counter) -> None:

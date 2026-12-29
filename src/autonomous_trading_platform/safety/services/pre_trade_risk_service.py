@@ -12,6 +12,7 @@ from autonomous_trading_platform.safety.errors import (
     ExposureNotComputableError,
     GrossExposureLimitExceededError,
     PortfolioSymbolExposureLimitExceededError,
+    SectorCapNotEnforceableError,
     SectorConcentrationLimitExceededError,
     SymbolExposureLimitExceededError,
 )
@@ -73,28 +74,63 @@ class PreTradeRiskService:
         self._audit_log_repo = audit_log_repo
         self._report_sector_cap_without_sector_data()
 
-    def _report_sector_cap_without_sector_data(self) -> None:
-        """A sector cap is configured and this service was given no sector data.
-
-        `_assert_sector_concentration` returns at once without a sector reader, so
-        the configured cap checks nothing. Whether to trade is unchanged; the gap is
-        reported each time the service is built.
-        """
-        if self._sector_reader is not None:
-            return
+    def _configured_sector_caps(self) -> tuple[list[str], float | None]:
+        """The sectors with their own cap, and the default cap (None when not set)."""
         per_sector = self._max_sector_exposure_pct
         sectors = sorted(per_sector) if isinstance(per_sector, dict) else []
         default = self._default_max_sector_exposure_pct
         has_default = isinstance(default, int | float) and not isinstance(default, bool)
-        if not sectors and not has_default:
+        return sectors, (float(default) if has_default and default is not None else None)
+
+    def _sector_cap_without_sector_data(self) -> bool:
+        if self._sector_reader is not None:
+            return False
+        sectors, default = self._configured_sector_caps()
+        return bool(sectors) or default is not None
+
+    def _report_sector_cap_without_sector_data(self) -> None:
+        """A sector cap is configured and this service was given no sector data.
+
+        The cap cannot be checked. It is reported, at error level, each time the
+        service is built, and `_assert_sector_concentration` refuses orders that add
+        exposure (unless the operator's unknown-sector policy is `warn_allow`).
+        """
+        if not self._sector_cap_without_sector_data():
             return
+        sectors, default = self._configured_sector_caps()
         record_swallowed_fault(
             logger,
             "pre_trade_risk.sector_cap_configured_not_enforced",
             component="safety.pre_trade_risk",
+            level=logging.ERROR,
             sectors=sectors,
-            default_limit_pct=default if has_default else None,
+            default_limit_pct=default,
             reason="no sector map was given to the safety context",
+            effect=(
+                "orders are let through (UNKNOWN_SECTOR_POLICY=warn_allow)"
+                if self._unknown_sector_policy == "warn_allow"
+                else "orders that add exposure are refused"
+            ),
+        )
+
+    def _refuse_sector_cap_without_sector_data(self, order_intent: OrderIntent) -> None:
+        """Refuse an order that adds exposure while the sector cap cannot be checked.
+
+        An order that only reduces a held position passes. So does everything under
+        `warn_allow`: that policy is the operator saying an unknown sector may trade.
+        """
+        if self._unknown_sector_policy == "warn_allow":
+            return
+        held_qty = float(self.risk_state_reader.get_position_qty(order_intent.symbol))
+        signed_qty = self._signed_order_qty(order_intent)
+        if held_qty != 0 and held_qty * signed_qty < 0 and abs(signed_qty) <= abs(held_qty):
+            return
+        sectors, default = self._configured_sector_caps()
+        raise SectorCapNotEnforceableError(
+            f"Order for {order_intent.symbol} refused: a sector cap is configured "
+            f"(sectors {sectors}, default {default}) and the safety context has no "
+            "symbol-to-sector map, so the cap cannot be checked. Remove the cap from "
+            "the configuration or supply the sector map."
         )
 
     def assert_order_allowed(self, order_intent: OrderIntent, now: datetime) -> None:
@@ -503,6 +539,8 @@ class PreTradeRiskService:
         now: datetime,
     ) -> None:
         if self._sector_reader is None:
+            if self._sector_cap_without_sector_data():
+                self._refuse_sector_cap_without_sector_data(order_intent)
             return
         if not self._max_sector_exposure_pct and self._default_max_sector_exposure_pct is None:
             return

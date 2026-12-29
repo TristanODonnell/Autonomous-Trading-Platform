@@ -29,7 +29,7 @@ not change: a gate that read "closed" still reads "closed".
 | `risk_state_reader.position_without_market_value` | A held position has no market value and no price, but has a cost | The exposure caps count it at cost |
 | `risk_state_reader.position_exposure_unknown`, `pre_trade_risk.order_blocked_exposure_unknown` | A held position has no market value, no price and no cost | Orders that add exposure are refused until it has a price; orders that reduce a held position pass |
 | `pre_trade_risk.percent_cap_no_equity_order_blocked` | A percent-of-equity cap (per symbol or per sector) is set and equity is zero or missing | An order that adds exposure is refused; one that reduces a held position passes |
-| `pre_trade_risk.sector_cap_configured_not_enforced` | A sector cap is configured and the safety context was built without a sector map | The sector check is skipped |
+| `pre_trade_risk.sector_cap_configured_not_enforced` | A sector cap is configured and the safety context was built without a sector map (the platform has no sector data source yet) | Orders that add exposure are refused until the cap is unset or a sector map is supplied; with `UNKNOWN_SECTOR_POLICY=warn_allow` they are let through |
 | `portfolio_drawdown_governance.broker_equity_unavailable`, `..._unusable` | The drawdown breaker could not read a usable equity from the broker | The trading cycle (or the rebalance) is skipped for that run; the ledger is not measured in the account's place |
 | `order_intent.skipped_missing_price` | An order (an exit included) had no price | The order is dropped for this bar |
 | `corporate_actions.price_fetch_failed` | Prices for due corporate actions could not be fetched | The actions are applied without those prices |

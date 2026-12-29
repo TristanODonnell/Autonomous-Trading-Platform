@@ -43,6 +43,14 @@ class ExposureNotComputableError(SafetyError):
     """
 
 
+class SectorCapNotEnforceableError(SafetyError):
+    """Raised when a sector cap is configured and there is no sector data to check it.
+
+    The cap would otherwise check nothing. Orders that add exposure are refused until
+    the cap is removed from the configuration or a symbol-to-sector map is supplied.
+    """
+
+
 class OrdersPerHourLimitExceededError(SafetyError):
     """Raised when the maximum number of orders per hour has been reached."""
 
