@@ -17,6 +17,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+from typing import Any
 
 import pytest
 
@@ -32,7 +33,11 @@ from autonomous_trading_platform.research.strategy_generation.strategy_generatio
     StrategyGenerationEngine,
 )
 
-_SPACE = {"lookback": [3, 5, 8], "buy_above": [0.0, 0.02], "sell_below": [-0.02, 0.0]}
+_SPACE: dict[str, list[Any]] = {
+    "lookback": [3, 5, 8],
+    "buy_above": [0.0, 0.02],
+    "sell_below": [-0.02, 0.0],
+}
 _OPTIONS = GenerationOptions(seed=5, population_size=5, generations=2, mutation_rate=0.5)
 _LOGGER = "autonomous_trading_platform.research.strategy_generation"
 
@@ -147,6 +152,7 @@ def test_the_command_line_takes_both_names(capsys) -> None:
 
 def _first_json_object(text: str) -> dict:
     decoder = json.JSONDecoder()
+    payload: dict
     payload, _ = decoder.raw_decode(text[text.index("{") :])
     return payload
 

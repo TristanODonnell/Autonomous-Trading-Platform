@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID, uuid5
 
 import pytest
@@ -137,7 +138,7 @@ def _shared_orders() -> list[_Order]:
     return [_Order(symbol) for symbol in _SHARED]
 
 
-_BOTH = {"order_rejection_probability": 0.3, "partial_fill_probability": 0.5}
+_BOTH: dict[str, Any] = {"order_rejection_probability": 0.3, "partial_fill_probability": 0.5}
 
 
 # --- positional: the default, and the old stream draw for draw -------------------
@@ -344,7 +345,10 @@ def test_a_touch_on_a_limit_order_is_keyed_too() -> None:
             _Order(symbol, order_type="limit", limit_price=Decimal("100")) for symbol in symbols
         ]
 
-    settings = {"fill_probability_on_touch": 0.5, "expire_unfilled_limit_orders": True}
+    settings: dict[str, Any] = {
+        "fill_probability_on_touch": 0.5,
+        "expire_unfilled_limit_orders": True,
+    }
     alone = _filled(_service("keyed", **settings), limits(_SHARED))
     with_one_more = _filled(_service("keyed", **settings), limits(("AAA", *_SHARED)))
     with_one_more.pop("AAA", None)

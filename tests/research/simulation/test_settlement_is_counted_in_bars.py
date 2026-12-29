@@ -126,7 +126,8 @@ def _held_back_for(settlement_bars: int) -> timedelta:
         for row in result.trade_logs.to_dict("records")
         if str(row["side"]).lower().endswith("sell")
     ]
-    return (unsettled[-1] + _FIVE_MINUTES) - sales[-1]
+    delay: timedelta = (unsettled[-1] + _FIVE_MINUTES) - sales[-1]
+    return delay
 
 
 @pytest.mark.parametrize("bars", [1, 3, 6])
