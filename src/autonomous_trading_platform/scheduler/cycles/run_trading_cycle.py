@@ -11,8 +11,12 @@ from autonomous_trading_platform.contracts.common.enums import BarInterval, Pric
 from autonomous_trading_platform.contracts.runtime.runtime_job_run import RuntimeJobRun
 from autonomous_trading_platform.execution.errors import ExecutionError
 from autonomous_trading_platform.execution.services.portfolio_drawdown_governance_service import (
+    DRAWDOWN_EQUITY_UNAVAILABLE,
+    DRAWDOWN_GUARD_ERROR,
+    DRAWDOWN_GUARD_PAUSED,
     PortfolioDrawdownConfig,
     PortfolioDrawdownGovernanceService,
+    broker_reports_equity,
     fetch_broker_equity,
 )
 from autonomous_trading_platform.execution.services.trading_freeze_service import (
@@ -1198,11 +1202,14 @@ def _evaluate_portfolio_governance_for_trading(
     Evaluate portfolio drawdown governance and return a skip_reason string if
     trading should be blocked, or None if it may proceed.
 
-    Equity is the broker's live account equity when the broker answers (the ledger
-    drifts, Findings 21 / 25), else the ledger's latest cash snapshot.
+    Equity is the broker's live account equity (the ledger drifts, Findings 21 / 25).
+    The ledger's latest cash snapshot is used only when the broker client has no
+    account to ask (simulated runs). A broker account that cannot be read skips the
+    cycle: the ledger's number is not handed to the guard in its place.
 
-    Fails open: infrastructure errors never block trading.  The governance
-    check is a safety enrichment; it must not become a single point of failure.
+    Fails closed: if the guard cannot be evaluated (settings read, governance state
+    or kill switch write), the cycle is skipped. A drawdown limit that cannot be
+    checked is not a limit (safety doctrine 5: caps that cannot be computed, halt).
     """
     try:
         op_settings = OperatorSettingsRepository(session).get_or_create_default()
@@ -1212,6 +1219,14 @@ def _evaluate_portfolio_governance_for_trading(
 
         equity = fetch_broker_equity(broker_client)
         equity_source = "broker"
+        if equity is None and broker_reports_equity(broker_client):
+            # The account exists and did not answer (or answered nothing usable). The
+            # ledger is not a stand-in: it drifts, and the peak only goes up. Skip.
+            logger.error(
+                "portfolio_governance.broker_equity_unavailable_cycle_skipped",
+                extra={"component": component, "skip_reason": DRAWDOWN_EQUITY_UNAVAILABLE},
+            )
+            return DRAWDOWN_EQUITY_UNAVAILABLE
         if equity is None:
             snap = CashSnapshotRepository(session).get_latest()
             if snap is not None and snap.equity is not None:
@@ -1238,7 +1253,7 @@ def _evaluate_portfolio_governance_for_trading(
                         "triggered_action": evaluation.triggered_action,
                     },
                 )
-                return "portfolio_drawdown_governance_paused"
+                return DRAWDOWN_GUARD_PAUSED
         else:
             # No equity data — check whether a prior breach is persisted.
             if governance_svc.is_trading_blocked():
@@ -1246,7 +1261,7 @@ def _evaluate_portfolio_governance_for_trading(
                     "trading_cycle_blocked_portfolio_drawdown_governance_persisted_state",
                     extra={"component": component},
                 )
-                return "portfolio_drawdown_governance_paused"
+                return DRAWDOWN_GUARD_PAUSED
 
         return None
 
@@ -1255,11 +1270,16 @@ def _evaluate_portfolio_governance_for_trading(
         # for the rest of the trading cycle.
         with contextlib.suppress(Exception):
             session.rollback()
-        logger.warning(
-            "portfolio_governance.trading_check_error_fail_open",
-            extra={"component": component, "error": str(exc)},
+        logger.error(
+            "portfolio_governance.trading_check_error_cycle_skipped",
+            extra={
+                "component": component,
+                "error": str(exc),
+                "error_type": type(exc).__name__,
+                "skip_reason": DRAWDOWN_GUARD_ERROR,
+            },
         )
-        return None
+        return DRAWDOWN_GUARD_ERROR
 
 
 if __name__ == "__main__":

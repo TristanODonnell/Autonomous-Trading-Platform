@@ -98,7 +98,7 @@ def test_allocation_rebalance_cycle_runs_when_flag_true(
     assert history.status == "completed"
 
 
-def test_portfolio_governance_fail_open_rolls_back_session(monkeypatch) -> None:
+def test_portfolio_governance_failure_blocks_and_rolls_back_session(monkeypatch) -> None:
     class FakeCashSnapshotRepository:
         def __init__(self, session) -> None:
             self.session = session
@@ -117,6 +117,9 @@ def test_portfolio_governance_fail_open_rolls_back_session(monkeypatch) -> None:
         def warning(self, *args, **kwargs) -> None:
             pass
 
+        def error(self, *args, **kwargs) -> None:
+            pass
+
     monkeypatch.setattr(
         cycle_module,
         "CashSnapshotRepository",
@@ -130,7 +133,9 @@ def test_portfolio_governance_fail_open_rolls_back_session(monkeypatch) -> None:
         logger=FakeLogger(),
     )
 
-    assert result is None
+    # Safety N2: a guard that cannot be evaluated blocks the rebalance (it used to
+    # return None and let it run).
+    assert result == "portfolio_drawdown_governance_error"
     assert session.rollback_calls == 1
 
 

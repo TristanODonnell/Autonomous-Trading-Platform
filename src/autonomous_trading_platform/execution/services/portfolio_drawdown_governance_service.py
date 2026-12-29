@@ -16,13 +16,34 @@ logger = logging.getLogger(__name__)
 _COMPONENT = "execution.portfolio_drawdown_governance"
 
 
+# Why a cycle was skipped by the drawdown guard (the callers' skip reasons).
+DRAWDOWN_GUARD_PAUSED = "portfolio_drawdown_governance_paused"
+# The broker has an account and its equity could not be read this time.
+DRAWDOWN_EQUITY_UNAVAILABLE = "portfolio_drawdown_equity_unavailable"
+# The guard itself failed (settings read, governance state write, kill switch write).
+DRAWDOWN_GUARD_ERROR = "portfolio_drawdown_governance_error"
+
+
+def broker_reports_equity(broker_client: Any) -> bool:
+    """Whether this broker client has an account whose equity can be asked for.
+
+    The simulated brokers of backtests and replays have none: there the ledger is the
+    only book and the guard measures it. A client that has one must be believed or
+    not at all: when its read fails the guard does not swap in the ledger's number.
+    """
+    return getattr(broker_client, "get_account", None) is not None
+
+
 def fetch_broker_equity(broker_client: Any) -> float | None:
     """The account's live equity from the broker, or None when it cannot be read.
 
     The drawdown ladder measures the real account, not the platform's fill-by-fill ledger:
     the ledger drifts (Findings 21, 25) and a drifted peak either hides a drawdown or
-    reports one the account never had. Callers fall back to the ledger's latest cash
-    snapshot when this returns None, so a broker outage never blocks the cycle.
+    reports one the account never had. When this returns None for a client that has an
+    account (``broker_reports_equity``), the callers skip the cycle: one failed read
+    used to hand the guard the ledger's equity, and its peak, which only goes up, kept
+    a number the account never had. Only a client with no account at all (simulated
+    runs) is measured on the ledger.
     """
     get_account = getattr(broker_client, "get_account", None)
     if get_account is None:
@@ -36,7 +57,7 @@ def fetch_broker_equity(broker_client: Any) -> float | None:
             "portfolio_drawdown_governance.broker_equity_unavailable",
             component=_COMPONENT,
             exc=exc,
-            fallback="ledger_cash_snapshot",
+            fallback="cycle_skipped",
         )
         return None
     if equity is None or math.isnan(equity) or equity <= 0.0:
@@ -45,7 +66,7 @@ def fetch_broker_equity(broker_client: Any) -> float | None:
             logger,
             "portfolio_drawdown_governance.broker_equity_unusable",
             component=_COMPONENT,
-            fallback="ledger_cash_snapshot",
+            fallback="cycle_skipped",
             broker_equity=str(value),
         )
         return None

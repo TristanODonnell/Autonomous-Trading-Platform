@@ -695,9 +695,9 @@ def open_process_death_after_submit(sabotage: Sequence[Sabotage] = ()) -> Scenar
 
 def open_equity_read_failure_moves_the_peak(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The ledger has drifted ($121k against a $97k account) and one account read times
-    out. The drawdown guard must not take the ledger's number for the account's (new:
-    it falls back to the ledger for that tick and its peak, which only ratchets up,
-    keeps the $121k)."""
+    out. The drawdown guard must not take the ledger's number for the account's (fixed:
+    it fell back to the ledger for that tick and its peak, which only ratchets up,
+    kept the $121k; now that tick is skipped)."""
     config = _config(starting_cash=Decimal("97215"), ledger_cash=Decimal("121007"))
     name = "open_equity_read_failure_moves_the_peak"
     options = CheckerOptions(books=False)
@@ -953,7 +953,6 @@ SCENARIOS: dict[str, Scenario] = {
             "one failed account read does not hand the drawdown guard the ledger's equity",
             ("drawdown_peak_above_any_real_equity",),
             open_equity_read_failure_moves_the_peak,
-            open_defect="new (the fallback Finding 21's fix left in)",
         ),
         Scenario(
             "open_process_death_after_submit",

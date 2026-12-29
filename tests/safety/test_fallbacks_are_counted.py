@@ -164,13 +164,14 @@ def test_broker_equity_that_cannot_be_used_is_reported(
     payload: dict[str, str], counter: _Counter, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Zero, negative, not-a-number or missing equity fell back to the ledger without a word
-    (not-a-number was passed on as the equity; it now falls back like the others)."""
+    (not-a-number was passed on as the equity). It is reported, and the caller skips the
+    cycle instead of measuring the ledger."""
     with caplog.at_level(logging.WARNING):
         equity = fetch_broker_equity(SimpleNamespace(get_account=lambda: payload))
 
     assert equity is None
     record = _record(caplog, "portfolio_drawdown_governance.broker_equity_unusable")
-    assert record.fallback == "ledger_cash_snapshot"
+    assert record.fallback == "cycle_skipped"
     assert counter.events() == ["portfolio_drawdown_governance.broker_equity_unusable"]
 
 

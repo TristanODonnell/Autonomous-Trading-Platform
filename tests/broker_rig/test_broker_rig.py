@@ -3,6 +3,7 @@ and each must-have finding turns the rig red when its bug is put back."""
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest import mock
 
@@ -248,16 +249,34 @@ def test_finding_20_put_back_sold_shares_crossed_to_the_other_sleeve() -> None:
     }
 
 
-def test_finding_21_put_back_ladder_reads_the_drifted_ledger() -> None:
-    """Take the broker-equity read away from the drawdown guard: it falls back to the
-    ledger's $121k and records a peak the $97k account never had."""
-    codes = _red(
-        "finding_21_ladder_reads_broker_equity",
-        lambda _world: mock.patch.object(
-            trading_cycle, "fetch_broker_equity", lambda _client: None
-        ),
+def _guard_that_never_asks_the_broker(_world: RigWorld):
+    """The drawdown guard as it was before Finding 21's fix: it measured the ledger.
+    (Taking only the broker read away no longer does it: a broker account that cannot
+    be read now skips the cycle instead of falling back to the ledger.)"""
+    stack = ExitStack()
+    stack.enter_context(
+        mock.patch.object(trading_cycle, "fetch_broker_equity", lambda _client: None)
     )
+    stack.enter_context(
+        mock.patch.object(trading_cycle, "broker_reports_equity", lambda _client: False)
+    )
+    return stack
+
+
+def test_finding_21_put_back_ladder_reads_the_drifted_ledger() -> None:
+    """Make the drawdown guard measure the ledger again: it takes the ledger's $121k and
+    records a peak the $97k account never had."""
+    codes = _red("finding_21_ladder_reads_broker_equity", _guard_that_never_asks_the_broker)
     assert codes == {"drawdown_peak_above_any_real_equity"}
+
+
+def test_a_failed_account_read_skips_the_tick_and_leaves_the_peak_alone() -> None:
+    """Rig defect 8: one failed account read used to hand the guard the ledger's equity.
+    Now that tick is skipped (no order, no new peak) and the next one trades."""
+    scenario = SCENARIOS["open_equity_read_failure_moves_the_peak"]
+    result = scenario.run()
+    assert scenario.caught(result) == []
+    assert "tick_failed" not in result.codes()
 
 
 def test_finding_23_put_back_second_sell_leaves_the_account_short() -> None:

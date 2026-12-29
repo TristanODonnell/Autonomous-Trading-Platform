@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 from datetime import UTC, datetime
 from time import perf_counter
@@ -13,8 +14,12 @@ from autonomous_trading_platform.application.services.quality_based_reallocation
 )
 from autonomous_trading_platform.db import get_session
 from autonomous_trading_platform.execution.services.portfolio_drawdown_governance_service import (
+    DRAWDOWN_EQUITY_UNAVAILABLE,
+    DRAWDOWN_GUARD_ERROR,
+    DRAWDOWN_GUARD_PAUSED,
     PortfolioDrawdownConfig,
     PortfolioDrawdownGovernanceService,
+    broker_reports_equity,
     fetch_broker_equity,
 )
 from autonomous_trading_platform.observability.enums import SpanTimespan
@@ -282,10 +287,11 @@ def _evaluate_portfolio_governance_for_rebalance(
     Evaluate portfolio drawdown governance and return a skip_reason string if
     rebalancing should be blocked, or None if it may proceed.
 
-    Equity is the broker's live account equity when the broker answers (the ledger
-    drifts, Findings 21 / 25), else the ledger's latest cash snapshot.
+    Equity is the broker's live account equity (the ledger drifts, Findings 21 / 25).
+    The ledger's latest cash snapshot is used only when the broker client has no
+    account to ask. A broker account that cannot be read skips the rebalance.
 
-    Fails open: infrastructure errors never block rebalancing.
+    Fails closed: if the guard cannot be evaluated, the rebalance is skipped.
     """
     try:
         config = PortfolioDrawdownConfig.from_settings(settings)
@@ -294,6 +300,14 @@ def _evaluate_portfolio_governance_for_rebalance(
 
         equity = fetch_broker_equity(broker_client)
         equity_source = "broker"
+        if equity is None and broker_reports_equity(broker_client):
+            # The account exists and did not answer (or answered nothing usable). The
+            # ledger is not a stand-in: it drifts, and the peak only goes up. Skip.
+            logger.error(
+                "portfolio_governance.broker_equity_unavailable_cycle_skipped",
+                extra={"skip_reason": DRAWDOWN_EQUITY_UNAVAILABLE},
+            )
+            return DRAWDOWN_EQUITY_UNAVAILABLE
         if equity is None:
             snap = CashSnapshotRepository(session).get_latest()
             if snap is not None and snap.equity is not None:
@@ -319,22 +333,27 @@ def _evaluate_portfolio_governance_for_rebalance(
                         "triggered_action": evaluation.triggered_action,
                     },
                 )
-                return "portfolio_drawdown_governance_paused"
+                return DRAWDOWN_GUARD_PAUSED
         else:
             # No equity data available — check persisted block state only.
             if governance_svc.is_rebalancing_blocked():
                 logger.warning("rebalance_skipped_portfolio_drawdown_governance_persisted_state")
-                return "portfolio_drawdown_governance_paused"
+                return DRAWDOWN_GUARD_PAUSED
 
         return None
 
     except Exception as exc:
-        logger.warning(
-            "portfolio_governance.rebalance_check_error_fail_open",
-            extra={"error": str(exc)},
+        logger.error(
+            "portfolio_governance.rebalance_check_error_rebalance_skipped",
+            extra={
+                "error": str(exc),
+                "error_type": type(exc).__name__,
+                "skip_reason": DRAWDOWN_GUARD_ERROR,
+            },
         )
-        session.rollback()
-        return None
+        with contextlib.suppress(Exception):
+            session.rollback()
+        return DRAWDOWN_GUARD_ERROR
 
 
 if __name__ == "__main__":
