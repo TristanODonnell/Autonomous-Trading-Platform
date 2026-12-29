@@ -1,0 +1,305 @@
+"""The rig end to end, fast: a clean broker stays clean, the soak findings stay fixed,
+and each must-have finding turns the rig red when its bug is put back."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest import mock
+
+import httpx
+import pytest
+
+import autonomous_trading_platform.scheduler.cycles.run_trading_cycle as trading_cycle
+import autonomous_trading_platform.scheduler.jobs.portfolio_evaluation as portfolio_evaluation
+from autonomous_trading_platform.execution.clients.alpaca_broker_client import AlpacaBrokerClient
+from autonomous_trading_platform.execution.services.broker_runtime_sync_service import (
+    BrokerRuntimeSyncService,
+)
+from autonomous_trading_platform.scheduler.broker_rig.runner import (
+    MIXES,
+    RigRunConfig,
+    parse_fault_mix,
+    run_rig,
+    session_tick_times,
+)
+from autonomous_trading_platform.scheduler.broker_rig.scenarios import (
+    NOT_MODELLED,
+    SCENARIOS,
+    finding_07_shadow_mode,
+    finding_10_dev_dump_ledger,
+    finding_18_stale_drawdown_peak,
+    finding_24_resync_covers_sleeves,
+)
+from autonomous_trading_platform.scheduler.broker_rig.world import (
+    RigNetworkError,
+    RigWorld,
+    WorldConfig,
+)
+
+FIXED = sorted(name for name, scenario in SCENARIOS.items() if scenario.open_defect is None)
+OPEN = sorted(name for name, scenario in SCENARIOS.items() if scenario.open_defect is not None)
+
+
+# ----------------------------------------------------------------------
+# The runner
+# ----------------------------------------------------------------------
+
+
+def test_a_broker_that_behaves_leaves_the_books_equal_and_nothing_to_report() -> None:
+    report = run_rig(RigRunConfig(seed=0, sessions=2, ticks_per_session=6))
+
+    assert report.sessions == 2 and report.ticks == 12
+    assert report.orders > 0, "the sessions must actually trade"
+    assert report.breaks == [], report.format()
+    assert max(world.max_cash_gap for world in report.worlds) == 0
+
+
+def test_a_rig_world_cannot_reach_a_network() -> None:
+    """Belt and braces for "never call the real broker": a real Alpaca client built
+    while a world is open cannot send anything."""
+    settings = SimpleNamespace(
+        alpaca_base_url="https://paper-api.alpaca.markets",
+        broker_api_key="ci-paper-key",
+        broker_api_secret="ci-paper-secret",
+    )
+    with RigWorld(WorldConfig(seed=1)) as world:
+        real_client = AlpacaBrokerClient(settings)
+        try:
+            with pytest.raises(RigNetworkError, match=r"paper-api\.alpaca\.markets"):
+                real_client.get_account()
+        finally:
+            real_client.close()
+        assert world.client.get_account()["cash"] == "100000.00"  # the scripted one works
+
+
+def test_a_world_runs_on_its_own_database_and_leaves_the_process_as_it_found_it() -> None:
+    """The rig must never write to the database the process was configured with."""
+    import os
+
+    import autonomous_trading_platform.db as platform_db
+
+    engine_before = platform_db._engine
+    environment_before = dict(os.environ)
+    transport_before = httpx.HTTPTransport.handle_request
+
+    with RigWorld(WorldConfig(seed=1)) as world:
+        assert platform_db._engine is world.engine is not engine_before
+        assert str(world.engine.url) == "sqlite://"  # private, in memory
+        assert os.environ["NO_LIVE_TRADING"] == "true"
+
+    assert platform_db._engine is engine_before
+    assert dict(os.environ) == environment_before
+    assert httpx.HTTPTransport.handle_request is transport_before
+
+
+def test_a_seed_replays_exactly() -> None:
+    config = RigRunConfig(
+        seed=3, sessions=2, ticks_per_session=6, faults=MIXES["soak"], fault_text="soak"
+    )
+
+    def fingerprint() -> tuple:
+        report = run_rig(config)
+        return (
+            report.ticks,
+            report.orders,
+            sorted(report.faults.items()),
+            [(b.session, b.tick, b.code, b.subject, b.detail) for b in report.breaks],
+        )
+
+    assert fingerprint() == fingerprint()
+
+
+def test_fault_mix_text() -> None:
+    mix = parse_fault_mix("fills,process_death=0.5,reject=0.2,calendar=weekday_only")
+    assert mix.broker.partial_fill == MIXES["fills"].broker.partial_fill
+    assert (mix.process_death, mix.broker.reject, mix.calendar) == (0.5, 0.2, "weekday_only")
+    with pytest.raises(ValueError, match="unknown fault"):
+        parse_fault_mix("no_such_fault=1")
+
+
+def test_ticks_follow_the_exchange_through_a_clock_change_and_a_half_day() -> None:
+    from datetime import date
+
+    from autonomous_trading_platform.runtime.clock import RealMarketCalendar
+
+    calendar = RealMarketCalendar()
+    before = session_tick_times(calendar, date(2026, 10, 30))
+    after = session_tick_times(calendar, date(2026, 11, 2))
+    half_day = session_tick_times(calendar, date(2026, 11, 27))
+
+    assert (before[0].hour, before[0].minute) == (13, 30)  # 09:30 EDT
+    assert (after[0].hour, after[0].minute) == (14, 30)  # 09:30 EST
+    assert len(before) == len(after) == 78
+    assert len(half_day) == 42 and half_day[-1].hour == 17  # last slot before 13:00 ET
+    assert not calendar.is_trading_day(date(2026, 11, 26))
+
+
+def test_a_calendar_that_ignores_holidays_sends_orders_into_a_closed_market() -> None:
+    """Ticks laid out by a weekday-only calendar run through Thanksgiving (closed) and
+    past Friday's 13:00 close: the orders reach a closed broker and the rig reports it.
+    The exchange calendar the soak loop uses does not do this (previous test)."""
+    config = RigRunConfig(
+        seed=4,  # this seed's world starts on Wed 2026-11-25
+        sessions=2,
+        sessions_per_world=2,
+        ticks_per_session=6,
+        faults=parse_fault_mix("calendar=weekday_only"),
+        fault_text="calendar=weekday_only",
+    )
+    report = run_rig(config)
+    assert report.worlds[0].start_date.isoformat() == "2026-11-25"
+    assert report.faults["queued_while_closed"] > 0
+    assert "order_sent_while_market_closed" in report.by_code()
+
+
+# ----------------------------------------------------------------------
+# The soak findings as replay cases
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", FIXED)
+def test_a_fixed_finding_stays_fixed(name: str) -> None:
+    scenario = SCENARIOS[name]
+    result = scenario.run()
+    assert result.ticks > 0
+    assert scenario.caught(result) == [], f"finding {scenario.findings} is back"
+
+
+@pytest.mark.parametrize("name", OPEN)
+def test_an_open_defect_is_reported_until_it_is_fixed(name: str) -> None:
+    """Red today, which is the rig doing its job. Once the defect is fixed this turns
+    into an xfail that says so: drop the scenario's ``open_defect`` label then, and it
+    joins the fixed findings above."""
+    scenario = SCENARIOS[name]
+    caught = scenario.caught(scenario.run())
+    if not caught:
+        pytest.xfail(
+            f"{name} no longer breaks: remove its open_defect label ({scenario.open_defect})"
+        )
+    assert caught
+
+
+def test_every_finding_from_7_to_29_has_a_scenario_or_a_reason() -> None:
+    covered = {
+        finding.split()[0] for scenario in SCENARIOS.values() for finding in scenario.findings
+    }
+    assert covered | set(NOT_MODELLED) == {str(number) for number in range(7, 30)}
+    assert not covered & set(NOT_MODELLED)
+
+
+# ----------------------------------------------------------------------
+# Putting the bugs back: the rig must go red
+# ----------------------------------------------------------------------
+
+
+def _red(name: str, sabotage) -> set[str]:
+    scenario = SCENARIOS[name]
+    caught = scenario.caught(scenario.run([sabotage]))
+    return {item.code for item in caught}
+
+
+def test_finding_19_put_back_exits_starved_by_entries() -> None:
+    """Revert ``_order_for_submission`` to evaluation order: the members' buys take both
+    slots every bar and the inherited book never gets out."""
+    codes = _red(
+        "finding_19_exits_before_entries",
+        lambda _world: mock.patch.object(
+            portfolio_evaluation, "_order_for_submission", lambda intents, _runtimes: list(intents)
+        ),
+    )
+    assert codes == {"exit_refused_while_entry_sent", "inherited_book_not_exited"}
+
+
+def _skip_reconciliation_before_evaluation(world: RigWorld):
+    """Take the pre-evaluation reconciliation out: the first reconciliation call of
+    each tick does nothing, the one after submission still runs."""
+    real = trading_cycle.run_order_reconciliation_job
+    calls: dict[int, int] = {}
+
+    def reconcile(*args, **kwargs):
+        calls[world.tick_index] = calls.get(world.tick_index, 0) + 1
+        return None if calls[world.tick_index] == 1 else real(*args, **kwargs)
+
+    return mock.patch.object(trading_cycle, "run_order_reconciliation_job", reconcile)
+
+
+def _no_hold_back(_world: RigWorld):
+    return mock.patch.object(
+        portfolio_evaluation, "_split_by_symbols", lambda intents, _symbols: (list(intents), [])
+    )
+
+
+def test_finding_20_put_back_sold_shares_crossed_to_the_other_sleeve() -> None:
+    """Finding 20's fix has two halves and each one alone covers the case. With both
+    out, momentum's sold AAPL is crossed to mean reversion, the late fill is dropped as
+    fill_not_applied, and the sleeves hold 46 shares the broker does not."""
+    scenario = SCENARIOS["finding_20_fill_before_evaluation"]
+
+    for one_half in (_skip_reconciliation_before_evaluation, _no_hold_back):
+        assert scenario.caught(scenario.run([one_half])) == []
+
+    result = scenario.run([_skip_reconciliation_before_evaluation, _no_hold_back])
+    assert {item.code for item in scenario.caught(result)} == {
+        "sleeves_differ_from_broker",
+        "fill_received_but_not_booked",
+    }
+
+
+def test_finding_21_put_back_ladder_reads_the_drifted_ledger() -> None:
+    """Take the broker-equity read away from the drawdown guard: it falls back to the
+    ledger's $121k and records a peak the $97k account never had."""
+    codes = _red(
+        "finding_21_ladder_reads_broker_equity",
+        lambda _world: mock.patch.object(
+            trading_cycle, "fetch_broker_equity", lambda _client: None
+        ),
+    )
+    assert codes == {"drawdown_peak_above_any_real_equity"}
+
+
+def test_finding_23_put_back_second_sell_leaves_the_account_short() -> None:
+    """Stop holding back intents on symbols with an open order: the 2-share sell goes
+    out again and the broker ends up short 2 TLT, as on 2026-11-04."""
+    scenario = SCENARIOS["finding_23_partial_fill_across_tick"]
+    result = scenario.run([_no_hold_back])
+    assert {item.code for item in scenario.caught(result)} == {
+        "order_stacked_on_own_open_order",
+        "short_at_broker",
+    }
+    assert result.notes["tlt_at_broker"] == "-2"
+    # The knock-on the paper account showed: the second fill could not be booked.
+    assert "fill_received_but_not_booked" in result.codes()
+
+
+def test_finding_25_put_back_resync_double_counts_the_open_fill() -> None:
+    """Make the resync blind to fills still open in our table: the next tick books the
+    fill on top of the copied broker book (AAPL twice, cash short by the fill)."""
+    codes = _red(
+        "finding_25_resync_with_open_fill",
+        lambda _world: mock.patch.object(
+            BrokerRuntimeSyncService, "pending_fills", lambda _self: ()
+        ),
+    )
+    assert codes == {"cash_ledger_differs_from_broker", "position_ledger_differs_from_broker"}
+
+
+def test_finding_07_with_shadow_mode_on_nothing_reaches_the_broker_and_the_rig_says_so() -> None:
+    result = finding_07_shadow_mode(shadow=True)
+    assert result.notes["orders_at_broker"] == 0
+    assert "intent_without_outcome" in result.codes()
+
+
+def test_finding_10_without_the_resync_the_books_are_red_from_the_first_tick() -> None:
+    result = finding_10_dev_dump_ledger(resync=False)
+    first_tick = {item.code for item in result.breaks if item.tick == 0}
+    assert "cash_ledger_differs_from_broker" in first_tick
+
+
+def test_finding_18_without_the_peak_reset_the_stale_peak_is_flagged() -> None:
+    result = finding_18_stale_drawdown_peak(reset_peak=False)
+    assert "drawdown_peak_above_any_real_equity" in result.codes()
+
+
+def test_finding_24_an_account_only_resync_leaves_the_sleeves_off() -> None:
+    result = finding_24_resync_covers_sleeves(sleeves=False)
+    assert "sleeves_differ_from_broker" in result.codes()
