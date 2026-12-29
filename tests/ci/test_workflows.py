@@ -154,3 +154,14 @@ def test_ci_runs_pre_commit_on_all_files() -> None:
     assert any("pre-commit run --all-files" in command for command in commands)
     # The version comes from the pinned file, not from whatever is newest.
     assert any("requirements-dev.txt" in command for command in commands)
+
+
+def test_ci_builds_the_production_docker_image() -> None:
+    commands = _run_commands(_ci_job("docker-build"))
+
+    (build,) = [command for command in commands if command.startswith("docker build")]
+    assert build.rstrip().endswith(" ."), "the build context is the repository root"
+    assert "GIT_SHA" in build
+    assert " -f " not in build, "the default Dockerfile is the one the deploy builds"
+    assert any("pip check" in command for command in commands)
+    assert not any("docker push" in command for command in commands)

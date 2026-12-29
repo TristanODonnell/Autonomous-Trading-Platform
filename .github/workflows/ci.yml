@@ -117,6 +117,28 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.yml down -v
 
+  # Builds the image the deploy builds on the box (same Dockerfile, same pinned
+  # requirements.txt), so a broken Dockerfile or an uninstallable pin fails here and not
+  # during a deploy. Nothing is pushed anywhere. The checks inside the image need no
+  # database and no broker: the installed packages are consistent, the package imports,
+  # the `atp` entry point starts, and the API module uvicorn is pointed at imports.
+  docker-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app image
+        run: docker build --build-arg GIT_SHA="${{ github.sha }}" -t ratp-app:ci .
+
+      - name: Check the image
+        run: |
+          docker run --rm ratp-app:ci python -m pip check
+          docker run --rm ratp-app:ci python -c "import autonomous_trading_platform"
+          docker run --rm -e JWT_SECRET=ci-image-check-not-a-secret-0123456789 ratp-app:ci atp --help
+          docker run --rm -e JWT_SECRET=ci-image-check-not-a-secret-0123456789 ratp-app:ci \
+            python -c "from autonomous_trading_platform.interfaces.rest.app import create_production_app"
+
   external-alpaca-smoke:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
