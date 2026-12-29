@@ -715,7 +715,7 @@ def handle_reconcile_open_orders(args: argparse.Namespace) -> int:
 
     settings = Settings()
     _assert_broker_cli_safety(settings, args)
-    run_order_reconciliation_job(run_id=str(run_id), now_utc=now_utc)
+    reconciliation = run_order_reconciliation_job(run_id=str(run_id), now_utc=now_utc)
     session = get_session()
     try:
         audit_event_id = _record_execution_cli_audit_event(
@@ -728,17 +728,21 @@ def handle_reconcile_open_orders(args: argparse.Namespace) -> int:
         )
     finally:
         session.close()
+    unapplied_fill_count = reconciliation.unapplied_fill_count
     _emit_json_result(
         args,
         {
-            "status": "ok",
+            # Saved fills that could not be applied to positions and cash: the books
+            # are short of the broker and no order is sent until they are applied.
+            "status": "ok" if unapplied_fill_count == 0 else "fills_not_applied",
             "dry_run": False,
             "run_id": str(run_id),
             "audit_event_id": audit_event_id,
             "reconciled_at": now_utc.isoformat(),
+            "unapplied_fill_count": unapplied_fill_count,
         },
     )
-    return 0
+    return 0 if unapplied_fill_count == 0 else 1
 
 
 def handle_broker_health(args: argparse.Namespace) -> int:

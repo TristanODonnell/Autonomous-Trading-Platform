@@ -26,9 +26,9 @@ from autonomous_trading_platform.execution.errors import (
     SubmitRetryStoppedByHaltError,
 )
 from autonomous_trading_platform.execution.policy.errors import ExecutionPolicyError
-from autonomous_trading_platform.execution.services.strategy_sleeve_ledger_service import (
-    SleeveAccountingError,
-    StrategySleeveLedgerService,
+from autonomous_trading_platform.execution.services.fill_application_service import (
+    FILL_NOT_APPLIED_HALT_REASON,
+    has_unapplied_fills,
 )
 from autonomous_trading_platform.execution.services.trading_freeze_service import (
     TradingFreezeService,
@@ -92,7 +92,8 @@ def trading_halt_reason(*, session, settings) -> str | None:
 
     The same answer the trading cycle asks for at the start of a tick (kill switch,
     trading disabled, paused, wrong mode, frozen), over whatever this session loaded earlier:
-    another process writes these. Controls that cannot be read block the order.
+    another process writes these. A saved fill that is not in the books yet blocks the
+    order too. Controls, or the unapplied-fill table, that cannot be read block the order.
     """
     try:
         repository = RuntimeControlStateRepository(session)
@@ -102,6 +103,10 @@ def trading_halt_reason(*, session, settings) -> str | None:
         )
         if reason is None and TradingFreezeService(session=session).is_trading_frozen():
             reason = "trading_frozen"
+        if reason is None and has_unapplied_fills(session):
+            # A saved fill is not in positions and cash yet: the books are short of
+            # the broker, and an order sized from them would be sized wrong.
+            reason = FILL_NOT_APPLIED_HALT_REASON
         return reason
     except Exception as exc:
         record_swallowed_fault(
@@ -644,29 +649,25 @@ def run_order_submission_job(
                             ),
                         )
                         if submit_fill is not None:
+                            # Saved and marked "not in the books yet" in this commit;
+                            # the mark goes when the ledgers have moved.
                             uow.fills.upsert(
                                 execution_context.broker_order_mapper.to_fill_orm_row(submit_fill)
                             )
-                            try:
-                                execution_context.post_fill_accounting_service.apply_fill(
-                                    uow=uow,
-                                    fill=submit_fill,
-                                    now_utc=now_utc,
-                                )
-                            except Exception as _fill_acc_exc:
-                                logger.warning(
-                                    "post_fill_accounting.failed",
-                                    extra={
-                                        "fill_id": submit_fill.fill_id,
-                                        "error": str(_fill_acc_exc),
-                                    },
-                                )
-                            if portfolio_mode:
-                                apply_fill_to_sleeve(
-                                    uow=uow,
-                                    fill=submit_fill,
-                                    strategy_id=submit_intent.strategy_id,
-                                )
+                            execution_context.fill_application_service.record_unapplied(
+                                uow=uow,
+                                fill=submit_fill,
+                                strategy_id=(submit_intent.strategy_id if portfolio_mode else None),
+                                now_utc=now_utc,
+                            )
+
+                    if submit_fill is not None:
+                        # Positions, cash and the sleeve, in one transaction. If it
+                        # fails the fill stays marked: the check before the next order
+                        # blocks it, and reconciliation applies the fill.
+                        execution_context.fill_application_service.apply_waiting(
+                            session=session, now_utc=now_utc
+                        )
 
                     if policy_result is not None and policy_config.record_fill_quality:
                         try:
@@ -912,26 +913,6 @@ def _seconds_between(start: datetime | None, end: datetime | None) -> float | No
     if start is None or end is None:
         return None
     return max(0.0, (end - start).total_seconds())
-
-
-def apply_fill_to_sleeve(*, uow: SorUnitOfWork, fill, strategy_id: str) -> None:
-    """Attribute a fill to the owning strategy's sleeve.
-
-    Never fails the fill: an unapplied fill shows up in the next sleeve
-    reconciliation as a mismatch instead.
-    """
-    try:
-        StrategySleeveLedgerService().apply_fill(uow, fill=fill, strategy_id=strategy_id)
-    except SleeveAccountingError as exc:
-        logger.error(
-            "sleeve_ledger.fill_not_applied",
-            extra={"fill_id": fill.fill_id, "strategy_id": strategy_id, "error": str(exc)},
-        )
-    except Exception:
-        logger.exception(
-            "sleeve_ledger.fill_apply_failed",
-            extra={"fill_id": fill.fill_id, "strategy_id": strategy_id},
-        )
 
 
 def _note_submitted_order(safety_context, intent) -> None:

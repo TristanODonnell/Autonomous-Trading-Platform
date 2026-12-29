@@ -209,3 +209,92 @@ def test_validate_broker_runtime_consistency_flags_ledger_that_ignored_pending_f
 
     assert not result.ok
     assert "cash.cash" in result.mismatches
+
+
+# ----------------------------------------------------------------------
+# Fills that are saved and not yet applied (``unapplied_fills``)
+# ----------------------------------------------------------------------
+
+
+def _saved_unapplied_fill(
+    db_session: Session,
+    *,
+    fill_id: str,
+    broker_order_id: str,
+    symbol: str,
+    side: str,
+    quantity: str,
+    price: str,
+) -> None:
+    """A fill reconciliation saved whose ledger update failed: it is in ``fills``, its
+    tracked order has moved on (here: closed), and it is marked unapplied."""
+    from datetime import UTC, datetime
+
+    from autonomous_trading_platform.contracts.common.enums import Side
+    from autonomous_trading_platform.storage.sor.models.fills import Fill
+    from autonomous_trading_platform.storage.sor.models.unapplied_fills import UnappliedFillRow
+
+    at = datetime(2026, 11, 4, 14, 36, 39, tzinfo=UTC)
+    db_session.add(
+        Fill(
+            fill_id=fill_id,
+            broker_order_id=broker_order_id,
+            intent_id=uuid4(),
+            run_id=uuid4(),
+            timestamp=at,
+            symbol=symbol,
+            side=Side(side),
+            quantity=Decimal(quantity),
+            price=Decimal(price),
+        )
+    )
+    db_session.add(
+        UnappliedFillRow(
+            fill_id=fill_id, strategy_id=None, fill_timestamp=at, recorded_at=at, attempts=1
+        )
+    )
+    db_session.commit()
+
+
+def test_a_saved_fill_that_is_not_applied_yet_is_a_pending_fill(db_session: Session) -> None:
+    """Its order is no longer open, so the broker is not asked about it; it is still a
+    fill the ledger does not have, and a resync must leave room for it."""
+    _saved_unapplied_fill(
+        db_session,
+        fill_id="fill-1",
+        broker_order_id="tlt-sell-closed",
+        symbol="TLT",
+        side="sell",
+        quantity="2",
+        price="81.42",
+    )
+
+    pending = _service(db_session, _pending_fill_client()).pending_fills()
+
+    assert [(f.symbol, f.side, f.quantity, f.price) for f in pending] == [
+        ("TLT", "sell", Decimal("2"), Decimal("81.42"))
+    ]
+
+
+def test_a_resync_leaves_room_for_a_saved_fill_that_is_not_applied_yet(
+    db_session: Session,
+) -> None:
+    """Otherwise the resync writes the broker's book, which has the fill in it, and the
+    fill is applied on top of that at the next reconciliation: counted twice."""
+    _saved_unapplied_fill(
+        db_session,
+        fill_id="fill-1",
+        broker_order_id="aapl-buy-closed",
+        symbol="AAPL",
+        side="buy",
+        quantity="3",
+        price="331.81",
+    )
+    service = _service(db_session, _pending_fill_client())
+
+    result = service.sync_broker_runtime_state(run_id=uuid4())
+
+    cash_snapshot = db_session.get(CashSnapshot, result.cash_snapshot_id)
+    assert cash_snapshot is not None
+    # The broker's 1000.25 is already net of the 995.43 buy; the ledger gets it back.
+    assert cash_snapshot.cash == Decimal("1000.25") + Decimal("995.43")

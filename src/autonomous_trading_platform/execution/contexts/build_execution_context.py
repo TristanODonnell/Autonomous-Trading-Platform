@@ -16,6 +16,9 @@ from autonomous_trading_platform.execution.services.broker_startup_health_check_
     BrokerStartupHealthCheckService,
 )
 from autonomous_trading_platform.execution.services.cash_ledger_service import CashLedgerService
+from autonomous_trading_platform.execution.services.fill_application_service import (
+    FillApplicationService,
+)
 from autonomous_trading_platform.execution.services.order_execution_service import (
     OrderExecutionService,
 )
@@ -126,6 +129,10 @@ def build_execution_context(
         position_ledger_service=position_ledger_service,
         cash_ledger_service=cash_ledger_service,
     )
+    fill_application_service = FillApplicationService(
+        post_fill_accounting_service=post_fill_accounting_service,
+        broker_order_mapper=broker_order_mapper,
+    )
     risk_snapshot_service = RiskSnapshotService()
 
     return ExecutionContext(
@@ -141,6 +148,7 @@ def build_execution_context(
         order_runtime_state_service=order_runtime_state_service,
         strategy_runtime_state_service=strategy_runtime_state_service,
         post_fill_accounting_service=post_fill_accounting_service,
+        fill_application_service=fill_application_service,
         risk_snapshot_service=risk_snapshot_service,
         execution_policy_engine=execution_policy_engine,
     )

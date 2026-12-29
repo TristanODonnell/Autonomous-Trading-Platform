@@ -91,6 +91,41 @@ So full reconciliation failure handling is largely deferred.
 
 ---
 
+## A Fill That Cannot Be Applied To The Books
+
+A fill is saved (`fills`) and then applied to positions, cash and its sleeve. Until
+2026-12-29 a failed second step was one warning (`post_fill_accounting.failed`): the
+fill stayed saved and out of the books for good, and trading went on.
+
+### Current Behavior
+
+- The fill is saved together with a row in `unapplied_fills` (migration
+  `gg11hh33ii44`). The second step is one transaction that deletes that row and moves
+  the books, so a fill is in the books exactly when its row is gone, a failed or
+  interrupted application leaves nothing half-written, and a fill cannot be applied
+  twice (`execution/services/fill_application_service.py`).
+- A failed application is logged CRITICAL (`fill_application.failed`, counted as a
+  swallowed fault) and written on the row (`attempts`, `last_error`).
+- Every reconciliation applies what is waiting first, oldest fill first, tries once
+  more before it ends, and nothing is applied past a fill that fails. If fills are
+  still waiting when it ends: `order_reconciliation_job.fills_not_applied` (CRITICAL)
+  and a `FILLS_NOT_APPLIED` audit event.
+- While any fill waits no order is sent: the check before each order answers
+  `fill_not_applied`, and a tick that finds fills it cannot apply ends as a failed tick
+  (`FillsNotAppliedError`) before evaluating. This is **not** a trading freeze: it lifts
+  by itself as soon as the fills are in the books, and it stays for as long as they are
+  not. If the `unapplied_fills` table cannot be read, orders are blocked
+  (`control_state_unreadable`).
+- A ledger or sleeve resync leaves room for waiting fills (they count as pending fills),
+  so a fill the ledger refuses (for example a sell of shares the ledger does not hold)
+  is cleared the usual way: resync the ledgers from the broker, and the next
+  reconciliation applies the fill.
+- Fills saved before the table existed have no row and are taken as applied.
+
+To see what is waiting: `SELECT * FROM unapplied_fills ORDER BY fill_timestamp;`.
+
+---
+
 ## Freeze Conditions
 
 ### Intended Behavior

@@ -102,6 +102,26 @@ class BrokerOrderMapper:
         )
 
     @staticmethod
+    def to_fill(row: FillRow) -> Fill:
+        """The saved fill as the contract the ledgers take (the reverse of
+        ``to_fill_orm_row``)."""
+        return Fill(
+            fill_id=row.fill_id,
+            broker_order_id=row.broker_order_id,
+            intent_id=row.intent_id,
+            run_id=row.run_id,
+            timestamp=row.timestamp,
+            symbol=row.symbol,
+            side=row.side,
+            quantity=row.quantity,
+            price=row.price,
+            fees=row.fees,
+            liquidity=row.liquidity,
+            venue=row.venue,
+            metadata=row.meta,
+        )
+
+    @staticmethod
     def to_orm_row(broker_order: BrokerOrder) -> BrokerOrderRow:
         return BrokerOrderRow(
             broker_order_id=broker_order.broker_order_id,

@@ -74,6 +74,9 @@ _RECONCILABLE = frozenset(
 _DROPPED_FILL_EVENTS = frozenset(
     {
         "post_fill_accounting.failed",
+        # What the platform says since a failed ledger update is no longer one warning:
+        # a saved fill was still not in the books when reconciliation ended.
+        "order_reconciliation_job.fills_not_applied",
         "sleeve_ledger.fill_not_applied",
         "sleeve_ledger.fill_apply_failed",
     }

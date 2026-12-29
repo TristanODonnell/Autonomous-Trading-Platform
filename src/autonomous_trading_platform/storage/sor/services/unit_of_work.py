@@ -92,6 +92,9 @@ from autonomous_trading_platform.storage.sor.repositories.core.ticker_lifecycle_
 from autonomous_trading_platform.storage.sor.repositories.core.tracked_order_repository import (
     TrackedOrderRepository,
 )
+from autonomous_trading_platform.storage.sor.repositories.core.unapplied_fill_repository import (
+    UnappliedFillRepository,
+)
 from autonomous_trading_platform.storage.sor.repositories.core.universe_snapshot_repository import (
     UniverseSnapshotRepository,
 )
@@ -141,6 +144,7 @@ class SorUnitOfWork:
         self.audit_logs = AuditLogRepository(session)
         self.run_manifests = RunManifestRepository(session)
         self.tracked_orders = TrackedOrderRepository(session)
+        self.unapplied_fills = UnappliedFillRepository(session)
         self.strategy_control_states = StrategyControlStateRepository(session)
         self.strategy_runtime_states = StrategyRuntimeStateRepository(session)
         self.strategy_sleeves = StrategySleeveRepository(session)

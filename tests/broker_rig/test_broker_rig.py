@@ -688,6 +688,167 @@ def test_with_the_old_submit_step_a_partly_filled_answer_is_never_booked() -> No
     assert codes == {"cash_ledger_differs_from_broker", "position_ledger_differs_from_broker"}
 
 
+# ----------------------------------------------------------------------
+# A fill whose ledger update fails
+# ----------------------------------------------------------------------
+
+_LEDGER_FAULT_SCENARIOS = (
+    "ledger_update_fails_once_in_reconciliation",
+    "ledger_update_fails_once_at_submit",
+    "ledger_update_fails_after_writing",
+)
+
+
+@pytest.mark.parametrize("name", _LEDGER_FAULT_SCENARIOS)
+def test_a_fill_whose_ledger_update_failed_once_still_reaches_the_books(name: str) -> None:
+    """Each was red before the fix: ledger cash off by +7500.00 and 0 SPY against the
+    broker's 150, from the failing tick on."""
+    scenario = SCENARIOS[name]
+    result = scenario.run()
+
+    assert len(result.notes["ledger_faults"]) == 1, "the scripted failure happened"
+    assert scenario.caught(result) == []
+    assert result.breaks == []
+    # The order planned for the next tick went out: the block lifted with the fill.
+    assert result.notes["order_posts"] == {0: 1, 1: 1}
+
+
+def _forget_a_fill_whose_ledger_update_failed(_world: RigWorld):
+    """Put the old behaviour back: one log line, and the fill is never tried again."""
+    from autonomous_trading_platform.execution.services.fill_application_service import (
+        FillApplicationService,
+    )
+    from autonomous_trading_platform.storage.sor.services.unit_of_work import SorUnitOfWork
+
+    def warn_and_move_on(_service, *, session, fill_id, exc, now_utc) -> None:
+        with SorUnitOfWork(session) as uow:
+            uow.unapplied_fills.claim(fill_id)
+
+    return mock.patch.object(FillApplicationService, "_report_failure", warn_and_move_on)
+
+
+@pytest.mark.parametrize("name", _LEDGER_FAULT_SCENARIOS)
+def test_with_the_failed_fill_forgotten_the_books_stay_wrong(name: str) -> None:
+    codes = _red(name, _forget_a_fill_whose_ledger_update_failed)
+    assert codes == {
+        "cash_ledger_differs_from_broker",
+        "position_ledger_differs_from_broker",
+        "cash_ledger_does_not_sum_its_own_fills",
+        "sleeves_differ_from_broker",
+    }
+
+
+def test_while_the_ledger_cannot_take_a_fill_nothing_is_sent_and_then_it_is_applied_once() -> None:
+    """The ledger update fails for two whole ticks, then works again.
+
+    Tick 0: the first order's fill comes back in the submit answer and cannot be
+    applied; the second order of the tick is not sent; the tick is a failure.
+    Tick 1: still failing; nothing is evaluated or sent; the tick is a failure.
+    Tick 2: the ledger works; the fill is applied, once, and the tick trades.
+    The checker is unchanged and is red at tick 0: the books really are short of the
+    broker until the fill is applied. After that they are right and stay right.
+    """
+    from decimal import Decimal
+
+    from autonomous_trading_platform.execution.clients.scripted_broker_client import (
+        IN_SUBMIT_ANSWER,
+        Execution,
+        OrderScript,
+    )
+    from autonomous_trading_platform.execution.errors import FillsNotAppliedError
+    from autonomous_trading_platform.scheduler.broker_rig.scenarios import (
+        _config,
+        _order_posts_by_tick,
+        _Stage,
+    )
+    from autonomous_trading_platform.storage.sor.repositories.core.cash_snapshot_repository import (
+        CashSnapshotRepository,
+    )
+    from autonomous_trading_platform.storage.sor.repositories.core.position_snapshot_repository import (
+        PositionSnapshotRepository,
+    )
+    from autonomous_trading_platform.storage.sor.repositories.core.unapplied_fill_repository import (
+        UnappliedFillRepository,
+    )
+
+    def waiting(stage) -> int:
+        session = stage.world.session()
+        try:
+            return UnappliedFillRepository(session).count_waiting()
+        finally:
+            session.close()
+
+    plan = {
+        0: {"rig_momentum": [("SPY", "buy"), ("QQQ", "buy")]},
+        1: {"rig_reversion": [("TLT", "buy")]},
+        2: {"rig_momentum": [("MSFT", "buy")]},
+    }
+    with _Stage("ledger_down_for_two_ticks", _config(), plan=plan) as stage:
+        # Whichever order goes first is filled in the broker's answer.
+        stage.world.broker.script_order(
+            OrderScript(executions=(Execution(anchor=IN_SUBMIT_ANSWER),)), times=1
+        )
+        stage.world.fail_ledger_updates(None)
+        stage.tick(0)
+        after_tick_0 = (_order_posts_by_tick(stage), waiting(stage), stage.world.outcomes[0].error)
+        stage.tick(1)
+        after_tick_1 = (_order_posts_by_tick(stage), waiting(stage), stage.world.outcomes[1].error)
+        attempts = len(stage.world.ledger_faults)
+
+        stage.world.stop_failing_ledger_updates()
+        stage.tick(2)
+        stage.tick(3)
+        posts = _order_posts_by_tick(stage)
+        still_waiting = waiting(stage)
+        errors_later = [outcome.error for outcome in stage.world.outcomes[2:]]
+        # Let every order finish, then compare the books with the broker directly.
+        stage.tick(4)
+        session = stage.world.session()
+        try:
+            ledger_cash = Decimal(str(CashSnapshotRepository(session).get_latest().cash))
+            ledger_positions = {
+                str(item.symbol): Decimal(str(item.quantity))
+                for item in PositionSnapshotRepository(session).get_latest().positions
+                if Decimal(str(item.quantity)) != 0
+            }
+        finally:
+            session.close()
+        broker_cash = stage.world.broker.cash
+        broker_positions = dict(stage.world.broker.position_quantities())
+
+    # Tick 0: one order out, the other blocked; one fill saved and not applied.
+    assert after_tick_0[0] == {0: 1}
+    assert after_tick_0[1] == 1
+    assert isinstance(after_tick_0[2], FillsNotAppliedError)
+    # Tick 1: nothing sent, still waiting, the tick failed before evaluating.
+    assert after_tick_1[0] == {0: 1}
+    assert after_tick_1[1] == 1
+    assert isinstance(after_tick_1[2], FillsNotAppliedError)
+    assert after_tick_1[2].stage == "before_evaluation"
+    assert attempts >= 3, "it was retried, in the tick and at the next one"
+    # Tick 2: applied and trading again.
+    assert still_waiting == 0
+    assert errors_later == [None, None]
+    assert posts.get(2) == 1, "the order planned for tick 2 was sent"
+    # The unchanged checker: wrong books reported while they were wrong, and no later.
+    by_tick: dict[int, set[str]] = {}
+    for item in stage.result.breaks:
+        by_tick.setdefault(item.tick, set()).add(item.code)
+    assert by_tick.get(0, set()) >= {
+        "cash_ledger_differs_from_broker",
+        "position_ledger_differs_from_broker",
+        "tick_failed",
+    }
+    assert "fill_booked_twice" not in stage.result.codes()
+    # Tick 2 moves cash for a fill the checker counted at tick 0, when it was saved:
+    # that one kind is its per-tick bookkeeping, and the only thing it may say.
+    assert by_tick.get(2, set()) <= {"cash_ledger_does_not_sum_its_own_fills"}
+    assert by_tick.get(3, set()) == set() and by_tick.get(4, set()) == set()
+    # What matters: the books equal the broker, so the fill went in exactly once.
+    assert ledger_cash == broker_cash
+    assert ledger_positions == broker_positions
+
+
 def test_a_failed_submit_is_not_tried_again_after_the_kill_switch_goes_on() -> None:
     """Found by the 200-session soak (seed 40), not by a scenario written in advance."""
     scenario = SCENARIOS["kill_switch_during_a_submit_retry"]
