@@ -161,6 +161,9 @@ def run_strategy_allocation_rebalance_cycle(
 
             result = QualityBasedReallocationService(session=session).rebalance(
                 run_id=str(run_id),
+                # The history row is keyed by this run, so a second call for the same
+                # run is recognised as a retry instead of rebalancing again.
+                rebalance_run_id=str(run_id),
                 actor=trigger_source,
                 trigger_source=trigger_source,
             )

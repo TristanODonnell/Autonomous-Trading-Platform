@@ -77,8 +77,18 @@ _REBALANCE_ADVISORY_LOCK_KEY = (
     & 0x7FFFFFFFFFFFFFFF
 )
 
+# A run whose history row has one of these statuses is finished: the same
+# rebalance_run_id arriving again is a retry and is not run a second time.
 _TERMINAL_STATUSES = frozenset(
-    {"completed", "noop", "skipped_interval", "skipped_concurrent", "skipped_disabled", "failed"}
+    {
+        "completed",
+        "noop",
+        "skipped_interval",
+        "skipped_concurrent",
+        "skipped_disabled",
+        "skipped_kill_switch",
+        "failed",
+    }
 )
 
 logger = get_logger(__name__)
@@ -544,17 +554,30 @@ class QualityBasedReallocationService:
             settings=settings,
             skipped_reason=skipped_reason,
         )
-        history_row = AllocationRebalanceHistory(
-            rebalance_id=rebalance_id,
-            run_id=run_id,
-            actor=actor,
-            trigger_source=trigger_source,
-            status=status,
-            skipped_reason=skipped_reason,
-            started_at=now,
-            completed_at=now,
-        )
-        self._rebalance_history_repo.insert(history_row)
+        # A caller-supplied id can come round again (a retried run that meets the same
+        # switch, or the same busy lock). Its first row stands; the skip is audited
+        # again but a second row under the same id is not written.
+        if self._rebalance_history_repo.get_by_rebalance_id(rebalance_id) is None:
+            history_row = AllocationRebalanceHistory(
+                rebalance_id=rebalance_id,
+                run_id=run_id,
+                actor=actor,
+                trigger_source=trigger_source,
+                status=status,
+                skipped_reason=skipped_reason,
+                started_at=now,
+                completed_at=now,
+            )
+            self._rebalance_history_repo.insert(history_row)
+        else:
+            logger.info(
+                "REBALANCE_SKIP_REPEATED_FOR_RUN",
+                extra={
+                    "rebalance_id": rebalance_id,
+                    "run_id": run_id,
+                    "skip_reason": skipped_reason,
+                },
+            )
         self._audit(result=result, actor=actor, occurred_at=now)
         self._session.flush()
         self._session.commit()

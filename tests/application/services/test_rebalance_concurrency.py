@@ -26,6 +26,9 @@ from autonomous_trading_platform.storage.sor.models.strategy_configs import Stra
 from autonomous_trading_platform.storage.sor.models.strategy_governance import (
     StrategyGovernance,
 )
+from autonomous_trading_platform.storage.sor.repositories.core.kill_switch_state_repository import (
+    KillSwitchStateRepository,
+)
 from autonomous_trading_platform.storage.sor.repositories.core.operator_settings_repository import (
     OperatorSettingsRepository,
 )
@@ -633,3 +636,84 @@ def test_failed_rebalance_rolls_back_before_anything_else_is_committed(
     # The rollback ends the rebalance (and releases the lock); the commit after it
     # only records the failure.
     assert events[events.index("lock") :][:2] == ["lock", "rollback"]
+
+
+# ---------------------------------------------------------------------------
+# A run skipped by a switch is finished; its id is never run a second time ([3.8 #6])
+# ---------------------------------------------------------------------------
+
+
+def _kill_switch(session: Session, *, enabled: bool) -> None:
+    repository = KillSwitchStateRepository(session)
+    if enabled:
+        repository.enable(reason="incident", updated_by="ops", updated_at=datetime.now(UTC))
+    else:
+        repository.disable(reason="cleared", cleared_by="ops", cleared_at=datetime.now(UTC))
+    session.commit()
+
+
+def _history_statuses(session: Session, rebalance_id: str) -> list[str]:
+    return [
+        row.status
+        for row in session.scalars(
+            select(AllocationRebalanceHistory).where(
+                AllocationRebalanceHistory.rebalance_id == rebalance_id
+            )
+        ).all()
+    ]
+
+
+def test_retry_of_a_run_skipped_by_the_kill_switch_does_not_rebalance_later(
+    db_session: Session,
+) -> None:
+    """The run was stopped by the kill switch. The same run id arriving again after
+    the switch is cleared is a retry of a finished run, not permission to trade."""
+    _seed_two_unequal_strategies(db_session)
+    _kill_switch(db_session, enabled=True)
+    first = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+    assert first.skipped_reason == "kill_switch_enabled"
+
+    _kill_switch(db_session, enabled=False)
+    retry = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+
+    assert retry.skipped_reason == "retry_detected"
+    assert db_session.scalars(select(AllocationOverrides)).all() == []
+    assert _history_statuses(db_session, "run-killed") == ["skipped_kill_switch"]
+
+
+def test_a_new_run_after_the_kill_switch_is_cleared_rebalances(db_session: Session) -> None:
+    _seed_two_unequal_strategies(db_session)
+    _kill_switch(db_session, enabled=True)
+    _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+
+    _kill_switch(db_session, enabled=False)
+    result = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-next")
+
+    assert result.skipped_reason is None
+    assert result.allocation_changes_count > 0
+    assert _history_statuses(db_session, "run-next") == ["completed"]
+
+
+def test_retry_while_the_kill_switch_is_still_on_is_skipped_again(db_session: Session) -> None:
+    """The switch checks come before the retry guard, so the retry reaches the same
+    skip; it must not try to write a second history row under the same id."""
+    _seed_two_unequal_strategies(db_session)
+    _kill_switch(db_session, enabled=True)
+    _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+
+    retry = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+
+    assert retry.skipped_reason == "kill_switch_enabled"
+    assert _history_statuses(db_session, "run-killed") == ["skipped_kill_switch"]
+
+
+def test_retry_while_auto_rebalance_is_still_disabled_is_skipped_again(
+    db_session: Session,
+) -> None:
+    _seed_two_unequal_strategies(db_session, auto_rebalance_enabled=False)
+    _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-disabled")
+
+    retry = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-disabled")
+
+    assert retry.skipped_reason == "auto_rebalance_disabled"
+    assert _history_statuses(db_session, "run-disabled") == ["skipped_disabled"]
