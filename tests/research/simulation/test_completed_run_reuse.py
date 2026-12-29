@@ -365,7 +365,7 @@ def test_the_same_request_has_the_same_fingerprint() -> None:
             id="a setting changed under the same strategy id",
         ),
         pytest.param(_request(initial_cash=250_000.0), id="cash"),
-        pytest.param(_request(settlement_days=1), id="settlement"),
+        pytest.param(_request(settlement_bars=1), id="settlement"),
         pytest.param(_request(strict_data_loading=False), id="strict loading"),
         pytest.param(_request(shuffle_timestamp=True), id="shuffled"),
         pytest.param(_request(corporate_actions=[]), id="corporate actions handed in"),

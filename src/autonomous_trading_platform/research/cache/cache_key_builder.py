@@ -59,7 +59,7 @@ def build_simulation_cache_key(
     feature_versions: dict[str, str] | None = None,
     calibration_snapshot_id: str = "",
     adverse_threshold_bps: str = "10",
-    settlement_days: int | None = None,
+    settlement_bars: int | None = None,
     dividend_events: list[DividendEvent] | None = None,
     corporate_actions: list[CorporateAction] | None = None,
 ) -> SimulationCacheKey:
@@ -94,9 +94,9 @@ def build_simulation_cache_key(
         Adverse fill threshold (in bps, as string) that governs fill quality
         annotations for this simulation run.  Simulations with different thresholds
         produce distinct cache entries.  Defaults to ``"10"`` (platform default).
-    settlement_days:
+    settlement_bars:
         Settlement delay in simulation trading bars.  When ``None``, the value is
-        read from ``run_config.settlement_days`` (recommended).  Pass explicitly to
+        read from ``run_config.settlement_bars`` (recommended).  Pass explicitly to
         override the run config value.
     dividend_events:
         Cash dividend events applied during simulation.  When ``None``, events are
@@ -106,8 +106,8 @@ def build_simulation_cache_key(
     fill = fill_model if fill_model is not None else _DEFAULT_FILL
     slippage = slippage_model if slippage_model is not None else _DEFAULT_SLIPPAGE_MODEL
     cost = cost_model if cost_model is not None else _DEFAULT_COST
-    effective_settlement_days = (
-        settlement_days if settlement_days is not None else run_config.settlement_days
+    effective_settlement_bars = (
+        settlement_bars if settlement_bars is not None else run_config.settlement_bars
     )
     effective_dividend_events = (
         dividend_events if dividend_events is not None else run_config.dividend_events
@@ -133,7 +133,7 @@ def build_simulation_cache_key(
         feature_versions_hash=_hash_feature_versions(feature_versions),
         calibration_snapshot_id=calibration_snapshot_id,
         adverse_threshold_bps=adverse_threshold_bps,
-        settlement_days=effective_settlement_days,
+        settlement_bars=effective_settlement_bars,
         dividend_events_hash=_hash_dividend_events(effective_dividend_events),
         corporate_actions_hash=_hash_corporate_actions(corporate_actions),
         sizing_model=SIZING_MODEL,

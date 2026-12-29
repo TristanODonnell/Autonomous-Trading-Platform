@@ -170,7 +170,7 @@ class SimulationRunRequest:
     cost_multiplier: float = 1.0
     # Settlement delay in trading bars (0 = immediate) and the child-order policy,
     # forwarded to the engine (plan 5d, D7).
-    settlement_days: int = 0
+    settlement_bars: int = 0
     execution_policy_config: ExecutionPolicyConfig | None = None
     # Corporate actions for the run. None = load the stored splits and cash dividends
     # for the symbols from the runner's source (the SOR in production); a list (even
@@ -630,7 +630,7 @@ class SimulationRunner:
             simulated_execution_service=self.simulated_execution_service,
             initial_cash=request.initial_cash,
             execution_policy_config=request.execution_policy_config,
-            settlement_days=request.settlement_days,
+            settlement_bars=request.settlement_bars,
             dividend_events=dividend_events,
             corporate_actions=[a for a in in_window if is_split(a)],
             universe_timeline=universe_timeline,

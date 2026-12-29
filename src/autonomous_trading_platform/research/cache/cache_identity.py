@@ -96,7 +96,7 @@ class SimulationCacheKey:
     # Stored for lineage reproducibility; changing this produces a distinct cache entry.
     adverse_threshold_bps: str = "10"
     # Settlement delay in simulation trading bars (F-06).  0 = immediate (legacy).
-    settlement_days: int = 0
+    settlement_bars: int = 0
     # 16-char SHA-256 of sorted dividend events (A-02).  Empty = no dividends applied.
     # Changing dividend inputs produces a distinct cache entry.
     dividend_events_hash: str = ""
@@ -138,7 +138,7 @@ class SimulationCacheKey:
             "price_basis": self.price_basis,
             "random_seed": self.random_seed,
             "regime_dataset_version": self.regime_dataset_version,
-            "settlement_days": self.settlement_days,
+            "settlement_bars": self.settlement_bars,
             "sizing_model": self.sizing_model,
             "slippage_config_hash": self.slippage_config_hash,
             "stage_name": self.stage_name,

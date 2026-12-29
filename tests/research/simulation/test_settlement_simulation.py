@@ -2,8 +2,8 @@
 Simulation-level tests for settlement-aware cash accounting (TASK F-06).
 
 Validates that SimulationExecutionEngine:
-- Preserves legacy immediate-settlement behavior when settlement_days=0
-- Creates pending settlement records for SELL fills when settlement_days>0
+- Preserves legacy immediate-settlement behavior when settlement_bars=0
+- Creates pending settlement records for SELL fills when settlement_bars>0
 - Matures pending settlements after the configured number of bars
 - Excludes unsettled proceeds from buying_power until settled
 - Includes unsettled proceeds in equity (economic value)
@@ -131,7 +131,7 @@ def _run(
     *,
     warmup_count: int = 2,
     initial_cash: float = _INITIAL_CASH,
-    settlement_days: int = 0,
+    settlement_bars: int = 0,
 ) -> SimulationExecutionResult:
     window = _build_window(prices, warmup_count=warmup_count)
     strategy = StubStrategy(strategy_id="stub", price_change_threshold=0.0)
@@ -147,7 +147,7 @@ def _run(
         context_builder=ctx,
         simulated_execution_service=exec_svc,
         initial_cash=initial_cash,
-        settlement_days=settlement_days,
+        settlement_bars=settlement_bars,
     )
 
 
@@ -190,7 +190,7 @@ class TestEquityCurveSettlementColumns:
 
 
 # ---------------------------------------------------------------------------
-# Legacy behavior: settlement_days=0
+# Legacy behavior: settlement_bars=0
 # ---------------------------------------------------------------------------
 
 
@@ -198,17 +198,17 @@ class TestLegacyImmediateSettlement:
     def test_all_cash_settled_when_days_zero(self) -> None:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
-        result = _run(engine, exec_svc, [100.0, 101.0, 102.0, 103.0, 104.0], settlement_days=0)
+        result = _run(engine, exec_svc, [100.0, 101.0, 102.0, 103.0, 104.0], settlement_bars=0)
 
         for _, row in result.equity_curve.iterrows():
             assert row["unsettled_cash"] == pytest.approx(0.0), (
-                f"unsettled_cash should be 0 with settlement_days=0, got {row['unsettled_cash']}"
+                f"unsettled_cash should be 0 with settlement_bars=0, got {row['unsettled_cash']}"
             )
 
     def test_buying_power_equals_cash_minus_reserved_when_days_zero(self) -> None:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
-        result = _run(engine, exec_svc, [100.0, 101.0, 102.0, 103.0, 104.0], settlement_days=0)
+        result = _run(engine, exec_svc, [100.0, 101.0, 102.0, 103.0, 104.0], settlement_bars=0)
 
         for _, row in result.equity_curve.iterrows():
             expected = row["cash"] - row["reserved_cash"]
@@ -217,14 +217,14 @@ class TestLegacyImmediateSettlement:
     def test_no_pending_settlements_when_days_zero(self) -> None:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
-        result = _run(engine, exec_svc, [100.0, 101.0, 102.0, 103.0, 104.0], settlement_days=0)
+        result = _run(engine, exec_svc, [100.0, 101.0, 102.0, 103.0, 104.0], settlement_bars=0)
 
         for _, row in result.equity_curve.iterrows():
             assert row["pending_settlement_count"] == 0
 
 
 # ---------------------------------------------------------------------------
-# Pending settlement creation: settlement_days > 0
+# Pending settlement creation: settlement_bars > 0
 # ---------------------------------------------------------------------------
 
 
@@ -238,7 +238,7 @@ class TestPendingSettlementCreation:
         exec_svc = _build_exec_svc()
         # Use a price sequence where warmup is 2 bars, then prices alternate to trigger buy/sell
         prices = [100.0, 100.0, 100.0, 99.0, 99.0, 99.0, 99.0, 99.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=1)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=1)
 
         # After any sell occurs, at least one bar should have unsettled_cash > 0
         # or pending_settlement_count > 0
@@ -253,14 +253,14 @@ class TestPendingSettlementCreation:
             else []
         )
         if len(sells) > 0:
-            assert has_unsettled, "Expected unsettled_cash > 0 after a sell with settlement_days=1"
+            assert has_unsettled, "Expected unsettled_cash > 0 after a sell with settlement_bars=1"
 
     def test_equity_includes_unsettled_cash(self) -> None:
         """Total equity must include unsettled proceeds even though they are not spendable."""
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         prices = [100.0, 101.0, 102.0, 103.0, 104.0, 103.0, 102.0, 101.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=1)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=1)
 
         for _, row in result.equity_curve.iterrows():
             # equity >= cash (positions may add more, but equity should include all cash)
@@ -269,11 +269,11 @@ class TestPendingSettlementCreation:
             )
 
     def test_buying_power_equals_settled_minus_reserved(self) -> None:
-        """With settlement_days>0, buying_power = settled_cash - reserved_cash."""
+        """With settlement_bars>0, buying_power = settled_cash - reserved_cash."""
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         prices = [100.0, 101.0, 102.0, 103.0, 102.0, 101.0, 100.0, 99.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=1)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=1)
 
         for _, row in result.equity_curve.iterrows():
             expected_bp = row["settled_cash"] - row["reserved_cash"]
@@ -290,13 +290,13 @@ class TestPendingSettlementCreation:
 
 class TestSettlementMaturation:
     def test_unsettled_cash_eventually_becomes_zero_after_settlement_matures(self) -> None:
-        """After settlement_days bars pass the sell, unsettled_cash should return to 0
+        """After settlement_bars bars pass the sell, unsettled_cash should return to 0
         (assuming no further sells)."""
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         # Enough bars: warmup=2, buy on bar 2, sell on bar 3, then 5 more bars for maturation
         prices = [100.0, 100.0, 100.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=1)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=1)
 
         sells = (
             result.trade_logs[result.trade_logs["side"] == "sell"]
@@ -318,7 +318,7 @@ class TestSettlementMaturation:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         prices = [100.0, 100.0, 100.0, 99.0, 99.0, 99.0, 99.0, 99.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=1)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=1)
 
         sells = (
             result.trade_logs[result.trade_logs["side"] == "sell"]
@@ -358,7 +358,7 @@ class TestBuyingPowerExcludesUnsettled:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         prices = [100.0, 101.0, 102.0, 103.0, 102.0, 101.0, 100.0, 99.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=2)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=2)
 
         for _, row in result.equity_curve.iterrows():
             if row["unsettled_cash"] > 0:
@@ -373,7 +373,7 @@ class TestBuyingPowerExcludesUnsettled:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         prices = [100.0, 101.0, 102.0, 101.0, 100.0, 99.0, 98.0, 97.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=2)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=2)
 
         for _, row in result.equity_curve.iterrows():
             # equity = positions_value + cash (total), cash = settled + unsettled
@@ -395,7 +395,7 @@ class TestReservedCashWithSettlement:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         prices = [100.0, 101.0, 102.0, 101.0, 100.0, 101.0, 102.0, 103.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=1)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=1)
 
         for _, row in result.equity_curve.iterrows():
             # All three must be non-negative
@@ -408,7 +408,7 @@ class TestReservedCashWithSettlement:
         engine = _build_engine()
         exec_svc = _build_exec_svc(latency_bars=1)  # creates reservations
         prices = [100.0, 101.0, 102.0, 101.0, 100.0, 101.0, 102.0, 103.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=1)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=1)
 
         for _, row in result.equity_curve.iterrows():
             expected = row["settled_cash"] - row["reserved_cash"]
@@ -440,7 +440,7 @@ class TestMultiSellSettlementQueue:
             100.0,
             99.0,  # alternating
         ]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=1)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=1)
 
         # All unsettled should eventually mature (last bars should show 0 unsettled)
         if len(result.trade_logs) > 0:
@@ -457,7 +457,7 @@ class TestMultiSellSettlementQueue:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         prices = [100.0, 100.0, 100.0, 99.0, 100.0, 99.0, 100.0, 99.0, 100.0, 99.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=2)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=2)
 
         for _, row in result.equity_curve.iterrows():
             assert row["settled_cash"] + row["unsettled_cash"] == pytest.approx(
@@ -481,7 +481,7 @@ class TestDeterministicReplay:
                 _build_exec_svc(),
                 prices,
                 warmup_count=2,
-                settlement_days=1,
+                settlement_bars=1,
             )
 
         r1 = _make_result()
@@ -503,25 +503,25 @@ class TestDeterministicReplay:
                     f"Column '{col}' differs at bar {i}: {v1} vs {v2}"
                 )
 
-    def test_different_settlement_days_produce_different_equity_curves(self) -> None:
-        """settlement_days=0 and settlement_days=1 should produce different buying_power timelines
+    def test_different_settlement_bars_produce_different_equity_curves(self) -> None:
+        """settlement_bars=0 and settlement_bars=1 should produce different buying_power timelines
         when there are sells."""
         prices = [100.0, 100.0, 100.0, 99.0, 99.0, 99.0, 99.0, 99.0]
 
-        r0 = _run(_build_engine(), _build_exec_svc(), prices, warmup_count=2, settlement_days=0)
-        r1 = _run(_build_engine(), _build_exec_svc(), prices, warmup_count=2, settlement_days=1)
+        r0 = _run(_build_engine(), _build_exec_svc(), prices, warmup_count=2, settlement_bars=0)
+        r1 = _run(_build_engine(), _build_exec_svc(), prices, warmup_count=2, settlement_bars=1)
 
         sells0 = r0.trade_logs[r0.trade_logs["side"] == "sell"] if len(r0.trade_logs) > 0 else []
         if len(sells0) == 0:
             pytest.skip("No sells occurred — cannot compare settlement behaviors")
 
-        # With settlement_days=1, there should be at least one bar with unsettled_cash > 0
+        # With settlement_bars=1, there should be at least one bar with unsettled_cash > 0
         has_unsettled = any(row["unsettled_cash"] > 0 for _, row in r1.equity_curve.iterrows())
-        assert has_unsettled, "Expected unsettled_cash > 0 with settlement_days=1"
+        assert has_unsettled, "Expected unsettled_cash > 0 with settlement_bars=1"
 
-        # With settlement_days=0, no bar should have unsettled_cash > 0
+        # With settlement_bars=0, no bar should have unsettled_cash > 0
         all_settled = all(row["unsettled_cash"] == 0 for _, row in r0.equity_curve.iterrows())
-        assert all_settled, "Expected no unsettled_cash with settlement_days=0"
+        assert all_settled, "Expected no unsettled_cash with settlement_bars=0"
 
 
 # ---------------------------------------------------------------------------
@@ -536,7 +536,7 @@ class TestEndOfSimulation:
         exec_svc = _build_exec_svc()
         # Short window: warmup=2, then buy bar, then sell bar, no more bars to settle
         prices = [100.0, 100.0, 100.0, 99.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=2)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=2)
 
         # Result should be produced without error
         assert result.equity_curve is not None
@@ -547,7 +547,7 @@ class TestEndOfSimulation:
         engine = _build_engine()
         exec_svc = _build_exec_svc()
         prices = [100.0, 100.0, 100.0, 99.0]
-        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_days=2)
+        result = _run(engine, exec_svc, prices, warmup_count=2, settlement_bars=2)
 
         if len(result.trade_logs) > 0:
             sells = result.trade_logs[result.trade_logs["side"] == "sell"]
@@ -560,12 +560,12 @@ class TestEndOfSimulation:
 
 
 # ---------------------------------------------------------------------------
-# SimulationRunConfig settlement_days validation
+# SimulationRunConfig settlement_bars validation
 # ---------------------------------------------------------------------------
 
 
-class TestSimulationRunConfigSettlementDays:
-    def test_settlement_days_defaults_to_zero(self) -> None:
+class TestSimulationRunConfigSettlementBars:
+    def test_settlement_bars_defaults_to_zero(self) -> None:
         from datetime import date
 
         from autonomous_trading_platform.research.config.simulation_run_config import (
@@ -582,9 +582,9 @@ class TestSimulationRunConfigSettlementDays:
             start_date=date(2024, 1, 1),
             end_date=date(2024, 12, 31),
         )
-        assert cfg.settlement_days == 0
+        assert cfg.settlement_bars == 0
 
-    def test_settlement_days_one_is_valid(self) -> None:
+    def test_settlement_bars_one_is_valid(self) -> None:
         from datetime import date
 
         from autonomous_trading_platform.research.config.simulation_run_config import (
@@ -600,11 +600,11 @@ class TestSimulationRunConfigSettlementDays:
             symbols=["AAPL"],
             start_date=date(2024, 1, 1),
             end_date=date(2024, 12, 31),
-            settlement_days=1,
+            settlement_bars=1,
         )
-        assert cfg.settlement_days == 1
+        assert cfg.settlement_bars == 1
 
-    def test_settlement_days_two_is_valid(self) -> None:
+    def test_settlement_bars_two_is_valid(self) -> None:
         from datetime import date
 
         from autonomous_trading_platform.research.config.simulation_run_config import (
@@ -620,11 +620,11 @@ class TestSimulationRunConfigSettlementDays:
             symbols=["AAPL"],
             start_date=date(2024, 1, 1),
             end_date=date(2024, 12, 31),
-            settlement_days=2,
+            settlement_bars=2,
         )
-        assert cfg.settlement_days == 2
+        assert cfg.settlement_bars == 2
 
-    def test_negative_settlement_days_raises(self) -> None:
+    def test_negative_settlement_bars_raises(self) -> None:
         from datetime import date
 
         from pydantic import ValidationError
@@ -633,7 +633,7 @@ class TestSimulationRunConfigSettlementDays:
             SimulationRunConfig,
         )
 
-        with pytest.raises(ValidationError, match="settlement_days"):
+        with pytest.raises(ValidationError, match="settlement_bars"):
             SimulationRunConfig(
                 strategy_id="s1",
                 strategy_type="momentum",
@@ -643,17 +643,17 @@ class TestSimulationRunConfigSettlementDays:
                 symbols=["AAPL"],
                 start_date=date(2024, 1, 1),
                 end_date=date(2024, 12, 31),
-                settlement_days=-1,
+                settlement_bars=-1,
             )
 
 
 # ---------------------------------------------------------------------------
-# SimulationCacheKey settlement_days
+# SimulationCacheKey settlement_bars
 # ---------------------------------------------------------------------------
 
 
-class TestSimulationCacheKeySettlementDays:
-    def test_cache_key_includes_settlement_days(self) -> None:
+class TestSimulationCacheKeySettlementBars:
+    def test_cache_key_includes_settlement_bars(self) -> None:
         from autonomous_trading_platform.research.cache.cache_identity import SimulationCacheKey
 
         key = SimulationCacheKey(
@@ -674,13 +674,13 @@ class TestSimulationCacheKeySettlementDays:
             commission_per_share="0",
             regime_dataset_version="",
             feature_versions_hash="",
-            settlement_days=1,
+            settlement_bars=1,
         )
-        assert key.settlement_days == 1
-        assert "settlement_days" in key.to_dict()
-        assert key.to_dict()["settlement_days"] == 1
+        assert key.settlement_bars == 1
+        assert "settlement_bars" in key.to_dict()
+        assert key.to_dict()["settlement_bars"] == 1
 
-    def test_different_settlement_days_produce_different_cache_keys(self) -> None:
+    def test_different_settlement_bars_produce_different_cache_keys(self) -> None:
         from autonomous_trading_platform.research.cache.cache_identity import SimulationCacheKey
 
         def _key(days: int) -> SimulationCacheKey:
@@ -702,13 +702,13 @@ class TestSimulationCacheKeySettlementDays:
                 commission_per_share="0",
                 regime_dataset_version="",
                 feature_versions_hash="",
-                settlement_days=days,
+                settlement_bars=days,
             )
 
         assert _key(0).key_id != _key(1).key_id
         assert _key(1).key_id != _key(2).key_id
 
-    def test_settlement_days_zero_is_default(self) -> None:
+    def test_settlement_bars_zero_is_default(self) -> None:
         from autonomous_trading_platform.research.cache.cache_identity import SimulationCacheKey
 
         key = SimulationCacheKey(
@@ -730,4 +730,4 @@ class TestSimulationCacheKeySettlementDays:
             regime_dataset_version="",
             feature_versions_hash="",
         )
-        assert key.settlement_days == 0
+        assert key.settlement_bars == 0

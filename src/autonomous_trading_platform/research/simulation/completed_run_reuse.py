@@ -124,7 +124,7 @@ def reuse_fingerprint(
         "shuffle_timestamp": request.shuffle_timestamp,
         "resample_to_daily": request.resample_to_daily,
         "cost_multiplier": request.cost_multiplier,
-        "settlement_days": request.settlement_days,
+        "settlement_bars": request.settlement_bars,
         "execution_policy_config": _plain(request.execution_policy_config),
         "corporate_actions": _plain(request.corporate_actions),
         "dividend_events": _plain(request.dividend_events),
