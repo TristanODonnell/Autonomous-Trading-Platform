@@ -74,6 +74,9 @@ class RuntimeTradingGuardService:
             raise LiveTradingBlockedError(str(exc)) from exc
 
         self.runtime_gate_service.assert_runtime_gate_open()
+        # The kill switch overrides every other decision (invariant 4): a caller
+        # with no account ID gets the same check as one with an account ID.
+        self.live_trading_gate_service.kill_switch_service.assert_not_enabled()
 
     def _assert_run_type_matches_environment(self, run_type: RunType | str | None) -> None:
         if run_type is None:
