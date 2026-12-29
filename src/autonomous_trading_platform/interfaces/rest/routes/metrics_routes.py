@@ -11,7 +11,7 @@ from autonomous_trading_platform.api.errors import APIError, ErrorCode
 from autonomous_trading_platform.application.services.metric_lineage_service import (
     MetricLineageService,
 )
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session
 from autonomous_trading_platform.interfaces.rest.schemas.metrics_schemas import (
     BlendedMetricsHistoryResponse,
     BlendedMetricsResponse,
@@ -24,7 +24,7 @@ from autonomous_trading_platform.interfaces.rest.schemas.metrics_schemas import 
 router = APIRouter(prefix="/metrics", tags=["metrics"])
 
 _request_id_dependency = Depends(get_request_id)
-_session_dependency = Depends(get_session)
+_session_dependency = Depends(get_request_session)
 
 
 def _lineage_meta(lineage) -> MetricLineageMetadataResponse:
@@ -67,7 +67,7 @@ def get_metric_lineage_summary(
     strategy_id: str,
     run_id: Annotated[str | None, Query()] = None,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[MetricLineageSummaryResponse]:
     """Answer: is this metric from simulation or realized runtime?
@@ -120,7 +120,7 @@ def get_research_metrics(
     strategy_id: str,
     run_id: Annotated[str | None, Query()] = None,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[ResearchMetricsResponse]:
     """Return research/simulation metrics for a strategy.
@@ -167,7 +167,7 @@ def get_live_metrics(
     strategy_id: str,
     window_days: Annotated[int, Query(ge=1, le=365)] = 20,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[LiveMetricsResponse]:
     """Return live metrics computed from realized fills and runtime equity curve.
@@ -211,7 +211,7 @@ def compute_blended_metrics(
     run_id: Annotated[str | None, Query()] = None,
     rebalance_run_id: Annotated[str | None, Query()] = None,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[BlendedMetricsResponse]:
     """Compute and persist a blended metric snapshot.
@@ -241,7 +241,7 @@ def compute_blended_metrics(
 def get_latest_blended_metrics(
     strategy_id: str,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[BlendedMetricsResponse]:
     """Return the most recently persisted blended metrics for a strategy."""
@@ -265,7 +265,7 @@ def get_blended_metrics_history(
     strategy_id: str,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[BlendedMetricsHistoryResponse]:
     """Return paginated blended metric history.

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from autonomous_trading_platform.config.settings import Settings
 
 _engine: Engine | None = None
+_session_factory: sessionmaker[Session] | None = None
 
 
 def get_engine() -> Engine:
@@ -47,13 +48,44 @@ def get_engine() -> Engine:
     return _engine
 
 
+def _get_session_factory() -> sessionmaker[Session]:
+    """The process-wide sessionmaker, built once per engine.
+
+    It is rebuilt only if the cached engine has been replaced (tests reset ``_engine``).
+    """
+    global _session_factory
+    engine = get_engine()
+    if _session_factory is None or _session_factory.kw.get("bind") is not engine:
+        _session_factory = sessionmaker(
+            bind=engine,
+            autoflush=False,
+            autocommit=False,
+        )
+    return _session_factory
+
+
 def get_session() -> Session:
-    session_local = sessionmaker(
-        bind=get_engine(),
-        autoflush=False,
-        autocommit=False,
-    )
-    return session_local()
+    """Open a new session. The caller owns it and must close it.
+
+    This is a plain factory for jobs, the CLI and services that take a
+    ``session_factory``. Do not use it as a FastAPI dependency: FastAPI can only close
+    what a dependency yields. Routes use ``Depends(get_request_session)``.
+    """
+    return _get_session_factory()()
+
+
+def get_request_session() -> Generator[Session, None, None]:
+    """FastAPI dependency: one session per request, closed when the request is done.
+
+    Closing rolls back anything the handler did not commit and returns the connection
+    to the pool; without it the connection stays checked out ("idle in transaction")
+    until the garbage collector finds the session.
+    """
+    session = get_session()
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 @contextmanager

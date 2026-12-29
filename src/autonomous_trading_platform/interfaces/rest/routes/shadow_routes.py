@@ -12,7 +12,7 @@ from autonomous_trading_platform.application.services.shadow_runtime_validation_
     ShadowRuntimeValidationService,
 )
 from autonomous_trading_platform.contracts.shadow.shadow_run import ShadowRunRequest
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session
 from autonomous_trading_platform.interfaces.rest.schemas.shadow_schemas import (
     PromotionEligibilityResponse,
     ShadowDivergenceListResponse,
@@ -26,7 +26,7 @@ from autonomous_trading_platform.interfaces.rest.schemas.shadow_schemas import (
 router = APIRouter(prefix="/shadow", tags=["shadow"])
 
 _request_id_dependency = Depends(get_request_id)
-_session_dependency = Depends(get_session)
+_session_dependency = Depends(get_request_session)
 
 
 @router.post(
@@ -37,7 +37,7 @@ _session_dependency = Depends(get_session)
 def start_shadow_run(
     body: StartShadowRunRequest,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[ShadowRunManifestResponse]:
     service = ShadowRuntimeValidationService(session=session)
@@ -72,7 +72,7 @@ def list_shadow_runs(
     validation_status: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[ShadowRunListResponse]:
     service = ShadowRuntimeValidationService(session=session)
@@ -98,7 +98,7 @@ def list_shadow_runs(
 def get_shadow_run(
     shadow_run_id: UUID,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[ShadowRunManifestResponse]:
     service = ShadowRuntimeValidationService(session=session)
@@ -120,7 +120,7 @@ def get_shadow_run(
 def finalize_shadow_run(
     shadow_run_id: UUID,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[ShadowValidationSummaryResponse]:
     service = ShadowRuntimeValidationService(session=session)
@@ -156,7 +156,7 @@ def list_divergences(
     exceeds_threshold_only: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[ShadowDivergenceListResponse]:
     service = ShadowRuntimeValidationService(session=session)
@@ -202,7 +202,7 @@ def check_promotion_eligibility(
     shadow_run_id: UUID,
     required_cycles: Annotated[int | None, Query(ge=1)] = None,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[PromotionEligibilityResponse]:
     service = ShadowRuntimeValidationService(session=session)

@@ -11,7 +11,7 @@ from autonomous_trading_platform.application.services.feature_dataset_command_se
 from autonomous_trading_platform.application.services.ingestion_run_command_service import (
     IngestionRunCommandService,
 )
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session, get_session
 from autonomous_trading_platform.interfaces.rest.schemas.dataset_version_schemas import (
     CreateDatasetVersionRequest,
 )
@@ -132,7 +132,7 @@ def create_feature_dataset_version(
 
 @router.get("/dataset-versions/latest", response_model=LatestDatasetVersionResponse | None)
 def get_latest_dataset_version(
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_request_session),
 ) -> LatestDatasetVersionResponse | None:
     row = session.scalars(
         select(DatasetVersions).order_by(DatasetVersions.created_at.desc()).limit(1)
@@ -156,7 +156,7 @@ def get_latest_dataset_version(
 
 @router.get("/feature-dataset-versions/latest", response_model=LatestFeatureVersionResponse | None)
 def get_latest_feature_version(
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_request_session),
 ) -> LatestFeatureVersionResponse | None:
     row = session.scalars(
         select(FeatureDatasetVersions).order_by(FeatureDatasetVersions.created_at.desc()).limit(1)
