@@ -29,6 +29,25 @@ def _has_column(table: pa.Table, column_name: str) -> bool:
     return column_name in table.schema.names
 
 
+def bar_partition_dates(timestamps: list[datetime | None]) -> list[date | None]:
+    """The partition date of each bar timestamp: the date the ``date`` column and the
+    ``year=``/``month=`` folders are derived from."""
+    dates: list[date | None] = []
+    for value in timestamps:
+        if value is None:
+            dates.append(None)
+            continue
+
+        if isinstance(value, datetime):
+            if value.tzinfo is not None:
+                value = value.astimezone(UTC).replace(tzinfo=None)
+            dates.append(value.date())
+            continue
+
+        raise TypeError(f"Unsupported timestamp value type for partitioning: {type(value)!r}")
+    return dates
+
+
 def add_bar_partition_columns(table: pa.Table) -> pa.Table:
     result = table
 
@@ -37,22 +56,7 @@ def add_bar_partition_columns(table: pa.Table) -> pa.Table:
     if _has_column(result, "date"):
         date_values = result["date"].to_pylist()
     else:
-        timestamp_values = result["timestamp"].to_pylist()
-        date_values = []
-
-        for value in timestamp_values:
-            if value is None:
-                date_values.append(None)
-                continue
-
-            if isinstance(value, datetime):
-                if value.tzinfo is not None:
-                    value = value.astimezone(UTC).replace(tzinfo=None)
-                date_values.append(value.date())
-                continue
-
-            raise TypeError(f"Unsupported timestamp value type for partitioning: {type(value)!r}")
-
+        date_values = bar_partition_dates(result["timestamp"].to_pylist())
         result = result.append_column("date", pa.array(date_values, type=pa.date32()))
 
     if not _has_column(result, "year"):
