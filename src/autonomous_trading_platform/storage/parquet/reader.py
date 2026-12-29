@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session
 from autonomous_trading_platform.storage.errors.errors import DatasetCorruptionError
 from autonomous_trading_platform.storage.sor.services.unit_of_work import SorUnitOfWork
 
-from .compaction import DATA_FILE_NAME, FRAGMENT_GLOB
+from .compaction import DATA_FILE_NAME
 from .datasets import ParquetDataset
+from .fragments import list_fragments
 from .metadata import extract_metadata, validate_required_metadata
 from .paths import dataset_version_root
 from .verification import FileChecksumReport, check_files_against_checksums, list_data_files
@@ -93,7 +94,8 @@ def list_partition_files(
     happen after reading the parquet data.
 
     Per partition: the compacted ``data.parquet`` when there is one, then every
-    ``part-*.parquet`` fragment in name order. Compaction merges in the same order.
+    ``part-*.parquet`` fragment, oldest write first (``fragments.sort_fragments``).
+    Compaction merges in the same order.
     """
     root = dataset_version_root(base_path, dataset, dataset_version)
 
@@ -118,7 +120,7 @@ def list_partition_files(
             data_file = partition_dir / DATA_FILE_NAME
             if data_file.exists():
                 files.append(data_file)
-            files.extend(sorted(partition_dir.glob(FRAGMENT_GLOB)))
+            files.extend(list_fragments(partition_dir))
 
     return files
 
@@ -159,6 +161,44 @@ def _with_date_column(table: pa.Table) -> pa.Table:
     return table.append_column("date", pa.array(days, type=pa.date32()))
 
 
+def _has_repeated_bar_ids(table: pa.Table) -> bool:
+    if "bar_id" not in table.column_names or table.num_rows < 2:
+        return False
+    return pc.count_distinct(table.column("bar_id")).as_py() < table.num_rows
+
+
+def _keep_last_per_bar_id(table: pa.Table) -> pa.Table:
+    """One row per bar_id: the last one in the table's order (the newest write, when the
+    table was put together oldest write first)."""
+    if not _has_repeated_bar_ids(table):
+        return table
+    seen: dict[str, int] = {}
+    for index, bar_id in enumerate(table.column("bar_id").to_pylist()):
+        seen[bar_id] = index
+    return table.take(pa.array(sorted(seen.values()), type=pa.int64()))
+
+
+def _read_fragments(fragments: list[Path], filter_expr: ds.Expression) -> pa.Table:
+    """The rows of a list of fragments (given oldest write first), one row per bar_id.
+
+    Read in one scan. Only when that shows a bar_id more than once (a bar ingested
+    again, e.g. after a provider correction) are the files read one at a time in the
+    order given, so that "the last occurrence" is the newest write by construction
+    and does not rest on the order a multi-file scan returns its rows in.
+    """
+    table = ds.dataset([str(f) for f in fragments], format="parquet").to_table(filter=filter_expr)
+    if not _has_repeated_bar_ids(table):
+        return table
+    in_write_order = pa.concat_tables(
+        [
+            ds.dataset(str(fragment), format="parquet").to_table(filter=filter_expr)
+            for fragment in fragments
+        ],
+        promote_options="default",
+    )
+    return _keep_last_per_bar_id(in_write_order)
+
+
 def _merge_data_files_and_fragments(data: pa.Table, fragments: pa.Table, symbol: str) -> pa.Table:
     """One table from a partition's compacted rows and the fragments beside them.
 
@@ -170,14 +210,7 @@ def _merge_data_files_and_fragments(data: pa.Table, fragments: pa.Table, symbol:
         data = _with_partition_columns(_with_date_column(data), symbol)
         fragments = _with_partition_columns(_with_date_column(fragments), symbol)
     combined = pa.concat_tables([data, fragments], promote_options="default")
-    if "bar_id" not in combined.column_names:
-        return combined
-    seen: dict[str, int] = {}
-    for index, bar_id in enumerate(combined.column("bar_id").to_pylist()):
-        seen[bar_id] = index
-    if len(seen) == combined.num_rows:
-        return combined
-    return combined.take(pa.array(sorted(seen.values()), type=pa.int64()))
+    return _keep_last_per_bar_id(combined)
 
 
 class HistoricalBarDatasetReader:
@@ -219,15 +252,19 @@ class HistoricalBarDatasetReader:
         # Compacted files and fragments are read as two datasets: fragments lack the
         # partition columns a data.parquet may store, and one ds.dataset() over both
         # raises ArrowTypeError. Each read is normalised, then they are joined.
+        # A bar written more than once comes back once, as its newest write: fragments
+        # are listed oldest write first, and a fragment's row beats the compacted one.
         data_files, fragments = _split_by_kind(files)
-        tables = [
-            _with_partition_columns(
-                ds.dataset([str(f) for f in group], format="parquet").to_table(filter=filter_expr),
-                symbol,
+        tables = []
+        if data_files:
+            tables.append(
+                ds.dataset([str(f) for f in data_files], format="parquet").to_table(
+                    filter=filter_expr
+                )
             )
-            for group in (data_files, fragments)
-            if group
-        ]
+        if fragments:
+            tables.append(_read_fragments(fragments, filter_expr))
+        tables = [_with_partition_columns(table, symbol) for table in tables]
         table = (
             tables[0]
             if len(tables) == 1
@@ -292,7 +329,18 @@ class HistoricalBarDatasetReader:
                 [symbol, start_ts, end_ts],
             )
 
-            return result.arrow().read_all()
+            table = result.arrow().read_all()
+            if _has_repeated_bar_ids(table):
+                # The same bar in more than one fragment: the pyarrow read resolves it
+                # (newest write wins); a parquet_scan returns every copy.
+                return self.read_with_pyarrow(
+                    dataset=dataset,
+                    dataset_version=dataset_version,
+                    symbol=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+            return table
         except OSError as exc:
             if "Out of Memory" not in str(exc):
                 raise

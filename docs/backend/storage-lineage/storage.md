@@ -78,12 +78,19 @@ a dataset file.
 | File | Written by | Meaning |
 |---|---|---|
 | `data.parquet` | the backfill chunk writer, compaction | the partition's compacted rows |
-| `part-<uuid>-<n>.parquet` | `write_table` | one write (for the live version: one 5-minute cycle) |
+| `part-<write time>-<uuid>-<n>.parquet` | `write_table` | one write (for the live version: one 5-minute cycle) |
 
-A partition can hold both. `reader.py` reads both and merges them by `bar_id`, a
+A partition can hold both. `reader.py` reads both and returns one row per `bar_id`, a
 fragment winning over the compacted file (a fragment is always the later write).
-Among fragments the order is by file name, which is random: two fragments holding the
-same `bar_id` with different values is not resolved by write time (open item).
+Among fragments the newest write wins, in the reader (both engines) and in compaction:
+the name carries the UTC write time (`part-20261229T130502123456Z-…`) and
+`fragments.sort_fragments` orders by it. Fragments written before 2026-12-29 have no
+time in their name (`part-<uuid>-<n>.parquet`): each of them counts as older than any
+timed fragment, and among themselves they keep the old name order, because nothing in
+those files says when they were written (the file's modification time is not used: it
+changes when a version is copied to another box). A bar that was corrected and
+re-ingested before that date can therefore still resolve to the older value until the
+partition is compacted and the bar is ingested once more.
 
 ### Partition date
 
