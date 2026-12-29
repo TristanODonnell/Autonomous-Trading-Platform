@@ -51,6 +51,7 @@ from autonomous_trading_platform.scheduler.common.trading_cycle_common import (
     build_trading_cycle_window,
     build_trading_run_manifest,
     new_trading_run_id,
+    resolve_broker_account_id_for_run,
     resolve_trading_universe,
 )
 from autonomous_trading_platform.scheduler.jobs.check_ingestion_readiness_job import (
@@ -185,6 +186,32 @@ def run_trading_cycle(
         )
         return
     run_id = new_trading_run_id()
+    # A live run is checked against the account the live keys belong to, so its ID is
+    # read from the broker before anything else; unreadable means no run (fail closed).
+    try:
+        broker_account_id = resolve_broker_account_id_for_run(
+            trading_environment=settings.trading_environment,
+            broker_client=trading_cycle_dependencies.execution_context.broker_client,
+        )
+    except SafetyError as exc:
+        logger.error(
+            f"trading_cycle_blocked: {exc}",
+            extra=LogContext(
+                run_id=str(run_id),
+                component=component,
+                incident_type="live_account_id_unavailable",
+                error_message=str(exc),
+            ).to_extra(),
+        )
+        trading_cycle_runs.add(1, {"component": component, "status": "blocked"})
+        with contextlib.suppress(Exception):
+            audit_logger.record_run_failed(
+                run_id=str(run_id),
+                component=component,
+                metadata={"error": str(exc), "failure_class": "safety_gate"},
+            )
+        session.close()
+        raise
     runtime_job_run_repository = RuntimeJobRunRepository(session)
     job_run_id = str(run_id)
     job_started_at = now_utc
@@ -243,6 +270,7 @@ def run_trading_cycle(
         universe_member_count=resolved_universe_member_count,
         strategy_id=trading_cycle_dependencies.active_strategy_id,
         governance_state=trading_cycle_dependencies.active_governance_state,
+        broker_account_id=broker_account_id,
     )
     manifest.status = "running"
     manifest.current_step = "starting"

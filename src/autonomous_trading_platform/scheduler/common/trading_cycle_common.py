@@ -36,6 +36,7 @@ from autonomous_trading_platform.safety.contexts.build_safety_context import (
     build_safety_context,
 )
 from autonomous_trading_platform.safety.environment_policy import EnvironmentSafetyPolicy
+from autonomous_trading_platform.safety.errors import LiveTradingBlockedError
 from autonomous_trading_platform.safety.readers.order_activity_reader import (
     PersistedOrderActivityReader,
 )
@@ -549,6 +550,48 @@ def build_trading_cycle_dependencies(
     )
 
 
+# The account label every paper run carries. It is a label, not the broker's account
+# number: PAPER_ALLOWED_ACCOUNT_IDS, when set, is compared with it.
+PAPER_ACCOUNT_LABEL = "paper"
+
+
+def resolve_broker_account_id_for_run(
+    *,
+    trading_environment: TradingEnvironment,
+    broker_client: object | None,
+) -> str | None:
+    """The account ID a trading run is checked against.
+
+    Live: the ID of the account the live keys belong to, read from the broker. The
+    live allowlist is compared with it, so it must be the real one; when it cannot be
+    read the run is blocked (fail closed). Paper: None, the run keeps its label.
+    """
+    if trading_environment is not TradingEnvironment.LIVE:
+        return None
+    get_account = getattr(broker_client, "get_account", None)
+    if get_account is None:
+        raise LiveTradingBlockedError(
+            "Live trading blocked: no broker client to read the account ID from."
+        )
+    try:
+        account_id = str((get_account() or {}).get("id") or "").strip()
+    except Exception as exc:
+        raise LiveTradingBlockedError(
+            f"Live trading blocked: the broker account ID could not be read ({exc})."
+        ) from exc
+    return _checked_live_account_id(account_id)
+
+
+def _checked_live_account_id(account_id: str | None) -> str:
+    resolved = (account_id or "").strip()
+    if not resolved or resolved == PAPER_ACCOUNT_LABEL:
+        raise LiveTradingBlockedError(
+            "Live trading blocked: a live run needs the broker's own account ID "
+            f"(got {account_id!r}); the live allowlist is checked against it."
+        )
+    return resolved
+
+
 def build_trading_run_manifest(
     *,
     run_id,
@@ -562,8 +605,16 @@ def build_trading_run_manifest(
     universe_member_count: int | None = None,
     strategy_id: str | None = None,
     governance_state: GovernanceState | None = None,
+    broker_account_id: str | None = None,
 ) -> RunManifest:
+    """``broker_account_id`` is required for a live run and must be the broker's own
+    (see ``resolve_broker_account_id_for_run``); a paper run always carries its label."""
     run_type = RunType.LIVE if trading_environment is TradingEnvironment.LIVE else RunType.PAPER
+    resolved_account_id = (
+        _checked_live_account_id(broker_account_id)
+        if run_type is RunType.LIVE
+        else PAPER_ACCOUNT_LABEL
+    )
     resolved_governance_state = governance_state or GovernanceState.APPROVED_PAPER
     return RunManifest(
         run_id=run_id,
@@ -571,7 +622,7 @@ def build_trading_run_manifest(
         created_at=created_at or datetime.now(UTC),
         environment="local",
         broker="alpaca",
-        broker_account_id="paper",
+        broker_account_id=resolved_account_id,
         strategy_id=strategy_id or "baseline_strategy",
         strategy_version="v1",
         strategy_config={},
