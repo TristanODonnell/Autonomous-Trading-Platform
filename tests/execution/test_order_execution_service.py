@@ -625,3 +625,89 @@ def test_retry_wait_uses_the_given_random_source(monkeypatch: pytest.MonkeyPatch
 
 def test_zero_backoff_still_means_no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _retry_waits(monkeypatch, initial_backoff_seconds=0) == [0, 0]
+
+
+# ---------------------------------------------------------------------------
+# A halt that lands while a submit is being retried
+# ---------------------------------------------------------------------------
+
+
+def test_a_retry_is_not_sent_once_trading_is_halted() -> None:
+    """Found by the broker rig soak (seed 40): the first try failed, the kill switch
+    went on during the lookup and the wait, and the second try was POSTed anyway."""
+    from autonomous_trading_platform.execution.errors import SubmitRetryStoppedByHaltError
+
+    client = _TimeoutThenNotFoundThenSuccessClient()
+    svc = _make_service(client)
+    asked: list[int] = []
+
+    def halt_check() -> str | None:
+        asked.append(client.submit_calls)
+        return "kill_switch_enabled"
+
+    with pytest.raises(SubmitRetryStoppedByHaltError) as raised:
+        svc.submit(_intent(), halt_check=halt_check)  # type: ignore[arg-type]
+
+    assert client.submit_calls == 1, "the second try must not go out"
+    assert client.lookup_calls == 1, "the broker was still asked whether it has the order"
+    assert asked == [1], "asked once, after the failed try and before the next one"
+    assert raised.value.halt_reason == "kill_switch_enabled"
+    assert raised.value.client_order_id == "strat-AAPL-abc123"
+    assert raised.value.attempts_sent == 1
+
+
+def test_a_retry_goes_out_when_trading_is_not_halted() -> None:
+    client = _TimeoutThenNotFoundThenSuccessClient()
+    svc = _make_service(client)
+
+    result = svc.submit(_intent(), halt_check=lambda: None)  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER
+    assert client.submit_calls == 2
+
+
+def test_the_halt_is_not_asked_before_the_first_try() -> None:
+    """The caller checks right before it calls submit; the service asks only between
+    tries, so a first try costs no second read of the controls."""
+
+    class _AcceptsAtOnce:
+        def submit_order(self, _payload: Any) -> dict[str, Any]:
+            return dict(_BROKER_ORDER)
+
+    asked: list[str] = []
+
+    def halt_check() -> str | None:
+        asked.append("asked")
+        return "kill_switch_enabled"
+
+    result = _make_service(_AcceptsAtOnce()).submit(_intent(), halt_check=halt_check)  # type: ignore[arg-type]
+
+    assert result == _BROKER_ORDER
+    assert asked == []
+
+
+def test_a_halt_check_that_fails_stops_the_retry() -> None:
+    """Controls that cannot be read are a halt: the retry does not go out blind."""
+    from autonomous_trading_platform.execution.errors import SubmitRetryStoppedByHaltError
+
+    client = _TimeoutThenNotFoundThenSuccessClient()
+    svc = _make_service(client)
+
+    def halt_check() -> str | None:
+        raise RuntimeError("database gone")
+
+    with pytest.raises(SubmitRetryStoppedByHaltError) as raised:
+        svc.submit(_intent(), halt_check=halt_check)  # type: ignore[arg-type]
+
+    assert client.submit_calls == 1
+    assert raised.value.halt_reason == "halt_check_failed"
+
+
+def test_an_order_found_at_the_broker_is_returned_even_when_halted() -> None:
+    """The first try landed: that is the broker's truth and is booked, halt or not."""
+    client = _TimeoutThenExistingOrderClient()
+    svc = _make_service(client)
+
+    result = svc.submit(_intent(), halt_check=lambda: "kill_switch_enabled")  # type: ignore[arg-type]
+
+    assert result["id"] == _BROKER_ORDER["id"]

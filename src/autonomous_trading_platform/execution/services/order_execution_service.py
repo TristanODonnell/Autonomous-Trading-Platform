@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+from collections.abc import Callable
 from time import perf_counter
 from typing import Any, cast
 
@@ -13,6 +14,7 @@ from autonomous_trading_platform.contracts.trading.order_intent import OrderInte
 from autonomous_trading_platform.execution.errors import (
     BrokerOrderRejectedError,
     OrderStateUnknownError,
+    SubmitRetryStoppedByHaltError,
 )
 from autonomous_trading_platform.execution.services.paper_runtime_order_safeguard_service import (
     PaperRuntimeOrderSafeguardService,
@@ -57,6 +59,18 @@ def _may_have_reached_broker(exc: httpx.HTTPError) -> bool:
     return status >= 500 or status in _AMBIGUOUS_CLIENT_STATUSES
 
 
+def _halt_reason(halt_check: Callable[[], str | None] | None) -> str | None:
+    """Why trading is halted, or None. A check that itself fails is a halt: the next
+    try must not go out on controls nobody could read."""
+    if halt_check is None:
+        return None
+    try:
+        return halt_check()
+    except Exception:
+        logger.exception("order_submission_halt_check_failed")
+        return "halt_check_failed"
+
+
 class OrderExecutionService:
     def __init__(
         self,
@@ -77,7 +91,19 @@ class OrderExecutionService:
         self.initial_backoff_seconds = initial_backoff_seconds
         self._random = random_source or random.Random()
 
-    def submit(self, intent: OrderIntent) -> dict[str, Any]:
+    def submit(
+        self,
+        intent: OrderIntent,
+        *,
+        halt_check: Callable[[], str | None] | None = None,
+    ) -> dict[str, Any]:
+        """Send the order, trying again after a failure that allows it.
+
+        ``halt_check`` answers why trading is halted (None when it is not). The caller
+        asks it right before calling; this asks it again before every further try, so
+        an order whose first try failed is not sent after the kill switch went on
+        (``SubmitRetryStoppedByHaltError``).
+        """
         payload = self.adapter.to_payload(intent)
         self.paper_runtime_order_guard.assert_payload_allowed(payload)
 
@@ -198,6 +224,29 @@ class OrderExecutionService:
                     span.set_attribute("ratp.retry_backoff_seconds", wait_seconds)
                     time.sleep(wait_seconds)
                     backoff *= 2
+
+                    halt_reason = _halt_reason(halt_check)
+                    if halt_reason is not None:
+                        span.set_attribute("ratp.retry_stopped_by_halt", halt_reason)
+                        logger.warning(
+                            "order_submission_retry_stopped_by_halt",
+                            extra={
+                                "client_order_id": intent.client_order_id,
+                                "symbol": intent.symbol,
+                                "side": intent.side.value,
+                                "attempt": attempt,
+                                "broker": "alpaca",
+                                "halt_reason": halt_reason,
+                            },
+                        )
+                        raise SubmitRetryStoppedByHaltError(
+                            f"submit of {intent.symbol} not tried again after attempt "
+                            f"{attempt}: trading halted ({halt_reason})",
+                            halt_reason=halt_reason,
+                            client_order_id=intent.client_order_id,
+                            attempts_sent=attempt,
+                            symbol=intent.symbol,
+                        ) from exc
 
     def _lookup_existing_broker_order(
         self,

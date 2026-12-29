@@ -707,6 +707,37 @@ def open_kill_switch_between_orders(sabotage: Sequence[Sabotage] = ()) -> Scenar
     return stage.result
 
 
+def kill_switch_during_a_submit_retry(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
+    """The broker answers 503 to a submit it did not take; while the platform is looking
+    the order up before trying again, the operator hits the kill switch. The second
+    try must not go out (found by the soak, seed 40: the controls were read before the
+    order's first try only, and the retry was sent with the switch on)."""
+    plan = {0: {"rig_momentum": [("SPY", "buy")]}}
+    name = "kill_switch_during_a_submit_retry"
+    with _Stage(name, _config(), plan=plan, sabotage=sabotage) as stage:
+        stage.world.broker.script_order(OrderScript(submit_fault="5xx_lost"), symbol="SPY")
+        state = {"posts": 0, "done": False}
+
+        def halt_during_the_lookup(broker: object, request: object) -> None:
+            if state["done"]:
+                return
+            if getattr(request, "method", "") == "POST":
+                state["posts"] += 1
+            elif state["posts"] >= 1:
+                state["done"] = True
+                stage.world.kill_switch_on("operator halt while a submit is being retried")
+
+        stage.world.broker.on_request = halt_during_the_lookup
+        stage.tick(0)
+        stage.world.broker.on_request = None
+        stage.tick(1)
+        stage.world.kill_switch_off("operator resumes")
+        stage.tick(2)
+        stage.result.notes["orders_at_broker"] = len(stage.world.broker.orders)
+        stage.result.notes["order_posts"] = _order_posts_by_tick(stage)
+    return stage.result
+
+
 def open_kill_switch_with_an_order_working(sabotage: Sequence[Sabotage] = ()) -> ScenarioResult:
     """The operator hits the kill switch while an order is still working at the broker.
     What the platform says about that order must be true (fixed: it marked its
@@ -1056,6 +1087,13 @@ SCENARIOS: dict[str, Scenario] = {
             "after the operator resets a freeze the platform trades again and its books are right",
             ("order_sent_after_trading_freeze", *_BOOKS, "fill_received_but_not_booked"),
             freeze_reset_by_the_operator,
+        ),
+        Scenario(
+            "kill_switch_during_a_submit_retry",
+            (),
+            "a submit that failed is not tried again once the kill switch is on",
+            ("order_sent_with_kill_switch_on",),
+            kill_switch_during_a_submit_retry,
         ),
         Scenario(
             "open_kill_switch_between_orders",

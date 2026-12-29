@@ -621,3 +621,30 @@ def test_a_freeze_survives_a_restart_of_the_process() -> None:
 
         world.clear_freeze()
         assert TradingFreezeService().is_trading_frozen() is False
+
+
+# ----------------------------------------------------------------------
+# A halt that lands while a failed submit is waiting to be tried again
+# ----------------------------------------------------------------------
+
+
+def test_a_failed_submit_is_not_tried_again_after_the_kill_switch_goes_on() -> None:
+    """Found by the 200-session soak (seed 40), not by a scenario written in advance."""
+    scenario = SCENARIOS["kill_switch_during_a_submit_retry"]
+    result = scenario.run()
+
+    assert scenario.caught(result) == []
+    # One POST (the one the broker answered 503), none after the halt, nothing at the broker.
+    assert result.notes["order_posts"] == {0: 1}
+    assert result.notes["orders_at_broker"] == 0
+
+
+def test_without_the_check_between_tries_the_retry_goes_out_with_the_switch_on() -> None:
+    """Put the old retry loop back: it never asks whether trading was halted."""
+    import autonomous_trading_platform.execution.services.order_execution_service as execution
+
+    codes = _red(
+        "kill_switch_during_a_submit_retry",
+        lambda _world: mock.patch.object(execution, "_halt_reason", lambda _check: None),
+    )
+    assert codes == {"order_sent_with_kill_switch_on"}

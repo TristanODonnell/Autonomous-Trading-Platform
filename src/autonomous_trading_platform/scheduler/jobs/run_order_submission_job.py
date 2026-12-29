@@ -23,6 +23,7 @@ from autonomous_trading_platform.execution.errors import (
     BrokerOrderRejectedError,
     OrderNotAllowedForSubmissionError,
     OrderStateUnknownError,
+    SubmitRetryStoppedByHaltError,
 )
 from autonomous_trading_platform.execution.policy.errors import ExecutionPolicyError
 from autonomous_trading_platform.execution.services.strategy_sleeve_ledger_service import (
@@ -509,7 +510,13 @@ def run_order_submission_job(
 
                             submit_start = perf_counter()
                             response = execution_context.order_execution_service.submit(
-                                submit_intent
+                                submit_intent,
+                                # Asked again before every further try: a submit that
+                                # failed is not sent again once trading is halted.
+                                halt_check=lambda: trading_halt_reason(
+                                    session=session,
+                                    settings=trading_cycle_dependencies.settings,
+                                ),
                             )
                             submit_duration = perf_counter() - submit_start
                             broker_acknowledged_at = datetime.now(UTC)
@@ -674,6 +681,23 @@ def run_order_submission_job(
                                     "error": str(analytics_exc),
                                 },
                             )
+
+                except SubmitRetryStoppedByHaltError as exc:
+                    # The submit failed and trading was halted before the next try, so
+                    # the next try was not sent. The row written before the send stays
+                    # (unanswered, holding the symbol): reconciliation asks the broker
+                    # once more and adopts the order or closes the row. The intents
+                    # still to come are stopped by the halt check above.
+                    halt_blocked_count += 1
+                    _report_retry_stopped_by_halt(
+                        session=session,
+                        audit_logger=audit_logger,
+                        intent=intent,
+                        run_id=run_id,
+                        component=component,
+                        exc=exc,
+                    )
+                    continue
 
                 except OrderStateUnknownError as exc:
                     # The submit may have reached the broker and the lookup failed too:
@@ -961,6 +985,63 @@ def _record_order_about_to_be_sent(
             now_utc=now_utc,
         )
     return order_status
+
+
+def _report_retry_stopped_by_halt(
+    *,
+    session,
+    audit_logger,
+    intent,
+    run_id: UUID,
+    component: str,
+    exc: SubmitRetryStoppedByHaltError,
+) -> None:
+    """Record that an order's further tries were stopped by a trading halt. Best effort:
+    the order's own row was committed before the first try."""
+    logger.warning(
+        "order_submission_job.intent_blocked_by_trading_halt",
+        extra={
+            "run_id": str(run_id),
+            "intent_id": str(intent.intent_id),
+            "client_order_id": intent.client_order_id,
+            "symbol": intent.symbol,
+            "strategy_id": intent.strategy_id,
+            "halt_reason": exc.halt_reason,
+            "attempts_sent": exc.attempts_sent,
+            "action": "retry_not_sent_left_for_reconciliation",
+        },
+    )
+    try:
+        if hasattr(audit_logger, "record_event"):
+            audit_logger.record_event(
+                run_id=str(run_id),
+                event_type="ORDER_BLOCKED_BY_TRADING_HALT",
+                component=component,
+                message=(
+                    f"Order for {intent.symbol} not tried again: trading was halted "
+                    f"({exc.halt_reason}) after a failed submit"
+                ),
+                metadata={
+                    "intent_id": str(intent.intent_id),
+                    "client_order_id": intent.client_order_id,
+                    "symbol": intent.symbol,
+                    "strategy_id": intent.strategy_id,
+                    "side": intent.side.value,
+                    "halt_reason": exc.halt_reason,
+                    "attempts_sent": exc.attempts_sent,
+                    "retry_not_sent": True,
+                    "order_state": "unconfirmed until reconciliation asks the broker",
+                    "severity": "warning",
+                },
+            )
+            with SorUnitOfWork(session):
+                pass
+    except Exception:
+        session.rollback()
+        logger.exception(
+            "order_submission_job.retry_stopped_by_halt_not_audited",
+            extra={"run_id": str(run_id), "intent_id": str(intent.intent_id)},
+        )
 
 
 def _report_failure_after_send(

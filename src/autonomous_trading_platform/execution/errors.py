@@ -69,3 +69,29 @@ class OrderStateUnknownError(BrokerServiceUnavailableError):
         super().__init__(message)
         self.client_order_id = client_order_id
         self.symbol = symbol
+
+
+class SubmitRetryStoppedByHaltError(ExecutionError):
+    """A submit failed, and before it was tried again trading was halted (kill switch,
+    pause, freeze, controls unreadable): the next try was not sent.
+
+    Whether the failed tries reached the broker is as known as it was before the halt:
+    the lookup after an ambiguous failure found nothing. The caller leaves the order as
+    it was written before the send (unconfirmed) so that reconciliation asks the broker
+    once more, and goes on to the next intent, which the halt check then blocks.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        halt_reason: str,
+        client_order_id: str,
+        attempts_sent: int,
+        symbol: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.halt_reason = halt_reason
+        self.client_order_id = client_order_id
+        self.attempts_sent = attempts_sent
+        self.symbol = symbol
