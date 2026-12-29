@@ -99,9 +99,13 @@ class TickReplay:
 def _sqlite_shims() -> None:
     # Same shims as db.get_engine: the models use PostgreSQL column types.
     compiler = _sqlite.base.SQLiteTypeCompiler
-    compiler.visit_JSONB = lambda self, type_, **kw: self.visit_JSON(JSON(), **kw)  # type: ignore[attr-defined]
-    compiler.visit_ARRAY = lambda self, type_, **kw: self.visit_TEXT(Text(), **kw)  # type: ignore[attr-defined]
-    compiler.visit_UUID = lambda self, type_, **kw: self.visit_VARCHAR(String(36), **kw)  # type: ignore[attr-defined]
+    shims = {
+        "visit_JSONB": lambda self, type_, **kw: self.visit_JSON(JSON(), **kw),
+        "visit_ARRAY": lambda self, type_, **kw: self.visit_TEXT(Text(), **kw),
+        "visit_UUID": lambda self, type_, **kw: self.visit_VARCHAR(String(36), **kw),
+    }
+    for name, shim in shims.items():
+        setattr(compiler, name, shim)
 
 
 class ScratchLedger:

@@ -186,13 +186,14 @@ class BrokerBook:
             self.cash_anchor = observation
             self._cash.anchor(observation.at, observation.cash)
             return
+        recorded_cash = observation.cash
         candidates = self._cash.candidates(observation.at)
         # The broker gives a non-trade activity a date, not a time of day.
         day_total = self._non_trade_by_day.get(observation.at.astimezone(_NEW_YORK).date(), ZERO)
         if day_total:
             candidates += [value - day_total for value in candidates]
-        closest = min(candidates, key=lambda value: abs(value - observation.cash))
-        closes = abs(closest - observation.cash) <= self._cash_tolerance
+        closest = min(candidates, key=lambda value: abs(value - recorded_cash))
+        closes = abs(closest - recorded_cash) <= self._cash_tolerance
         self.checkpoints.append(
             BrokerCheckpoint(
                 at=observation.at,
@@ -219,11 +220,11 @@ class BrokerBook:
         all_close = True
         for symbol in sorted(symbols):
             recorded = observation.positions.get(symbol, ZERO)
-            book = self._quantities.get(symbol)
-            if book is None:
-                book = _Anchored(self._quantity_series[symbol])
-                book.anchor(self._positions_anchored_at or observation.at, ZERO)
-                self._quantities[symbol] = book
+            if symbol not in self._quantities:
+                fresh = _Anchored(self._quantity_series[symbol])
+                fresh.anchor(self._positions_anchored_at or observation.at, ZERO)
+                self._quantities[symbol] = fresh
+            book = self._quantities[symbol]
             closest = min(book.candidates(observation.at), key=lambda v: abs(v - recorded))
             if abs(closest - recorded) <= self._quantity_tolerance:
                 continue

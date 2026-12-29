@@ -12,6 +12,7 @@ from autonomous_trading_platform.cli.commands import (
     features,
     governance,
     ingestion,
+    ledger,
     operations,
     platform,
     portfolio,
@@ -51,6 +52,7 @@ def build_parser():
     platform.register(subparsers)
     datasets.register(subparsers)
     worker.register(subparsers)
+    ledger.register(subparsers)
     return parser
 
 
