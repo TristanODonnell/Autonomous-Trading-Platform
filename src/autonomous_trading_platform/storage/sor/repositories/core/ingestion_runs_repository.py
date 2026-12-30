@@ -4,7 +4,10 @@ from sqlalchemy import select
 
 from autonomous_trading_platform.contracts.runtime.ingestion_run import IngestionRun
 from autonomous_trading_platform.storage.sor.models.ingestion_runs import IngestionRuns
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class IngestionRunsRepository(BaseRepository):
@@ -36,8 +39,7 @@ class IngestionRunsRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in IngestionRuns.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

@@ -1,6 +1,7 @@
+from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, SessionTransaction
 
 from autonomous_trading_platform.storage.sor.repositories.core.audit_logs_repository import (
     AuditLogRepository,
@@ -91,6 +92,9 @@ from autonomous_trading_platform.storage.sor.repositories.core.ticker_lifecycle_
 from autonomous_trading_platform.storage.sor.repositories.core.tracked_order_repository import (
     TrackedOrderRepository,
 )
+from autonomous_trading_platform.storage.sor.repositories.core.unapplied_fill_repository import (
+    UnappliedFillRepository,
+)
 from autonomous_trading_platform.storage.sor.repositories.core.universe_snapshot_repository import (
     UniverseSnapshotRepository,
 )
@@ -98,12 +102,31 @@ from autonomous_trading_platform.storage.sor.repositories.core.universe_version_
     UniverseVersionRepository,
 )
 
+# Where the outermost open scope on a session records the transaction it owns
+# (``Session.info`` is SQLAlchemy's place for per-session application state).
+_OWNED_TRANSACTION_KEY = "sor_unit_of_work.owned_transaction"
+
 
 class SorUnitOfWork:
-    """Coordinates atomic writes across SOR repositories."""
+    """Coordinates atomic writes across SOR repositories.
+
+    The outermost scope on a session owns the transaction: leaving it commits, or
+    rolls back on an exception. That holds whether or not the session had already
+    begun a transaction by reading (it nearly always has), because callers rely on the
+    commit: an order intent must be durable before the order is sent.
+
+    A scope opened inside another scope on the same session (the audit logger does
+    this for every event) is a SAVEPOINT. Leaving it never commits and never rolls
+    back the enclosing scope's work: on success it only releases the savepoint, on an
+    exception it rolls back to it and lets the exception continue. The enclosing unit
+    therefore stays atomic, and anything held for the length of its transaction (a
+    transaction-scoped advisory lock, row locks) stays held.
+    """
 
     def __init__(self, session: Session) -> None:
         self.session = session
+        # One entry per scope of this object that is currently open.
+        self._open_scopes: list[_OwningScope | _InnerScope] = []
         self.market_bars = MarketBarRepository(session)
         self.corporate_actions = CorporateActionRepository(session)
         self.corporate_action_applications = CorporateActionApplicationRepository(session)
@@ -121,6 +144,7 @@ class SorUnitOfWork:
         self.audit_logs = AuditLogRepository(session)
         self.run_manifests = RunManifestRepository(session)
         self.tracked_orders = TrackedOrderRepository(session)
+        self.unapplied_fills = UnappliedFillRepository(session)
         self.strategy_control_states = StrategyControlStateRepository(session)
         self.strategy_runtime_states = StrategyRuntimeStateRepository(session)
         self.strategy_sleeves = StrategySleeveRepository(session)
@@ -139,18 +163,56 @@ class SorUnitOfWork:
         self.runtime_soak_reports = RuntimeSoakReportRepository(session)
 
     def __enter__(self) -> "SorUnitOfWork":
-        self._started_transaction = False
+        session = self.session
+        owned = session.info.get(_OWNED_TRANSACTION_KEY)
 
-        if not self.session.in_transaction():
-            self.session.begin()
-            self._started_transaction = True
+        # Inside another scope only while the transaction that scope owns is still the
+        # session's live one. If code in between committed or rolled back the session
+        # itself, that transaction is gone and this scope owns the next one.
+        if owned is not None and owned is session.get_transaction() and owned.is_active:
+            self._open_scopes.append(_InnerScope(savepoint=session.begin_nested()))
+            return self
 
+        if not session.in_transaction():
+            session.begin()
+        self._open_scopes.append(_OwningScope(enclosing=owned))
+        session.info[_OWNED_TRANSACTION_KEY] = session.get_transaction()
         return self
 
     def __exit__(self, exc_type, exc, tb) -> Literal[False]:
-        if exc_type is None:
-            self.session.commit()
-        else:
-            self.session.rollback()
+        session = self.session
+        scope = self._open_scopes.pop()
+
+        if isinstance(scope, _InnerScope):
+            # Nothing to do if the code inside ended the transaction itself.
+            if session.get_nested_transaction() is scope.savepoint:
+                if exc_type is None and scope.savepoint.is_active:
+                    scope.savepoint.commit()  # RELEASE SAVEPOINT; the outer scope commits
+                else:
+                    scope.savepoint.rollback()
+            return False
+
+        try:
+            if exc_type is None:
+                session.commit()
+            else:
+                session.rollback()
+        finally:
+            if scope.enclosing is None:
+                session.info.pop(_OWNED_TRANSACTION_KEY, None)
+            else:
+                session.info[_OWNED_TRANSACTION_KEY] = scope.enclosing
 
         return False
+
+
+@dataclass(frozen=True)
+class _OwningScope:
+    """An outermost scope; ``enclosing`` is what an abandoned outer scope had recorded."""
+
+    enclosing: SessionTransaction | None
+
+
+@dataclass(frozen=True)
+class _InnerScope:
+    savepoint: SessionTransaction

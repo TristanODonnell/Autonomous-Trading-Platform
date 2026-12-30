@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from datetime import date, datetime
 from typing import Any
@@ -16,6 +15,17 @@ from autonomous_trading_platform.contracts.runtime.platform_replay import (
 )
 from autonomous_trading_platform.scheduler.cycles.run_market_ingestion_cycle import (
     run_market_ingestion_cycle,
+)
+from autonomous_trading_platform.storage.parquet.compaction import (
+    NOTHING_TO_COMPACT,
+    PartitionCompactionResult,
+    compact_bar_partition,
+)
+from autonomous_trading_platform.storage.parquet.datasets import RAW_BARS_DATASET
+from autonomous_trading_platform.storage.parquet.paths import (
+    exchange_date,
+    get_data_root,
+    partition_path,
 )
 from autonomous_trading_platform.storage.sor.repositories.core.dataset_versions_repository import (
     DatasetVersionsRepository,
@@ -34,7 +44,7 @@ def _compact_day_partitions(
     dataset_version_id: str,
     tick_date: date,
     symbols: list[str],
-) -> None:
+) -> list[PartitionCompactionResult]:
     """Merge all per-bar part-*.parquet fragments into a single data.parquet
     per symbol-month partition after each day's ingestion.
 
@@ -43,17 +53,17 @@ def _compact_day_partitions(
     keeps subsequent reads O(1) regardless of how many days have been ingested,
     and allows the universe candidate scorer to read bar history efficiently.
     Only called in backtest mode (when dataset_version_id_override is set).
+
+    The merge itself is ``storage.parquet.compaction.compact_bar_partition``: a fragment
+    is deleted only after it was read and merged, and an unreadable ``data.parquet`` is
+    never replaced. Returns one result per partition that had fragments; what was left
+    behind and why is in ``result.problems()`` (and already logged at ERROR).
     """
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    from autonomous_trading_platform.storage.parquet.datasets import RAW_BARS_DATASET
-    from autonomous_trading_platform.storage.parquet.paths import get_data_root, partition_path
-
     base_path = get_data_root()
     year = f"{tick_date.year:04d}"
     month = f"{tick_date.month:02d}"
 
+    results: list[PartitionCompactionResult] = []
     for symbol in symbols:
         part_dir = partition_path(
             base_path=base_path,
@@ -61,48 +71,10 @@ def _compact_day_partitions(
             dataset_version=dataset_version_id,
             partitions={"symbol": symbol.upper(), "year": year, "month": month},
         )
-        if not part_dir.exists():
-            continue
-
-        fragment_files = sorted(part_dir.glob("part-*.parquet"))
-        if not fragment_files:
-            continue
-
-        data_file = part_dir / "data.parquet"
-
-        tables: list[pa.Table] = []
-        # Use ParquetFile.read() (not pq.read_table) to read individual files
-        # without triggering PyArrow's Hive dataset scanner, which walks up the
-        # directory tree and tries to merge schemas across all partitions — causing
-        # ArrowTypeError when int32 and dictionary<int32> year columns coexist.
-        if data_file.exists():
-            with contextlib.suppress(Exception):
-                tables.append(pq.ParquetFile(str(data_file)).read())
-        for f in fragment_files:
-            with contextlib.suppress(Exception):
-                tables.append(pq.ParquetFile(str(f)).read())
-
-        if not tables:
-            continue
-
-        combined = pa.concat_tables(tables, promote_options="default")
-
-        # Deduplicate by bar_id — newest write wins on re-ingest
-        bar_ids = combined.column("bar_id").to_pylist()
-        seen: dict[str, int] = {}
-        for i, bid in enumerate(bar_ids):
-            seen[bid] = i
-        keep_indices = sorted(seen.values())
-        table = combined.take(keep_indices).sort_by([("timestamp", "ascending")])
-
-        # Atomic write: temp + rename so a crash mid-write never corrupts data_file
-        tmp = data_file.with_suffix(".tmp.parquet")
-        pq.write_table(table, tmp)
-        tmp.replace(data_file)
-
-        for f in fragment_files:
-            with contextlib.suppress(Exception):
-                f.unlink()
+        result = compact_bar_partition(part_dir)
+        if result.status != NOTHING_TO_COMPACT:
+            results.append(result)
+    return results
 
 
 def run_ingestion_at_timestamp(
@@ -196,12 +168,20 @@ def run_ingestion_at_timestamp(
     # Only in backtest mode (dataset_version_id_override set) — live/paper
     # bars are written in real-time and compacted by a separate nightly job.
     if backtest_dataset_version_id and replay_context.symbols:
-        with contextlib.suppress(Exception):
-            _compact_day_partitions(
+        try:
+            compaction = _compact_day_partitions(
                 dataset_version_id=backtest_dataset_version_id,
-                tick_date=timestamp.date(),
+                # The partition a bar is in follows its exchange date ([6.5 #8]).
+                tick_date=exchange_date(timestamp),
                 symbols=replay_context.symbols,
             )
+        except Exception as exc:
+            # Compaction is an optimisation: the fragments are still there and readable.
+            logger.error("compaction failed at %s: %s", timestamp.isoformat(), exc, exc_info=True)
+            warnings.append(f"compaction failed, fragments kept: {exc}")
+        else:
+            for result in compaction:
+                warnings.extend(f"compaction: {problem}" for problem in result.problems())
 
     return IngestionReplayResult(
         **base,

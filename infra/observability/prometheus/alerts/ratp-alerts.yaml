@@ -24,6 +24,20 @@ groups:
           summary: Trading cycle is degraded
           description: "Degraded trading-cycle outcomes are sustained for {{ $labels.component }} in {{ $labels.environment }}."
           recommended_action: Inspect runtime state and recent step logs.
+      # Faults the code caught and worked around (observability/swallowed_faults.py):
+      # a failed broker read behind a fallback, a gate closed by an outage, an order
+      # dropped for want of a price. One is noise; one that keeps coming is a broken
+      # input. Names skipped for having no bars are routine and left to the dashboard.
+      - alert: RATPSwallowedFaultsSustained
+        expr: sum by (environment, component, incident_type) (increase(ratp_incident_events_total{deployment_environment!="backtest", incident_type!="strategy_evaluation.symbols_skipped_no_context"}[30m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+          category: runtime
+        annotations:
+          summary: A caught fault keeps recurring
+          description: "{{ $labels.incident_type }} has kept occurring in {{ $labels.component }} ({{ $labels.environment }}); the code is running on its fallback."
+          recommended_action: Search Loki for the incident_type to read the exception, and fix the input the fallback is covering for.
       # Heartbeat rules (pre-launch plan 1.4). The scheduler exports the market state, so
       # these stay quiet overnight and at weekends instead of firing on absent samples.
       - alert: RATPSchedulerDown
@@ -140,7 +154,7 @@ groups:
           description: Duplicate fill evidence was emitted by reconciliation.
           recommended_action: Freeze trading if duplicate fills are confirmed.
       - alert: RATPCashDriftCritical
-        expr: abs(histogram_quantile(0.95, sum by (le, environment, component, status) (rate(ratp_cash_drift_amount_bucket{deployment_environment!="backtest"}[10m])))) > 100
+        expr: abs(histogram_quantile(0.95, sum by (le, environment, component, status) (rate(ratp_cash_drift_amount_USD_bucket{deployment_environment!="backtest"}[10m])))) > 100
         for: 5m
         labels:
           severity: critical
@@ -150,7 +164,7 @@ groups:
           description: Cash reconciliation drift p95 is above 100 USD.
           recommended_action: Review broker/account snapshots and consider trading freeze.
       - alert: RATPEquityDriftCritical
-        expr: abs(histogram_quantile(0.95, sum by (le, environment, component, broker, endpoint, status) (rate(ratp_equity_drift_amount_bucket{deployment_environment!="backtest"}[10m])))) > 100
+        expr: abs(histogram_quantile(0.95, sum by (le, environment, component, broker, endpoint, status) (rate(ratp_equity_drift_amount_USD_bucket{deployment_environment!="backtest"}[10m])))) > 100
         for: 5m
         labels:
           severity: critical

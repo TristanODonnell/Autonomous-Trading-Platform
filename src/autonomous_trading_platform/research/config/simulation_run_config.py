@@ -39,9 +39,14 @@ class SimulationRunConfig(BaseModel):
     shuffle_timestamp: bool = False
     window_role: str | None = None
     stage_name: str | None = None
-    # Settlement delay in simulation trading bars.  0 = immediate (legacy);
-    # 1 = T+1 (modern US equities); 2 = T+2 (legacy US equities).
-    settlement_days: int = 0
+    # Settlement delay for a sale's proceeds, in bars of the run's timeline.
+    # 0 = immediate (the value of every research run so far). The count is of bars,
+    # not days: on five-minute bars 1 holds proceeds back for five minutes, and one
+    # full session is BARS_PER_DAY (78) bars only if no bar of the timeline is missing.
+    # The field was called settlement_days, with the comment "1 = T+1", until
+    # backlog [7.10 #8]. A delay in real sessions (T+1: usable at the next session's
+    # open) is not built; decide whether research needs it before switching this on.
+    settlement_bars: int = 0
     # Cash dividend events applied during simulation for total-return accuracy.
     # Each event adds (shares_held × cash_amount_per_share) to settled cash on
     # the first bar whose calendar date matches the event's ex_date.
@@ -96,11 +101,29 @@ class SimulationRunConfig(BaseModel):
             raise ValueError("initial_cash must be > 0")
         return v
 
-    @field_validator("settlement_days")
+    @model_validator(mode="before")
     @classmethod
-    def _settlement_days_non_negative(cls, v: int) -> int:
+    def _refuse_the_old_settlement_name(cls, data: Any) -> Any:
+        """``settlement_days`` was renamed ``settlement_bars``. An unknown field is
+        dropped in silence, which would switch a configured delay off without a word,
+        so the old name is refused unless it asked for nothing (0 or null)."""
+        if not isinstance(data, dict) or "settlement_days" not in data:
+            return data
+        remaining = dict(data)
+        old_value = remaining.pop("settlement_days")
+        if old_value in (None, 0) and not remaining.get("settlement_bars"):
+            return remaining
+        raise ValueError(
+            "settlement_days was renamed settlement_bars: the delay has always been "
+            f"counted in bars, not days (got settlement_days={old_value!r}). Set "
+            "settlement_bars to the number of bars to hold a sale's proceeds back."
+        )
+
+    @field_validator("settlement_bars")
+    @classmethod
+    def _settlement_bars_non_negative(cls, v: int) -> int:
         if v < 0:
-            raise ValueError("settlement_days must be >= 0")
+            raise ValueError("settlement_bars must be >= 0")
         return v
 
     @field_validator("dividend_events")

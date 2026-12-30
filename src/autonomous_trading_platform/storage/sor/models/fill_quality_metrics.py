@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Boolean, Float, Numeric, String
+from sqlalchemy import Boolean, Float, Index, Numeric, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
@@ -16,13 +16,21 @@ from .helpers.sa_types import UTCDateTimeType
 
 class FillQualityMetrics(Base):
     __tablename__ = "fill_quality_metrics"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_fqm_intent_id", "intent_id", unique=True),
+        Index("ix_fqm_run_id", "run_id"),
+        Index("ix_fqm_strategy_id", "strategy_id"),
+        Index("ix_fqm_strategy_symbol", "strategy_id", "symbol"),
+        Index("ix_fqm_symbol", "symbol"),
+    )
 
     record_id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True)
-    run_id: Mapped[str] = mapped_column(UUID(as_uuid=False), nullable=False, index=True)
-    intent_id: Mapped[str] = mapped_column(UUID(as_uuid=False), nullable=False, index=True)
-    fill_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
-    strategy_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    symbol: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    run_id: Mapped[str] = mapped_column(UUID(as_uuid=False), nullable=False)
+    intent_id: Mapped[str] = mapped_column(UUID(as_uuid=False), nullable=False)
+    fill_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    strategy_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(16), nullable=False)
 
     signal_timestamp: Mapped[UTCDateTime] = mapped_column(UTCDateTimeType(), nullable=False)
     submission_timestamp: Mapped[UTCDateTime] = mapped_column(UTCDateTimeType(), nullable=False)

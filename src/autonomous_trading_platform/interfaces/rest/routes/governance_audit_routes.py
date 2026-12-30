@@ -16,12 +16,12 @@ from autonomous_trading_platform.application.services.governance_audit_service i
     GovernanceAuditService,
 )
 from autonomous_trading_platform.contracts.governance.governance_audit import GovernanceAuditRecord
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session
 
 router = APIRouter(prefix="/governance-audit", tags=["governance-audit"])
 
 _request_id_dependency = Depends(get_request_id)
-_session_dependency = Depends(get_session)
+_session_dependency = Depends(get_request_session)
 
 
 # ---------------------------------------------------------------------------

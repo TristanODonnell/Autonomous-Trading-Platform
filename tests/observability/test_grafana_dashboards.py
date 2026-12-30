@@ -20,6 +20,7 @@ EXPECTED_DASHBOARDS = {
     "infra.json",
     "trading-ops.json",
     "eod-pipeline.json",
+    "research-pipeline.json",
 }
 
 BANNED_PROM_LABEL_RE = re.compile(

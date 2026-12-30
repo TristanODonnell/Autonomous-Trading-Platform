@@ -18,8 +18,11 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade():
-    op.execute("ALTER TYPE run_type_enum ADD VALUE 'SIMULATION'")
+    # IF NOT EXISTS: Postgres cannot remove an enum value, so the downgrade leaves it in
+    # place and an upgrade after a downgrade must not fail on finding it.
+    op.execute("ALTER TYPE run_type_enum ADD VALUE IF NOT EXISTS 'SIMULATION'")
 
 
 def downgrade():
+    # Nothing to do: Postgres has no ALTER TYPE ... DROP VALUE.
     pass

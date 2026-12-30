@@ -1,10 +1,37 @@
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 
 from autonomous_trading_platform.strategy.configs.strategy_config import StrategyConfig
+
+logger = logging.getLogger("autonomous_trading_platform.research.strategy_generation")
+
+# The generation method that mutates without scoring. Its old name is still taken.
+MUTATION_SEARCH = "mutation_search"
+EVOLUTIONARY_OLD_NAME = "evolutionary"
+
+
+def canonical_generation_method(method: str) -> str:
+    """A generation method under its current name.
+
+    ``evolutionary`` was the name of the mutation search until backlog [7.10 #7]. It
+    has no fitness and no selection, so the name claimed more than the method does.
+    The old name still runs, gives the same configs, and says so in the log. Any other
+    name is returned as it came; an unknown one is refused where it is used.
+    """
+    if method == EVOLUTIONARY_OLD_NAME:
+        logger.warning(
+            "generation method 'evolutionary' is %s: every candidate is mutated into the "
+            "next generation with no fitness and no selection (research plan R9); "
+            "use method '%s'",
+            MUTATION_SEARCH,
+            MUTATION_SEARCH,
+        )
+        return MUTATION_SEARCH
+    return method
 
 
 @dataclass(frozen=True)

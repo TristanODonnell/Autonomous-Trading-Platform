@@ -7,7 +7,10 @@ from typing import cast
 from sqlalchemy import select
 
 from autonomous_trading_platform.storage.sor.models.fill_quality_metrics import FillQualityMetrics
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class FillQualityMetricsRepository(BaseRepository):
@@ -27,8 +30,7 @@ class FillQualityMetricsRepository(BaseRepository):
         if existing is None:
             self.session.add(row)
             return row
-        for column in FillQualityMetrics.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
         return existing
 
     def upsert_by_intent_id(self, row: FillQualityMetrics) -> FillQualityMetrics:
@@ -37,8 +39,7 @@ class FillQualityMetricsRepository(BaseRepository):
         if existing is None:
             self.session.add(row)
             return row
-        for column in FillQualityMetrics.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
         return existing
 
     def get_for_calibration(

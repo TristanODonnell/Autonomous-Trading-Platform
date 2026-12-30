@@ -13,6 +13,7 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import desc, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.cli.formatters import print_header, print_json
@@ -532,9 +533,12 @@ def _model_to_dict(obj) -> dict:
     if obj is None:
         return {}
 
+    # Keyed by database column name, read by attribute key: the two differ for the
+    # `metadata` column of fills and order intents (attribute `meta`).
     data: dict[str, object] = {}
-    for column in obj.__table__.columns:
-        data[column.name] = _serialize_value(getattr(obj, column.name))
+    for attr in sa_inspect(type(obj)).column_attrs:
+        (column,) = attr.columns
+        data[column.name] = _serialize_value(getattr(obj, attr.key))
     return data
 
 
@@ -711,7 +715,7 @@ def handle_reconcile_open_orders(args: argparse.Namespace) -> int:
 
     settings = Settings()
     _assert_broker_cli_safety(settings, args)
-    run_order_reconciliation_job(run_id=str(run_id), now_utc=now_utc)
+    reconciliation = run_order_reconciliation_job(run_id=str(run_id), now_utc=now_utc)
     session = get_session()
     try:
         audit_event_id = _record_execution_cli_audit_event(
@@ -724,17 +728,21 @@ def handle_reconcile_open_orders(args: argparse.Namespace) -> int:
         )
     finally:
         session.close()
+    unapplied_fill_count = reconciliation.unapplied_fill_count
     _emit_json_result(
         args,
         {
-            "status": "ok",
+            # Saved fills that could not be applied to positions and cash: the books
+            # are short of the broker and no order is sent until they are applied.
+            "status": "ok" if unapplied_fill_count == 0 else "fills_not_applied",
             "dry_run": False,
             "run_id": str(run_id),
             "audit_event_id": audit_event_id,
             "reconciled_at": now_utc.isoformat(),
+            "unapplied_fill_count": unapplied_fill_count,
         },
     )
-    return 0
+    return 0 if unapplied_fill_count == 0 else 1
 
 
 def handle_broker_health(args: argparse.Namespace) -> int:

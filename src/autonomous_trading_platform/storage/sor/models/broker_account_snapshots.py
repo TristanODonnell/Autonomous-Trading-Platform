@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import String
+from sqlalchemy import Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from autonomous_trading_platform.contracts.common.types import Money, UTCDateTime
@@ -16,6 +16,12 @@ from .helpers.sa_types import UUID_PK, MoneyType, UTCDateTimeType
 
 class BrokerAccountSnapshot(Base):
     __tablename__ = "broker_account_snapshots"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_broker_account_snapshots_broker_account_id", "broker_account_id"),
+        Index("ix_broker_account_snapshots_broker_environment", "broker", "trading_environment"),
+        Index("ix_broker_account_snapshots_observed_at", "observed_at"),
+    )
 
     snapshot_id: Mapped[UUID] = mapped_column(UUID_PK, primary_key=True)
 

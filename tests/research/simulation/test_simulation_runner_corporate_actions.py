@@ -155,7 +155,7 @@ def test_actions_are_loaded_for_the_window_with_history_and_forwarded() -> None:
     runner, engine, context_builder = _runner(source)
     policy = ExecutionPolicyConfig()
 
-    runner.run(_request(settlement_days=1, execution_policy_config=policy))
+    runner.run(_request(settlement_bars=1, execution_policy_config=policy))
 
     assert source.calls == [
         {
@@ -175,7 +175,7 @@ def test_actions_are_loaded_for_the_window_with_history_and_forwarded() -> None:
             payable_date=date(2024, 6, 28),
         )
     ]
-    assert kwargs["settlement_days"] == 1
+    assert kwargs["settlement_bars"] == 1
     assert kwargs["execution_policy_config"] is policy
     # every loaded split adjusts the history the strategy reads (warmup included)
     with_split_source = cast(
@@ -224,5 +224,5 @@ def test_without_a_source_nothing_is_applied() -> None:
     kwargs = engine.execute.call_args.kwargs
     assert kwargs["corporate_actions"] == []
     assert kwargs["dividend_events"] == []
-    assert kwargs["settlement_days"] == 0
+    assert kwargs["settlement_bars"] == 0
     assert kwargs["execution_policy_config"] is None

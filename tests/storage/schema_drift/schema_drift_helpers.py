@@ -23,7 +23,7 @@ from sqlalchemy import (
     Enum as SAEnum,
 )
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy.sql.schema import Column
+from sqlalchemy.sql.schema import Column, Table
 from sqlalchemy.types import TypeDecorator
 
 
@@ -84,6 +84,31 @@ def assert_orm_matches_database(pair: ContractOrmSchemaPair, bind: Any) -> None:
             )
 
     assert not mismatches, "ORM/database schema drift:\n" + "\n".join(mismatches)
+
+
+def assert_table_matches_database(table: Table, bind: Any) -> None:
+    """Column names and nullability of one ORM table against the migrated database."""
+    inspector = inspect(bind)
+    assert inspector.has_table(table.name), f"{table.name} is not in the migrated database"
+    database_columns = {column["name"]: column for column in inspector.get_columns(table.name)}
+    orm_columns = {column.name: column for column in table.columns}
+
+    missing_columns = sorted(set(orm_columns) - set(database_columns))
+    assert not missing_columns, (
+        f"{table.name} is missing expected migrated columns: {missing_columns}"
+    )
+    extra_columns = sorted(set(database_columns) - set(orm_columns))
+    assert not extra_columns, (
+        f"{table.name} has migrated columns missing from ORM model: {extra_columns}"
+    )
+
+    mismatches = [
+        f"{name}: orm nullable={bool(column.nullable)}, "
+        f"database nullable={bool(database_columns[name]['nullable'])}"
+        for name, column in orm_columns.items()
+        if bool(column.nullable) != bool(database_columns[name]["nullable"])
+    ]
+    assert not mismatches, f"ORM/database schema drift on {table.name}:\n" + "\n".join(mismatches)
 
 
 def _contract_columns(

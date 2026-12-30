@@ -96,9 +96,11 @@ def apply_safety_event(
             )
 
         elif event.event_type == "safety_release_halt":
+            # As `atp safety release-kill-switch`: never clears a trading freeze.
             svc.resume_trading(
                 updated_by=event.actor,
                 rationale=event.reason,
+                clear_freeze=False,
             )
 
         elif event.event_type == "safety_startup_check":

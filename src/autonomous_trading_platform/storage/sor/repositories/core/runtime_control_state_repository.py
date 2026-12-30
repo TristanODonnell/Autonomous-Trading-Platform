@@ -6,7 +6,10 @@ from sqlalchemy import select
 from autonomous_trading_platform.storage.sor.models.runtime_control_state import (
     RuntimeControlState,
 )
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 GLOBAL_CONTROL_ID = "global"
 
@@ -15,6 +18,19 @@ class RuntimeControlStateRepository(BaseRepository):
     def get_global_state(self) -> RuntimeControlState | None:
         stmt = select(RuntimeControlState).where(
             RuntimeControlState.control_id == GLOBAL_CONTROL_ID
+        )
+        return cast(
+            RuntimeControlState | None,
+            self.session.scalars(stmt).one_or_none(),
+        )
+
+    def reload_global_state(self) -> RuntimeControlState | None:
+        """The global state as the database has it now, over whatever this session
+        already loaded. For a reader that must see a halt another process just wrote."""
+        stmt = (
+            select(RuntimeControlState)
+            .where(RuntimeControlState.control_id == GLOBAL_CONTROL_ID)
+            .execution_options(populate_existing=True)
         )
         return cast(
             RuntimeControlState | None,
@@ -52,8 +68,7 @@ class RuntimeControlStateRepository(BaseRepository):
             self.session.flush()
             return row
 
-        for column in RuntimeControlState.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         self.session.flush()
         return existing

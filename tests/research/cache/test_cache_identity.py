@@ -185,7 +185,7 @@ class TestSimulationCacheKey:
             "commission_per_share",
             "regime_dataset_version",
             "feature_versions_hash",
-            "settlement_days",
+            "settlement_bars",
             "sizing_model",
             "max_volume_participation_rate",
         }

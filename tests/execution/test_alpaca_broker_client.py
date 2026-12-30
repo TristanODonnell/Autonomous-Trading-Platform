@@ -271,3 +271,115 @@ def test_submit_order_success_still_returns_the_payload(monkeypatch) -> None:
     client = _client_answering(monkeypatch, 200)
 
     assert client.submit_order({"symbol": "IWM"}) == {"id": "order-1"}
+
+
+# --- Lookup by client order id ([3.8 #2]) -------------------------------------------
+#
+# Alpaca's documented route is GET /v2/orders:by_client_order_id?client_order_id=...
+# (the official alpaca-py SDK, pinned in requirements.txt, sends exactly that from
+# TradingClient.get_order_by_client_id). GET /v2/orders/{id} takes the broker's own
+# order id; a client order id put there is simply an unknown order: 404.
+# The fake broker below answers the two routes that way. It is a model of the API,
+# not the API: the lookup still has to be proven once against the paper account.
+
+_CLIENT_ORDER_ID = "0b0f6f0e-6f1c-5c5e-9d57-3f1f0a4f6a11"
+_BROKER_ORDER_ID = "61e69015-8549-4bfd-b9c3-01e75843f47d"
+
+
+def _client_against_fake_broker(
+    monkeypatch, *, known_client_order_ids: set[str], lookup_status: int | None = None
+) -> tuple[AlpacaBrokerClient, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def broker(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        path = request.url.path
+        if path == "/v2/orders:by_client_order_id":
+            if lookup_status is not None:
+                return httpx.Response(lookup_status, json={"message": "broker trouble"})
+            client_order_id = request.url.params.get("client_order_id")
+            if client_order_id in known_client_order_ids:
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": _BROKER_ORDER_ID,
+                        "client_order_id": client_order_id,
+                        "status": "accepted",
+                    },
+                )
+            return httpx.Response(404, json={"code": 40410000, "message": "order not found"})
+        if path.startswith("/v2/orders/"):
+            if path.removeprefix("/v2/orders/") == _BROKER_ORDER_ID:
+                return httpx.Response(200, json={"id": _BROKER_ORDER_ID})
+            return httpx.Response(404, json={"code": 40410000, "message": "order not found"})
+        return httpx.Response(400, json={"message": f"unexpected route {path}"})
+
+    real_http_client = httpx.Client
+
+    def _http_client(**kwargs):
+        return real_http_client(transport=httpx.MockTransport(broker), **kwargs)
+
+    monkeypatch.setattr(alpaca_broker_client.httpx, "Client", _http_client)
+    return AlpacaBrokerClient(_settings()), seen
+
+
+def test_lookup_by_client_order_id_finds_an_order_the_broker_holds(monkeypatch) -> None:
+    """The retry path asks "did my order land?" with this call. Sent to the order-id
+    route it always got 404, read as "no", and the order was submitted again."""
+    client, _seen = _client_against_fake_broker(
+        monkeypatch, known_client_order_ids={_CLIENT_ORDER_ID}
+    )
+
+    order = client.get_order_by_client_order_id(_CLIENT_ORDER_ID)
+
+    assert order is not None
+    assert order["id"] == _BROKER_ORDER_ID
+    assert order["client_order_id"] == _CLIENT_ORDER_ID
+
+
+def test_lookup_by_client_order_id_uses_the_documented_route(monkeypatch) -> None:
+    client, seen = _client_against_fake_broker(
+        monkeypatch, known_client_order_ids={_CLIENT_ORDER_ID}
+    )
+
+    client.get_order_by_client_order_id(_CLIENT_ORDER_ID)
+
+    assert len(seen) == 1
+    assert seen[0].method == "GET"
+    assert str(seen[0].url) == (
+        "https://paper-api.alpaca.markets/v2/orders:by_client_order_id"
+        f"?client_order_id={_CLIENT_ORDER_ID}"
+    )
+
+
+def test_lookup_by_client_order_id_returns_none_when_the_broker_has_no_such_order(
+    monkeypatch,
+) -> None:
+    client, _seen = _client_against_fake_broker(monkeypatch, known_client_order_ids=set())
+
+    assert client.get_order_by_client_order_id(_CLIENT_ORDER_ID) is None
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 422, 429, 500, 503])
+def test_lookup_by_client_order_id_that_fails_is_an_error_not_a_missing_order(
+    monkeypatch, status: int
+) -> None:
+    """Only 404 means "no such order". Anything else leaves the question open, and the
+    caller must not take it as permission to send the order again."""
+    client, _seen = _client_against_fake_broker(
+        monkeypatch, known_client_order_ids={_CLIENT_ORDER_ID}, lookup_status=status
+    )
+
+    with pytest.raises(httpx.HTTPStatusError):
+        client.get_order_by_client_order_id(_CLIENT_ORDER_ID)
+
+
+def test_lookup_by_client_order_id_sends_the_id_as_a_query_value(monkeypatch) -> None:
+    odd_id = "strat/AAPL?x=1&y"
+    client, seen = _client_against_fake_broker(monkeypatch, known_client_order_ids={odd_id})
+
+    order = client.get_order_by_client_order_id(odd_id)
+
+    assert order is not None and order["client_order_id"] == odd_id
+    assert seen[0].url.path == "/v2/orders:by_client_order_id"
+    assert seen[0].url.params["client_order_id"] == odd_id

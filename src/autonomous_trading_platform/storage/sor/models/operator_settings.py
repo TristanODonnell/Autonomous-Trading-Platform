@@ -109,6 +109,9 @@ class OperatorSettingsRow(Base):
     portfolio_drawdown_recovery_mode: Mapped[str | None] = mapped_column(
         String(32), nullable=True, default="manual_resume_required"
     )
+    # Per-strategy drawdown ladder: "observe" (events only) or "enforce" (store the
+    # ladder state and apply the allocation scalars). Explicit since [9.8 #2].
+    drawdown_ladder_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="observe")
 
     # Worker hand-off guardrails (pre-launch plan 3.1): accept results the research worker
     # posts, refuse ones built on data older than N days or by other code.

@@ -32,7 +32,10 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from autonomous_trading_platform.storage.parquet.compute_checksum import compute_table_checksum
+from autonomous_trading_platform.storage.parquet.compute_checksum import (
+    TABLE_CHECKSUM_ALGORITHM,
+    compute_table_checksum,
+)
 
 from .datasets import ParquetDataset
 from .metadata import attach_metadata, build_dataset_artifact_metadata, build_metadata
@@ -127,11 +130,14 @@ def write_part(
         raise FileExistsError(f"Dataset version is whole and immutable: {root}")
     if final.exists():
         raise FileExistsError(f"Part already written: {final}")
+    # Of the rows as stored, so the part can be checked against its own footer.
+    table = table.cast(dataset.schema)
     metadata = build_metadata(
         dataset=dataset,
         dataset_version=dataset_version,
         ingestion_timestamp=datetime.now(UTC).isoformat(),
         checksum=compute_table_checksum(table),
+        checksum_algorithm=TABLE_CHECKSUM_ALGORITHM,
     )
     writing = root / f"{_WRITING}{uuid.uuid4().hex}.parquet"
     try:

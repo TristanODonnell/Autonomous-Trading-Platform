@@ -141,6 +141,9 @@ def _build_backtest_dependencies(
         settings=settings,
         environment_policy=environment_safety_policy,
         risk_state_reader=StubRiskStateReader(),
+        # The stub reader is deliberate: a backtest replays bars other runs (and the
+        # paper account) may already have traded, and it fills intents itself without
+        # the order submission job, so earlier orders in the database are not its own.
         order_activity_reader=StubOrderActivityReader(),
         audit_log_repository=audit_log_repository,
         session=session,

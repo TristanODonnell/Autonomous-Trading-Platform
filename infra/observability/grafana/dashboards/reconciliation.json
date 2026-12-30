@@ -78,7 +78,7 @@
     {
       "title": "Loki by correlation_id",
       "type": "link",
-      "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+      "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
     }
   ],
   "panels": [
@@ -117,7 +117,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ],
           "unit": "s"
@@ -164,7 +164,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -219,7 +219,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -249,7 +249,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, component, status) (rate(ratp_cash_drift_amount_bucket{environment=~\"$environment\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, component, status) (rate(ratp_cash_drift_amount_USD_bucket{environment=~\"$environment\"}[5m])))",
           "legendFormat": "{{component}} {{status}}"
         },
         {
@@ -258,7 +258,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le, component, status) (rate(ratp_equity_drift_amount_bucket{environment=~\"$environment\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, component, status) (rate(ratp_equity_drift_amount_USD_bucket{environment=~\"$environment\"}[5m])))",
           "legendFormat": "{{component}} {{status}}"
         }
       ],
@@ -271,7 +271,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -323,7 +323,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -366,7 +366,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },
@@ -399,7 +399,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=~\".+\"} | json | component=~\".*reconciliation.*\" |~ \"$correlation_id\"",
+          "expr": "{service_name=~\".+\"} | component=~\".*reconciliation.*\" | correlation_id=~\".*$correlation_id.*\"",
           "queryType": "range"
         }
       ],
@@ -412,7 +412,7 @@
             },
             {
               "title": "Loki by correlation_id",
-              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+              "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
             }
           ]
         },

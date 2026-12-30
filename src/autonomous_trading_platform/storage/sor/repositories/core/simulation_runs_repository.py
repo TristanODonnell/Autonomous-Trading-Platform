@@ -7,7 +7,10 @@ from sqlalchemy import select
 from autonomous_trading_platform.contracts.common.enums import PriceBasis
 from autonomous_trading_platform.contracts.runtime.simulation_run import SimulationRun
 from autonomous_trading_platform.storage.sor.models.simulation_runs import SimulationRuns
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class SimulationRunsRepository(BaseRepository):
@@ -44,8 +47,7 @@ class SimulationRunsRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in SimulationRuns.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

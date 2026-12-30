@@ -132,9 +132,13 @@ class _Pipeline:
         kill_after: int | None = None,
         stages: list[str] | None = None,
         initial_cash: float | None = None,
+        fill_settings: dict[str, Any] | None = None,
     ) -> _Attempt:
         ctx = build_context(self._session, self._data_root)
         runner = ctx.simulation_runner
+        if fill_settings:
+            service = runner.simulated_execution_service
+            service.fill_model_config = replace(service.fill_model_config, **fill_settings)
         if reuse:
             runner.reuse_completed_runs()
         simulated = _count_engine_runs(runner, kill_after=kill_after)
@@ -327,6 +331,29 @@ def test_other_cash_under_the_same_run_id_is_simulated_again(pipeline, caplog) -
     assert ids_second == ids_first
     assert (second.simulated, second.reloaded) == (first.simulated, 0)
     assert len(_refusals(caplog)) == first.simulated
+
+
+def test_other_fill_settings_under_the_same_run_id_are_simulated_again(pipeline, caplog) -> None:
+    """How orders are filled (the share of a bar's volume one order may take, the
+    bars an order waits, the random fill settings and how they draw) is not in a
+    run id either, and decides the fills as surely as cash does."""
+    first = pipeline.attempt(reuse=False, stages=["sim"])
+    ids_first = {str(r.run_id) for r in first.result.stage_results[0].simulation_results}
+
+    with caplog.at_level(logging.WARNING, logger=RUNNER_LOGGER):
+        second = pipeline.attempt(
+            reuse=True, stages=["sim"], fill_settings={"max_volume_participation_rate": 0.5}
+        )
+
+    ids_second = {str(r.run_id) for r in second.result.stage_results[0].simulation_results}
+    assert ids_second == ids_first
+    assert (second.simulated, second.reloaded) == (first.simulated, 0)
+    assert len(_refusals(caplog)) == first.simulated
+    # The same settings again are the same request: read back.
+    third = pipeline.attempt(
+        reuse=True, stages=["sim"], fill_settings={"max_volume_participation_rate": 0.5}
+    )
+    assert (third.simulated, third.reloaded) == (0, first.simulated)
 
 
 def test_saved_frames_that_were_changed_are_not_read_back(pipeline, caplog) -> None:

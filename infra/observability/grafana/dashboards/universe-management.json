@@ -41,7 +41,7 @@
     {
       "title": "Loki by correlation_id",
       "type": "link",
-      "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"
+      "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"
     }
   ],
   "panels": [
@@ -52,7 +52,7 @@
       "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "ratp_universe_active_size{environment=~\"$environment\"}", "legendFormat": "active"}],
-      "fieldConfig": {"defaults": {"unit": "short", "links": [{"title": "Loki by correlation_id", "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{} | json | correlation_id=\\\"${correlation_id}\\\"\"}]}"}]}, "overrides": []},
+      "fieldConfig": {"defaults": {"unit": "short", "links": [{"title": "Loki by correlation_id", "url": "/explore?left={\"datasource\":\"loki\",\"queries\":[{\"expr\":\"{service_name=~\\\".%2B\\\"} | correlation_id=\\\"${correlation_id}\\\"\"}]}"}]}, "overrides": []},
       "options": {"reduceOptions": {"calcs": ["lastNotNull"]}}
     },
     {
@@ -185,7 +185,7 @@
       "type": "logs",
       "gridPos": {"x": 16, "y": 23, "w": 8, "h": 7},
       "datasource": {"type": "loki", "uid": "loki"},
-      "targets": [{"refId": "A", "datasource": {"type": "loki", "uid": "loki"}, "expr": "{service_name=~\".+\"} | json | component=~\"universe.*\" |~ \"$correlation_id\"", "queryType": "range"}],
+      "targets": [{"refId": "A", "datasource": {"type": "loki", "uid": "loki"}, "expr": "{service_name=~\".+\"} | component=~\"universe.*\" | correlation_id=~\".*$correlation_id.*\"", "queryType": "range"}],
       "fieldConfig": {"defaults": {}, "overrides": []},
       "options": {}
     }

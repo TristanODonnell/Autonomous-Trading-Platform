@@ -9,7 +9,10 @@ from autonomous_trading_platform.contracts.governance.strategy_governance import
     StrategyGovernanceRecord,
 )
 from autonomous_trading_platform.storage.sor.models.strategy_governance import StrategyGovernance
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class GovernanceRepository(BaseRepository):
@@ -42,8 +45,7 @@ class GovernanceRepository(BaseRepository):
         if existing is None:
             self.session.add(row)
             return row
-        for column in StrategyGovernance.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
         return existing
 
     def to_row(self, contract: StrategyGovernanceRecord) -> StrategyGovernance:

@@ -74,7 +74,7 @@ class DrawdownGovernanceLadderStateRow(Base):
     updated_at: Mapped[UTCDateTime] = mapped_column(UTCDateTimeType(), nullable=False)
 
     __table_args__ = (
-        UniqueConstraint("strategy_id", name="uq_ddg_ladder_state_strategy_id"),
+        UniqueConstraint("strategy_id", name="uq_drawdown_governance_ladder_states_strategy_id"),
         Index("ix_ddg_ladder_state_strategy_id", "strategy_id"),
         Index("ix_ddg_ladder_state_ladder_state", "ladder_state"),
         Index("ix_ddg_ladder_state_operator_ack_required", "operator_ack_required"),

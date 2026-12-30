@@ -32,6 +32,12 @@ class Settings:
         self.shadow_mode_enabled = self._get_bool("SHADOW_MODE_ENABLED", default=True)
         self.paper_allowed_account_ids = self._get_list("PAPER_ALLOWED_ACCOUNT_IDS")
         self.live_allowed_account_ids = self._get_list("LIVE_ALLOWED_ACCOUNT_IDS")
+        # The live runtime arm (`atp safety arm-live`) is stored so it reaches the process
+        # that trades. A stored arm is never honoured for longer than this many hours after
+        # it was made (safety doctrine 3: the runtime approval is a short-lived token).
+        self.runtime_gate_max_arm_hours = self._get_float("RUNTIME_GATE_MAX_ARM_HOURS", 24.0)
+        if not self.runtime_gate_max_arm_hours > 0:
+            raise RuntimeError("RUNTIME_GATE_MAX_ARM_HOURS must be greater than 0.")
 
         self.paper_broker_api_key = os.getenv("PAPER_BROKER_API_KEY")
         self.paper_broker_api_secret = os.getenv("PAPER_BROKER_API_SECRET")

@@ -21,6 +21,9 @@ from autonomous_trading_platform.application.services.strategy_control_service i
 )
 from autonomous_trading_platform.cli.formatters import print_error, print_json
 from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.execution.services.trading_freeze_service import (
+    TradingFreezeService,
+)
 from autonomous_trading_platform.storage.sor.models.allocation_overrides import (
     AllocationOverrides,
 )
@@ -81,6 +84,16 @@ def register(subparsers) -> None:
     resume_parser = controls_subparsers.add_parser("resume", help="Resume soft-paused trading.")
     _add_actor_reason(resume_parser)
     resume_parser.set_defaults(func=handle_resume)
+
+    clear_freeze_parser = controls_subparsers.add_parser(
+        "clear-freeze",
+        help=(
+            "Clear a trading freeze the platform set on itself (failed reconciliation, "
+            "safety or execution error). Leaves a pause and the kill switch as they are."
+        ),
+    )
+    _add_actor_reason(clear_freeze_parser)
+    clear_freeze_parser.set_defaults(func=handle_clear_freeze)
 
     mode_parser = controls_subparsers.add_parser("mode", help="Inspect or set trading mode.")
     mode_subparsers = mode_parser.add_subparsers(dest="mode_command", required=True)
@@ -275,6 +288,35 @@ def handle_resume(args: argparse.Namespace) -> int:
     except Exception as exc:
         session.rollback()
         print_error(f"Resume failed; rolled back: {exc}")
+        return 1
+    finally:
+        session.close()
+
+
+def handle_clear_freeze(args: argparse.Namespace) -> int:
+    if not _has_actor_reason(args):
+        return 1
+
+    session = get_session()
+    try:
+        before = TradingFreezeService(session=session).status_payload()
+        cleared = RuntimeControlService(session=session).clear_trading_freeze(
+            updated_by=args.updated_by,
+            rationale=args.reason,
+        )
+        print_json(
+            {
+                "freeze_cleared": cleared,
+                "was_frozen_by": before["frozen_by"],
+                "was_frozen_for": before["freeze_reason"],
+                "was_frozen_at": before["frozen_at"],
+                "trading_frozen": TradingFreezeService(session=session).is_trading_frozen(),
+            }
+        )
+        return 0
+    except Exception as exc:
+        session.rollback()
+        print_error(f"Clearing the trading freeze failed; rolled back: {exc}")
         return 1
     finally:
         session.close()
@@ -477,7 +519,11 @@ def handle_seed(args: argparse.Namespace) -> int:
                 state = RuntimeControlStateRepository(session).get_global_state()
                 if state is not None and state.kill_switch_enabled:
                     raise RuntimeError("Cannot resume while kill switch is active.")
-                runtime.resume_trading(updated_by=args.updated_by, rationale=args.reason)
+                # Restoring a saved controls file ends a pause; it does not reset a
+                # trading freeze, which is cleared only by an explicit resume.
+                runtime.resume_trading(
+                    updated_by=args.updated_by, rationale=args.reason, clear_freeze=False
+                )
         if "trading_mode" in controls:
             runtime.update_trading_mode(
                 updated_by=args.updated_by,
@@ -548,6 +594,7 @@ def handle_verify_runtime_gates(args: argparse.Namespace) -> int:
     checks = {
         "kill_switch_blocks_runtime": bool(controls["kill_switch_active"]),
         "pause_blocks_runtime": bool(controls["trading_paused"]),
+        "freeze_blocks_runtime": bool(controls["trading_frozen"]),
         "trading_disabled_blocks_runtime": not bool(controls["trading_enabled"]),
         "mode_matches_expected": args.mode is None or controls["trading_mode"] == args.mode,
         "strategy_disabled_blocks_runtime": (
@@ -607,6 +654,7 @@ def _controls_snapshot() -> dict[str, Any]:
             payload["found"] = True
             payload["strategies"] = _strategy_controls_snapshot(session=session)
         payload["allocation_overrides"] = _allocation_overrides_snapshot(session)
+        payload.update(TradingFreezeService(session=session).status_payload())
         return payload
     finally:
         session.close()

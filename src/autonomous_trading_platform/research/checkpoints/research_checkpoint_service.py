@@ -426,7 +426,7 @@ def simulation_request_cache_key(request: SimulationRunRequest):
         # A run on a universe timeline and one on a fixed list, over the same names
         # and dates, are different simulations and must not share a key.
         universe_version=universe_version_for(request),
-        settlement_days=request.settlement_days,
+        settlement_bars=request.settlement_bars,
         dividend_events=request.dividend_events,
         corporate_actions=request.corporate_actions,
     )

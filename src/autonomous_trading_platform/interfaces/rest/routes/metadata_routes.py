@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from autonomous_trading_platform.api.dependencies import require_operator_or_admin
 from autonomous_trading_platform.application.services.dataset_version_command_service import (
     DatasetVersionCommandService,
 )
@@ -11,7 +12,7 @@ from autonomous_trading_platform.application.services.feature_dataset_command_se
 from autonomous_trading_platform.application.services.ingestion_run_command_service import (
     IngestionRunCommandService,
 )
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session, get_session
 from autonomous_trading_platform.interfaces.rest.schemas.dataset_version_schemas import (
     CreateDatasetVersionRequest,
 )
@@ -32,8 +33,17 @@ from autonomous_trading_platform.storage.sor.models.feature_dataset_versions imp
 
 router = APIRouter(prefix="/metadata", tags=["metadata"])
 
+# The writes below register pipeline metadata (dataset versions, ingestion runs). The
+# JWT middleware accepts any valid role, the research worker's token included, so each
+# write names the role that may call it.
+_pipeline_write_roles = [Depends(require_operator_or_admin)]
 
-@router.post("/dataset-versions", response_model=MetadataActionResponse)
+
+@router.post(
+    "/dataset-versions",
+    response_model=MetadataActionResponse,
+    dependencies=_pipeline_write_roles,
+)
 def create_dataset_version(payload: CreateDatasetVersionRequest) -> MetadataActionResponse:
     service = DatasetVersionCommandService(session_factory=get_session)
     dataset_version_id = service.create_dataset_version(
@@ -55,7 +65,11 @@ def create_dataset_version(payload: CreateDatasetVersionRequest) -> MetadataActi
     return MetadataActionResponse(message=f"Dataset version created: {dataset_version_id}")
 
 
-@router.post("/ingestion-runs", response_model=MetadataActionResponse)
+@router.post(
+    "/ingestion-runs",
+    response_model=MetadataActionResponse,
+    dependencies=_pipeline_write_roles,
+)
 def create_ingestion_run(payload: CreateIngestionRunRequest) -> MetadataActionResponse:
     service = IngestionRunCommandService(session_factory=get_session)
     ingestion_run_id = service.create_ingestion_run(
@@ -72,6 +86,7 @@ def create_ingestion_run(payload: CreateIngestionRunRequest) -> MetadataActionRe
 @router.patch(
     "/ingestion-runs/{ingestion_run_id}/complete",
     response_model=MetadataActionResponse,
+    dependencies=_pipeline_write_roles,
 )
 def complete_ingestion_run(ingestion_run_id: str) -> MetadataActionResponse:
     service = IngestionRunCommandService(session_factory=get_session)
@@ -86,6 +101,7 @@ def complete_ingestion_run(ingestion_run_id: str) -> MetadataActionResponse:
 @router.patch(
     "/ingestion-runs/{ingestion_run_id}/fail",
     response_model=MetadataActionResponse,
+    dependencies=_pipeline_write_roles,
 )
 def fail_ingestion_run(
     ingestion_run_id: str,
@@ -103,7 +119,11 @@ def fail_ingestion_run(
     return MetadataActionResponse(message=f"Ingestion run marked failed: {ingestion_run_id}")
 
 
-@router.post("/feature-dataset-versions", response_model=MetadataActionResponse)
+@router.post(
+    "/feature-dataset-versions",
+    response_model=MetadataActionResponse,
+    dependencies=_pipeline_write_roles,
+)
 def create_feature_dataset_version(
     payload: CreateFeatureDatasetVersionRequest,
 ) -> MetadataActionResponse:
@@ -132,7 +152,7 @@ def create_feature_dataset_version(
 
 @router.get("/dataset-versions/latest", response_model=LatestDatasetVersionResponse | None)
 def get_latest_dataset_version(
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_request_session),
 ) -> LatestDatasetVersionResponse | None:
     row = session.scalars(
         select(DatasetVersions).order_by(DatasetVersions.created_at.desc()).limit(1)
@@ -156,7 +176,7 @@ def get_latest_dataset_version(
 
 @router.get("/feature-dataset-versions/latest", response_model=LatestFeatureVersionResponse | None)
 def get_latest_feature_version(
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_request_session),
 ) -> LatestFeatureVersionResponse | None:
     row = session.scalars(
         select(FeatureDatasetVersions).order_by(FeatureDatasetVersions.created_at.desc()).limit(1)

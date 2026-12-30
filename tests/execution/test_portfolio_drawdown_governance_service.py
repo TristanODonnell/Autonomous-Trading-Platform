@@ -880,3 +880,26 @@ class TestFullGovernanceLifecycle:
             "PORTFOLIO_GOVERNANCE_RESUME",
         }
         assert expected_actions.issubset(set(audit.audit_actions()))
+
+
+# ---------------------------------------------------------------------------
+# State gauges ([1.8 #4]): the current pause state and peak, not a histogram
+# ---------------------------------------------------------------------------
+
+
+class TestStateGauges:
+    def test_evaluation_sets_pause_state_and_peak_equity(self) -> None:
+        from autonomous_trading_platform.observability import metrics as ratp_metrics
+
+        svc, _, _ = make_service(initial_state=_GovernanceStateStub(peak_equity_usd=PEAK))
+
+        evaluate_at(svc, PEAK * 0.95)
+
+        assert ratp_metrics.ratp_portfolio_governance_paused.current() == 0
+        assert ratp_metrics.ratp_portfolio_peak_equity.current() == PEAK
+
+        result = evaluate_at(svc, PEAK * 0.85)
+
+        assert result.newly_breached is True
+        assert ratp_metrics.ratp_portfolio_governance_paused.current() == 1
+        assert ratp_metrics.ratp_portfolio_peak_equity.current() == PEAK

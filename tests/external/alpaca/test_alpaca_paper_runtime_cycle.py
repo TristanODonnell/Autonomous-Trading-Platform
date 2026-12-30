@@ -178,7 +178,9 @@ def _seed_external_paper_runtime_fixture(
 
             with SorUnitOfWork(db_session) as uow:
                 uow.broker_orders.upsert(
-                    sync_service.broker_order_mapper.to_orm_row(result.broker_order)
+                    sync_service.broker_order_mapper.to_orm_row(
+                        result.broker_order  # type: ignore[arg-type]
+                    )
                 )
 
                 if result.fill is not None:

@@ -1,20 +1,81 @@
 name: CI
 
+# Third-party actions are pinned to a full commit SHA, with the release in a comment. A tag
+# (@v4) can be moved to different code by whoever controls the action's repository; a SHA
+# cannot. To update one, read the new tag's commit and replace SHA and comment together:
+#   git ls-remote https://github.com/<owner>/<action> 'refs/tags/<tag>' 'refs/tags/<tag>^{}'
+# (for an annotated tag, the ^{} line is the commit). tests/ci/test_workflows.py fails on
+# an action that is not pinned this way.
+
 on:
   push:
   pull_request:
   workflow_dispatch:
 
 jobs:
+  # The same hooks a commit runs locally (.pre-commit-config.yaml: ruff, ruff format, mypy,
+  # end-of-file, trailing whitespace), on every file. A hook that would change a file fails
+  # the job; run `pre-commit run --all-files` locally and commit what it changed.
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install pre-commit
+        run: python -m pip install "$(grep -E '^pre-commit==' requirements-dev.txt)"
+
+      - name: Cache pre-commit hook environments
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-py3.11-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Run pre-commit on all files
+        run: pre-commit run --all-files --show-diff-on-failure --color=always
+
+  # The layer rules (.importlinter): contracts at the bottom, storage below the application
+  # layer, services through repositories. Reads the source only, so it needs import-linter
+  # and nothing else; `-c requirements-dev.txt` holds it and its dependencies to the pins.
+  layers:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install import-linter
+        run: python -m pip install -c requirements-dev.txt import-linter
+
+      - name: Check the layer rules
+        env:
+          PYTHONPATH: src
+        run: lint-imports
+
   test:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Python 3.11, as in the Dockerfile (python:3.11-slim) and in the header of
+      # requirements.txt. tests/ci/test_workflows.py fails if these drift apart.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.12"
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Prepare env for CI
         run: |
@@ -29,11 +90,35 @@ jobs:
             sleep 1
           done
 
+      # The versions production runs: requirements.txt is what the Dockerfile installs.
+      # requirements-dev.txt is the same pins plus the test tools (compiled against it;
+      # tests/ci/test_requirements_files.py holds the two files together).
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[dev]
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install --no-deps -e .
 
+      # Once, before the tests. The schema-drift tests also run `alembic upgrade head`; with
+      # the suite split across workers they would otherwise race each other to create the
+      # same tables in an empty database. Done here first, theirs is a no-op.
+      - name: Migrate the CI database
+        env:
+          DATABASE_URL: postgresql+psycopg://ratp:ratp_password@localhost:5433/ratp
+        run: alembic -c infra/db/alembic.ini upgrade head
+
+      # `alembic check` fails when the models and the migrated schema differ, which is how a
+      # model change without its migration gets caught. A gate since the two agree (they
+      # differed in 127 places when the step was added; zero since migration ee21ff32aa43).
+      # tests/integration/test_migrated_schema_postgres.py runs the same check locally.
+      - name: Models match the migrations (alembic check)
+        env:
+          DATABASE_URL: postgresql+psycopg://ratp:ratp_password@localhost:5433/ratp
+        run: alembic -c infra/db/alembic.ini check
+
+      # -n auto: one worker per CPU (pytest-xdist). --cov: line and branch coverage of the
+      # package, written to coverage.xml (uploaded below) and summarised on the run's
+      # summary page. No minimum is enforced yet.
       - name: Run tests
         env:
           APP_ENV: test
@@ -41,27 +126,126 @@ jobs:
           TRADING_ENVIRONMENT: paper
           PAPER_BROKER_API_KEY: ci-paper-key
           PAPER_BROKER_API_SECRET: ci-paper-secret
-        run: python -m pytest -m "not external"
+        run: >-
+          python -m pytest -m "not external" -n auto
+          --cov=autonomous_trading_platform --cov-report=xml
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f .coverage ]; then
+            {
+              echo "### Coverage"
+              echo '```'
+              python -m coverage report --skip-covered --sort=cover | tail -n 40
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: warn
 
       - name: Tear down
         if: always()
         run: docker compose -f docker-compose.yml down -v
+
+  # Builds the image the deploy builds on the box (same Dockerfile, same pinned
+  # requirements.txt), so a broken Dockerfile or an uninstallable pin fails here and not
+  # during a deploy. Nothing is pushed anywhere. The checks inside the image need no
+  # database and no broker: the installed packages are consistent, the package imports,
+  # the `atp` entry point starts, and the API module uvicorn is pointed at imports.
+  docker-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the app image
+        run: docker build --build-arg GIT_SHA="${{ github.sha }}" -t ratp-app:ci .
+
+      - name: Check the image
+        run: |
+          docker run --rm ratp-app:ci python -m pip check
+          docker run --rm ratp-app:ci python -c "import autonomous_trading_platform"
+          docker run --rm -e JWT_SECRET=ci-image-check-not-a-secret-0123456789 ratp-app:ci atp --help
+          docker run --rm -e JWT_SECRET=ci-image-check-not-a-secret-0123456789 ratp-app:ci \
+            python -c "from autonomous_trading_platform.interfaces.rest.app import create_production_app"
+
+  # TypeScript types for the frontend, generated from the API's own OpenAPI schema
+  # (scripts/generate_frontend_api_types.sh). The file is uploaded as an artifact and is not
+  # committed; nothing in the frontend imports it yet, and the hand-written types in
+  # frontend/src/types/index.ts are untouched. The job shows on every push that the schema
+  # still exports and the types still generate.
+  # NOT A GATE YET (continue-on-error): it downloads openapi-typescript from npm at run
+  # time, and a registry hiccup must not hold up a deploy for types nothing uses. Remove
+  # `continue-on-error` when the frontend starts importing the generated file.
+  frontend-types:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Install the backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install --no-deps -e .
+
+      - name: Generate the API types
+        run: scripts/generate_frontend_api_types.sh
+
+      - name: Check the generated file
+        run: |
+          test -s frontend/src/types/api.generated.ts
+          grep -q "export interface paths" frontend/src/types/api.generated.ts
+          grep -q "export interface components" frontend/src/types/api.generated.ts
+
+      - name: Upload the generated types
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-api-types
+          path: frontend/src/types/api.generated.ts
+          if-no-files-found: error
 
   external-alpaca-smoke:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Python 3.11, as in the Dockerfile (python:3.11-slim) and in the header of
+      # requirements.txt. tests/ci/test_workflows.py fails if these drift apart.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.12"
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
+      # The versions production runs: requirements.txt is what the Dockerfile installs.
+      # requirements-dev.txt is the same pins plus the test tools (compiled against it;
+      # tests/ci/test_requirements_files.py holds the two files together).
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[dev]
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install --no-deps -e .
 
       - name: Run Alpaca external smoke tests
         env:

@@ -66,8 +66,10 @@ class PendingSettlement:
     """A sell-fill's net proceeds awaiting settlement maturation.
 
     settlement_bar_index is the bar at which the proceeds become settled cash
-    (trade_bar_index + settlement_days).  All arithmetic uses bar indices so
-    settlement is deterministic and independent of wall-clock time.
+    (trade_bar_index + settlement_bars).  All arithmetic uses bar indices so
+    settlement is deterministic and independent of wall-clock time. The delay is a
+    count of bars of the run's timeline, not of days: on five-minute bars, 1 is five
+    minutes (backlog [7.10 #8]).
     """
 
     fill_id: str
@@ -195,7 +197,7 @@ class SimulationExecutionEngine:
         simulated_execution_service: Any,
         initial_cash: float,
         execution_policy_config: ExecutionPolicyConfig | None = None,
-        settlement_days: int = 0,
+        settlement_bars: int = 0,
         dividend_events: list[DividendEvent] | None = None,
         corporate_actions: list[CorporateAction] | None = None,
         universe_timeline: UniverseTimeline | None = None,
@@ -368,7 +370,7 @@ class SimulationExecutionEngine:
                     reserved_cash=reserved_cash,
                     prices=prices,
                     realized_pnl_by_symbol=realized_pnl_by_symbol,
-                    settlement_days=settlement_days,
+                    settlement_bars=settlement_bars,
                     bar_index=bar_index,
                     pending_settlements=pending_settlements,
                 )
@@ -468,7 +470,7 @@ class SimulationExecutionEngine:
                         reserved_cash=reserved_cash,
                         prices=prices,
                         realized_pnl_by_symbol=realized_pnl_by_symbol,
-                        settlement_days=settlement_days,
+                        settlement_bars=settlement_bars,
                         bar_index=bar_index,
                         pending_settlements=pending_settlements,
                     )
@@ -1132,14 +1134,14 @@ class SimulationExecutionEngine:
         reserved_cash: Decimal,
         prices: dict[str, float],
         realized_pnl_by_symbol: dict[str, Decimal],
-        settlement_days: int = 0,
+        settlement_bars: int = 0,
         bar_index: int = 0,
         pending_settlements: list[PendingSettlement],
     ) -> tuple[Decimal, Decimal, Decimal]:
         """Apply fills to cash and position ledgers.
 
         Returns (settled_cash, unsettled_cash, reserved_cash) after all fills.
-        For SELL fills with settlement_days > 0, proceeds are added to unsettled_cash
+        For SELL fills with settlement_bars > 0, proceeds are added to unsettled_cash
         and a PendingSettlement record is appended to pending_settlements.
         """
         updated_settled = settled_cash
@@ -1167,10 +1169,12 @@ class SimulationExecutionEngine:
                 capital_bucket=None,
             )
 
+            # The ledger only asks whether proceeds are delayed at all (its argument
+            # keeps its old name); when they mature is counted here, in bars.
             cash_result = self.cash_ledger_service.apply_fill(
                 existing_snapshot=cash_snapshot,
                 fill=fill,
-                settlement_days=settlement_days,
+                settlement_days=settlement_bars,
             )
 
             prev_unsettled = updated_unsettled
@@ -1178,8 +1182,8 @@ class SimulationExecutionEngine:
             updated_unsettled = cash_result.unsettled_cash
             updated_reserved = cash_result.reserved_cash
 
-            # For SELL fills with settlement_days > 0, record a pending settlement.
-            if fill.side == Side.SELL and settlement_days > 0:
+            # For SELL fills with settlement_bars > 0, record a pending settlement.
+            if fill.side == Side.SELL and settlement_bars > 0:
                 new_pending_amount = updated_unsettled - prev_unsettled
                 if new_pending_amount > ZERO:
                     ps = PendingSettlement(
@@ -1187,7 +1191,7 @@ class SimulationExecutionEngine:
                         symbol=fill.symbol,
                         amount=new_pending_amount,
                         trade_bar_index=bar_index,
-                        settlement_bar_index=bar_index + settlement_days,
+                        settlement_bar_index=bar_index + settlement_bars,
                         order_id=str(getattr(fill, "intent_id", "")),
                     )
                     pending_settlements.append(ps)

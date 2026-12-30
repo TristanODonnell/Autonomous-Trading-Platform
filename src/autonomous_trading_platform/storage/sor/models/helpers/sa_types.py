@@ -49,6 +49,18 @@ class MoneyType(TypeDecorator):
         raise TypeError("Money must be Decimal")
 
 
+class WideMoneyType(MoneyType):
+    """Money stored as NUMERIC(20, 6).
+
+    Only ``cash_snapshots.settled_cash`` and ``unsettled_cash`` use it: migration
+    ss40tt52uu84 created them two digits wider than every other money column. The
+    model says what the database has rather than narrowing a live money table.
+    """
+
+    impl = Numeric(20, 6)
+    cache_ok = True
+
+
 class QuantityType(TypeDecorator):
     impl = Numeric(18, 9)
     cache_ok = True

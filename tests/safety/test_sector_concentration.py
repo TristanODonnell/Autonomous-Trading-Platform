@@ -268,11 +268,19 @@ ZERO = Decimal("0")
 
 
 class TestSectorConcentrationEnforcement:
-    def test_no_sector_reader_skips_check(self):
+    def test_a_configured_cap_with_no_sector_reader_refuses_the_buy(self):
+        """Safety N7: this used to skip the check, so a configured cap checked nothing."""
+        from autonomous_trading_platform.safety.errors import SectorCapNotEnforceableError
+
         svc = _make_service(
             sector_reader=None,
             max_sector_exposure_pct={"Technology": 0.30},
         )
+        with pytest.raises(SectorCapNotEnforceableError):
+            svc.assert_order_allowed(_make_intent(symbol="AAPL", qty=100, limit_price=100), NOW)
+
+    def test_no_sector_reader_and_no_cap_skips_check(self):
+        svc = _make_service(sector_reader=None, max_sector_exposure_pct=None)
         # Should not raise
         svc.assert_order_allowed(_make_intent(symbol="AAPL", qty=100, limit_price=100), NOW)
 

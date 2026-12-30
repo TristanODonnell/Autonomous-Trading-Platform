@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import Date, ForeignKey, Integer, String
+from sqlalchemy import Date, ForeignKey, Index, Integer, String
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +15,12 @@ from .helpers.sa_types import UTCDateTimeType
 
 class IngestionCheckpoint(Base):
     __tablename__ = "ingestion_checkpoints"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_ingestion_checkpoints_dataset_version", "dataset_version"),
+        Index("ix_ingestion_checkpoints_run_id", "ingestion_run_id"),
+        Index("ix_ingestion_checkpoints_symbol_date", "symbol", "checkpoint_date"),
+    )
 
     checkpoint_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     ingestion_run_id: Mapped[str] = mapped_column(

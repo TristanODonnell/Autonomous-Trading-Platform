@@ -172,7 +172,8 @@ def test_kill_switch_halts_trading_and_cancels_open_orders(
     data = response.json()["data"]
     assert data["status"] == "halted"
     assert data["kill_switch_active"] is True
-    assert data["canceled_order_count"] == 1
+    assert data["canceled_order_count"] == 0
+    assert data["orders_to_cancel_count"] == 1
     assert data["reason"] == "emergency halt"
     assert data["triggered_by"] == "test-user"
 
@@ -183,7 +184,7 @@ def test_kill_switch_halts_trading_and_cancels_open_orders(
     assert control_state.kill_switch_enabled is True
     assert control_state.trading_enabled is False
     assert broker_order is not None
-    assert broker_order.status == OrderStatus.CANCELED
+    assert broker_order.status == OrderStatus.NEW  # the broker has not answered
     assert audit_log.event_type == "KILL_SWITCH_ACTIVATED"
     assert audit_log.event_metadata is not None
     assert audit_log.event_metadata["actor"] == "test-user"

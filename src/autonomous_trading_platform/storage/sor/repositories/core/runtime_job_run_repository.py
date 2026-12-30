@@ -4,7 +4,10 @@ from sqlalchemy import select
 
 from autonomous_trading_platform.contracts.runtime.runtime_job_run import RuntimeJobRun
 from autonomous_trading_platform.storage.sor.models.runtime_job_runs import RuntimeJobRuns
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class RuntimeJobRunRepository(BaseRepository):
@@ -31,8 +34,7 @@ class RuntimeJobRunRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in RuntimeJobRuns.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

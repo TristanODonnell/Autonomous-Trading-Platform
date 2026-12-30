@@ -9,10 +9,14 @@ from autonomous_trading_platform.common.errors import (
 )
 from autonomous_trading_platform.contracts.common.enums import BarInterval, PriceBasis
 from autonomous_trading_platform.contracts.runtime.runtime_job_run import RuntimeJobRun
-from autonomous_trading_platform.execution.errors import ExecutionError
+from autonomous_trading_platform.execution.errors import ExecutionError, FillsNotAppliedError
 from autonomous_trading_platform.execution.services.portfolio_drawdown_governance_service import (
+    DRAWDOWN_EQUITY_UNAVAILABLE,
+    DRAWDOWN_GUARD_ERROR,
+    DRAWDOWN_GUARD_PAUSED,
     PortfolioDrawdownConfig,
     PortfolioDrawdownGovernanceService,
+    broker_reports_equity,
     fetch_broker_equity,
 )
 from autonomous_trading_platform.execution.services.trading_freeze_service import (
@@ -51,10 +55,14 @@ from autonomous_trading_platform.scheduler.common.trading_cycle_common import (
     build_trading_cycle_window,
     build_trading_run_manifest,
     new_trading_run_id,
+    resolve_broker_account_id_for_run,
     resolve_trading_universe,
 )
 from autonomous_trading_platform.scheduler.jobs.check_ingestion_readiness_job import (
     check_ingestion_readiness_job,
+)
+from autonomous_trading_platform.scheduler.jobs.run_kill_switch_halt_job import (
+    run_kill_switch_halt_job,
 )
 from autonomous_trading_platform.scheduler.jobs.run_order_reconciliation_job import (
     run_order_reconciliation_job,
@@ -130,6 +138,35 @@ def _get_active_daily_raw_bars_dataset(
     return row if isinstance(row, DatasetVersions) else None
 
 
+KILL_SWITCH_BLOCK_REASON = "kill_switch_enabled"
+
+
+def _apply_fills_still_waiting(*, trading_cycle_dependencies, now_utc: datetime) -> int:
+    """Apply saved fills that are not in the books yet; return how many still are not.
+
+    In a session of its own: each application commits, and the cycle's session may
+    hold work of its own at this point.
+    """
+    from autonomous_trading_platform.db import get_session  # noqa: PLC0415
+
+    own_session = get_session()
+    try:
+        service = trading_cycle_dependencies.execution_context.fill_application_service
+        return int(service.apply_waiting(session=own_session, now_utc=now_utc).waiting)
+    finally:
+        own_session.close()
+
+
+def _kill_switch_is_on(session) -> bool:
+    """The kill switch as the database has it now. Unreadable counts as on: the only
+    thing it decides here is whether working orders get a cancel request."""
+    try:
+        state = RuntimeControlStateRepository(session).reload_global_state()
+        return state is not None and state.kill_switch_enabled is not False
+    except Exception:
+        return True
+
+
 def run_trading_cycle(
     now_utc: datetime | None = None,
     broker_client: object | None = None,
@@ -149,7 +186,7 @@ def run_trading_cycle(
     audit_logger = trading_cycle_dependencies.audit_logger
     manifest_service = trading_cycle_dependencies.manifest_service
     safety_context = trading_cycle_dependencies.safety_context
-    freeze_service = TradingFreezeService()
+    freeze_service = TradingFreezeService(session=session)
     component = "scheduler.run_trading_cycle"
 
     (
@@ -176,15 +213,48 @@ def run_trading_cycle(
                 "status": "skipped_due_to_freeze",
             },
         )
+        frozen_metadata: dict[str, object] = {"status": "skipped_due_to_freeze"}
+        if _kill_switch_is_on(session):
+            # Frozen and halted by the kill switch at once: the halt still has to
+            # cancel what is working at the broker.
+            frozen_metadata["kill_switch_halt"] = run_kill_switch_halt_job(
+                run_id=str(new_trading_run_id()),
+                now_utc=now_utc,
+                broker_client=broker_client,
+            ).to_metadata()
         audit_logger.record_run_completed(
             run_id="frozen_skip",
             component=component,
-            metadata={
-                "status": "skipped_due_to_freeze",
-            },
+            metadata=frozen_metadata,
         )
         return
     run_id = new_trading_run_id()
+    # A live run is checked against the account the live keys belong to, so its ID is
+    # read from the broker before anything else; unreadable means no run (fail closed).
+    try:
+        broker_account_id = resolve_broker_account_id_for_run(
+            trading_environment=settings.trading_environment,
+            broker_client=trading_cycle_dependencies.execution_context.broker_client,
+        )
+    except SafetyError as exc:
+        logger.error(
+            f"trading_cycle_blocked: {exc}",
+            extra=LogContext(
+                run_id=str(run_id),
+                component=component,
+                incident_type="live_account_id_unavailable",
+                error_message=str(exc),
+            ).to_extra(),
+        )
+        trading_cycle_runs.add(1, {"component": component, "status": "blocked"})
+        with contextlib.suppress(Exception):
+            audit_logger.record_run_failed(
+                run_id=str(run_id),
+                component=component,
+                metadata={"error": str(exc), "failure_class": "safety_gate"},
+            )
+        session.close()
+        raise
     runtime_job_run_repository = RuntimeJobRunRepository(session)
     job_run_id = str(run_id)
     job_started_at = now_utc
@@ -243,6 +313,7 @@ def run_trading_cycle(
         universe_member_count=resolved_universe_member_count,
         strategy_id=trading_cycle_dependencies.active_strategy_id,
         governance_state=trading_cycle_dependencies.active_governance_state,
+        broker_account_id=broker_account_id,
     )
     manifest.status = "running"
     manifest.current_step = "starting"
@@ -274,11 +345,26 @@ def run_trading_cycle(
             ).to_extra(),
         )
 
+        halt_metadata: dict[str, object] = {}
+        if control_block_reason == KILL_SWITCH_BLOCK_REASON:
+            # No order is sent, but orders sent before the halt may still be working:
+            # ask the broker to cancel them and record what it answers (and book any
+            # fill that got there first). Failures are reported inside the job; the
+            # tick stays skipped either way.
+            halt_metadata = {
+                "kill_switch_halt": run_kill_switch_halt_job(
+                    run_id=str(run_id),
+                    now_utc=now_utc,
+                    broker_client=broker_client,
+                ).to_metadata()
+            }
+
         audit_logger.record_run_completed(
             run_id=str(run_id),
             component=component,
             metadata={
                 **base_metadata,
+                **halt_metadata,
                 "status": "skipped",
                 "skip_reason": control_block_reason,
             },
@@ -293,6 +379,7 @@ def run_trading_cycle(
                 "skip_reason": control_block_reason,
                 "last_successful_step": manifest.last_successful_step,
                 "current_step": None,
+                **halt_metadata,
             },
         )
 
@@ -643,6 +730,18 @@ def run_trading_cycle(
                     manifest_service.save(manifest)
                     raise
 
+            # No evaluation on books that are short of a fill: a fill that an earlier
+            # step saved and could not apply (a failed ledger update, a process that
+            # stopped between the two steps) is applied now, and if it still cannot be,
+            # the tick ends here, unsuccessful. Strategies size orders from these books.
+            unapplied_fill_count = _apply_fills_still_waiting(
+                trading_cycle_dependencies=trading_cycle_dependencies, now_utc=now_utc
+            )
+            if unapplied_fill_count:
+                raise FillsNotAppliedError(
+                    unapplied_fill_count=unapplied_fill_count, stage="before_evaluation"
+                )
+
             # STEP 2: TRADING EVALUATION
             step = "trading_evaluation"
             manifest.current_step = step
@@ -909,7 +1008,7 @@ def run_trading_cycle(
                     step_span.set_attribute("ratp.run_id", str(run_id))
                     step_span.set_attribute("ratp.step", step)
 
-                    run_order_reconciliation_job(
+                    reconciliation_result = run_order_reconciliation_job(
                         run_id=str(run_id),
                         now_utc=now_utc,
                         broker_client=broker_client,
@@ -947,6 +1046,16 @@ def run_trading_cycle(
                 manifest.error_message = str(exc)
                 manifest_service.save(manifest)
                 raise
+
+            # The step ran, and a fill it saved is still not in positions and cash
+            # (its ledger update failed, also on the job's own retry). The tick is not
+            # a success: the books are short of the broker until the next
+            # reconciliation applies the fill, and no order goes out before that.
+            if reconciliation_result.unapplied_fill_count:
+                raise FillsNotAppliedError(
+                    unapplied_fill_count=reconciliation_result.unapplied_fill_count,
+                    stage="after_order_reconciliation",
+                )
 
             # STEP 4b: SLEEVE SNAPSHOT (portfolio mode) — per-strategy valuation and the
             # sleeve-vs-account attribution check. Bookkeeping only; never fails the cycle.
@@ -1170,11 +1279,14 @@ def _evaluate_portfolio_governance_for_trading(
     Evaluate portfolio drawdown governance and return a skip_reason string if
     trading should be blocked, or None if it may proceed.
 
-    Equity is the broker's live account equity when the broker answers (the ledger
-    drifts, Findings 21 / 25), else the ledger's latest cash snapshot.
+    Equity is the broker's live account equity (the ledger drifts, Findings 21 / 25).
+    The ledger's latest cash snapshot is used only when the broker client has no
+    account to ask (simulated runs). A broker account that cannot be read skips the
+    cycle: the ledger's number is not handed to the guard in its place.
 
-    Fails open: infrastructure errors never block trading.  The governance
-    check is a safety enrichment; it must not become a single point of failure.
+    Fails closed: if the guard cannot be evaluated (settings read, governance state
+    or kill switch write), the cycle is skipped. A drawdown limit that cannot be
+    checked is not a limit (safety doctrine 5: caps that cannot be computed, halt).
     """
     try:
         op_settings = OperatorSettingsRepository(session).get_or_create_default()
@@ -1184,6 +1296,14 @@ def _evaluate_portfolio_governance_for_trading(
 
         equity = fetch_broker_equity(broker_client)
         equity_source = "broker"
+        if equity is None and broker_reports_equity(broker_client):
+            # The account exists and did not answer (or answered nothing usable). The
+            # ledger is not a stand-in: it drifts, and the peak only goes up. Skip.
+            logger.error(
+                "portfolio_governance.broker_equity_unavailable_cycle_skipped",
+                extra={"component": component, "skip_reason": DRAWDOWN_EQUITY_UNAVAILABLE},
+            )
+            return DRAWDOWN_EQUITY_UNAVAILABLE
         if equity is None:
             snap = CashSnapshotRepository(session).get_latest()
             if snap is not None and snap.equity is not None:
@@ -1210,7 +1330,7 @@ def _evaluate_portfolio_governance_for_trading(
                         "triggered_action": evaluation.triggered_action,
                     },
                 )
-                return "portfolio_drawdown_governance_paused"
+                return DRAWDOWN_GUARD_PAUSED
         else:
             # No equity data — check whether a prior breach is persisted.
             if governance_svc.is_trading_blocked():
@@ -1218,7 +1338,7 @@ def _evaluate_portfolio_governance_for_trading(
                     "trading_cycle_blocked_portfolio_drawdown_governance_persisted_state",
                     extra={"component": component},
                 )
-                return "portfolio_drawdown_governance_paused"
+                return DRAWDOWN_GUARD_PAUSED
 
         return None
 
@@ -1227,11 +1347,16 @@ def _evaluate_portfolio_governance_for_trading(
         # for the rest of the trading cycle.
         with contextlib.suppress(Exception):
             session.rollback()
-        logger.warning(
-            "portfolio_governance.trading_check_error_fail_open",
-            extra={"component": component, "error": str(exc)},
+        logger.error(
+            "portfolio_governance.trading_check_error_cycle_skipped",
+            extra={
+                "component": component,
+                "error": str(exc),
+                "error_type": type(exc).__name__,
+                "skip_reason": DRAWDOWN_GUARD_ERROR,
+            },
         )
-        return None
+        return DRAWDOWN_GUARD_ERROR
 
 
 if __name__ == "__main__":

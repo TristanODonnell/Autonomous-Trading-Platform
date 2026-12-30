@@ -154,11 +154,27 @@ class BrokerRuntimeSyncService:
         return snapshot
 
     def pending_fills(self) -> tuple[PendingFill, ...]:
-        """Fills the broker reports on our open tracked orders that no tick has applied yet.
+        """Fills the ledger does not have yet: those the broker reports on our open
+        tracked orders that no tick has seen, and those a tick saved and could not
+        apply (``unapplied_fills``).
 
         Uses the same incremental-fill extraction as the reconciliation job, so what is
         held back here is exactly what the next tick will apply.
         """
+        with SorUnitOfWork(self.session) as uow:
+            # Saved, and their ledger update failed or never ran. Their tracked orders
+            # have moved on, so the loop below does not find them; the next
+            # reconciliation applies them all the same.
+            saved_not_applied = [
+                PendingFill(
+                    broker_order_id=str(row.broker_order_id),
+                    symbol=str(row.symbol),
+                    side=row.side.value,
+                    quantity=Decimal(str(row.quantity)),
+                    price=Decimal(str(row.price)),
+                )
+                for row in uow.unapplied_fills.list_waiting_fill_rows()
+            ]
         with SorUnitOfWork(self.session) as uow:
             tracked = [
                 (
@@ -177,7 +193,7 @@ class BrokerRuntimeSyncService:
                 if row.broker_order_id is not None
             ]
 
-        pending: list[PendingFill] = []
+        pending: list[PendingFill] = list(saved_not_applied)
         for broker_order_id, intent_id, run_id, account_id, prev_qty, prev_price in tracked:
             try:
                 payload = self.broker_client.get_order_by_id(broker_order_id)

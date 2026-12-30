@@ -402,3 +402,156 @@ def test_expired_is_distinct_from_canceled(mapper: BrokerOrderMapper) -> None:
         assert order.status == OrderStatus.EXPIRED, (
             f"Expected EXPIRED for broker status {broker_status!r}"
         )
+
+
+# ---------------------------------------------------------------------------
+# The price of a later partial fill (rig defect: booked at the running average)
+# ---------------------------------------------------------------------------
+
+
+def test_a_second_partial_fill_is_priced_from_the_change_in_filled_notional(
+    mapper: BrokerOrderMapper,
+) -> None:
+    """40 shares at 100.00, then 60 more at 101.00: the order's average is 100.60.
+    The second piece is 60 shares at 101.00, not 60 shares at 100.60."""
+    order = _make_broker_order(filled_qty="100", avg_fill_price="100.60")
+
+    result = mapper.extract_incremental_fill(
+        broker_order=order,
+        previous_filled_qty=Decimal("40"),
+        previous_avg_fill_price=Decimal("100.00"),
+    )
+
+    assert result.fill is not None
+    assert result.fill.quantity == Decimal("60")
+    assert result.fill.price == Decimal("101.00")
+    # What the two booked pieces cost is what the broker says the order cost.
+    assert Decimal("40") * Decimal("100.00") + result.fill.quantity * result.fill.price == (
+        Decimal("100") * Decimal("100.60")
+    )
+
+
+def test_pieces_booked_one_by_one_add_up_to_the_orders_notional(
+    mapper: BrokerOrderMapper,
+) -> None:
+    """Three pieces at three prices. Summed, the booked fills must cost what the broker's
+    final (quantity x average price) says, to the column's six decimal places."""
+    steps = [("30", "50.10"), ("70", "50.31"), ("100", "50.2470")]
+    previous_qty, previous_avg = Decimal("0"), None
+    booked = Decimal("0")
+    for filled_qty, avg in steps:
+        result = mapper.extract_incremental_fill(
+            broker_order=_make_broker_order(filled_qty=filled_qty, avg_fill_price=avg),
+            previous_filled_qty=previous_qty,
+            previous_avg_fill_price=previous_avg,
+        )
+        assert result.fill is not None
+        booked += result.fill.quantity * result.fill.price
+        previous_qty, previous_avg = result.new_filled_qty, Decimal(avg)
+
+    assert abs(booked - Decimal("100") * Decimal("50.2470")) < Decimal("0.0001")
+
+
+def test_a_first_fill_is_priced_at_the_average(mapper: BrokerOrderMapper) -> None:
+    order = _make_broker_order(filled_qty="40", avg_fill_price="100.00")
+
+    result = mapper.extract_incremental_fill(
+        broker_order=order, previous_filled_qty=Decimal("0"), previous_avg_fill_price=None
+    )
+
+    assert result.fill is not None
+    assert result.fill.price == Decimal("100.00")
+
+
+def test_a_later_fill_with_no_earlier_average_is_booked_at_the_average_and_reported(
+    mapper: BrokerOrderMapper, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Earlier pieces are on record with no price (an old row): the piece's own price
+    cannot be worked out. It is still booked, at the average, and said so loudly."""
+    order = _make_broker_order(filled_qty="100", avg_fill_price="100.60")
+
+    with caplog.at_level(logging.WARNING):
+        result = mapper.extract_incremental_fill(
+            broker_order=order, previous_filled_qty=Decimal("40"), previous_avg_fill_price=None
+        )
+
+    assert result.fill is not None
+    assert result.fill.price == Decimal("100.60")
+    assert any(r.getMessage() == "fill.incremental_price_not_derivable" for r in caplog.records)
+
+
+def test_figures_that_give_no_positive_price_fall_back_to_the_average_and_are_reported(
+    mapper: BrokerOrderMapper, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A broker snapshot that contradicts the last one (the notional went down while
+    the quantity went up) gives a negative price. Book the average, report it."""
+    order = _make_broker_order(filled_qty="50", avg_fill_price="10.00")
+
+    with caplog.at_level(logging.WARNING):
+        result = mapper.extract_incremental_fill(
+            broker_order=order,
+            previous_filled_qty=Decimal("40"),
+            previous_avg_fill_price=Decimal("100.00"),
+        )
+
+    assert result.fill is not None
+    assert result.fill.price == Decimal("10.00")
+    assert any(r.getMessage() == "fill.incremental_price_not_derivable" for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# A filled quantity reported without a price
+# ---------------------------------------------------------------------------
+
+
+def test_a_quantity_without_a_price_is_not_taken_as_booked(
+    mapper: BrokerOrderMapper, caplog: pytest.LogCaptureFixture
+) -> None:
+    order = _make_broker_order(filled_qty="100", avg_fill_price=None, status=OrderStatus.FILLED)
+
+    with caplog.at_level(logging.ERROR):
+        result = mapper.extract_incremental_fill(
+            broker_order=order,
+            previous_filled_qty=Decimal("30"),
+            previous_avg_fill_price=Decimal("100"),
+            received_at=_NOW,
+        )
+
+    assert result.fill is None
+    assert result.new_filled_qty == Decimal("30"), "what is booked has not moved"
+    assert result.unpriced_qty == Decimal("70")
+    assert any(r.message == "fill.quantity_reported_without_price" for r in caplog.records)
+
+
+def test_the_whole_quantity_is_booked_once_the_price_is_there(mapper: BrokerOrderMapper) -> None:
+    without_price = mapper.extract_incremental_fill(
+        broker_order=_make_broker_order(filled_qty="100", status=OrderStatus.FILLED),
+        previous_filled_qty=Decimal("0"),
+        previous_avg_fill_price=None,
+        received_at=_NOW,
+    )
+    with_price = mapper.extract_incremental_fill(
+        broker_order=_make_broker_order(
+            filled_qty="100", avg_fill_price="100.25", status=OrderStatus.FILLED
+        ),
+        previous_filled_qty=without_price.new_filled_qty,
+        previous_avg_fill_price=None,
+        received_at=_NOW,
+    )
+
+    assert with_price.fill is not None
+    assert with_price.fill.quantity == Decimal("100")
+    assert with_price.fill.price == Decimal("100.25")
+    assert with_price.unpriced_qty == Decimal("0")
+
+
+def test_no_new_quantity_and_no_price_is_not_an_unpriced_fill(mapper: BrokerOrderMapper) -> None:
+    result = mapper.extract_incremental_fill(
+        broker_order=_make_broker_order(filled_qty="0", status=OrderStatus.SUBMITTED),
+        previous_filled_qty=Decimal("0"),
+        previous_avg_fill_price=None,
+        received_at=_NOW,
+    )
+
+    assert result.fill is None
+    assert result.unpriced_qty == Decimal("0")

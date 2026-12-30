@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from opentelemetry import metrics
@@ -8,6 +10,64 @@ from opentelemetry import metrics
 from autonomous_trading_platform.observability.runtime_context import get_runtime_context
 
 meter = metrics.get_meter("autonomous_trading_platform")
+
+
+class LastValueGauge:
+    """A gauge that goes on reporting the last value it was given.
+
+    For state: paused or not, a ladder rung, a peak, the size of the latest
+    batch. The value that matters is the current one, and a histogram cannot
+    give it back (it exports how many observations fell under each boundary).
+
+    The SDK's synchronous Gauge is not used: it exports a point only for an
+    interval in which it was set, so state that is evaluated every few minutes
+    would be missing from most scrapes. This one is an observable gauge whose
+    callback returns the last value for each attribute set on every collection,
+    for as long as the process lives. Nothing is reported before the first
+    ``set``.
+
+    Declare it with unit "" or a braced unit such as "{candidates}": the
+    collector appends ``_ratio`` to a gauge whose unit is "1".
+    """
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        description: str,
+        unit: str,
+        owner: metrics.Meter | None = None,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._values: dict[tuple[tuple[str, str], ...], tuple[float, dict[str, str]]] = {}
+        self._instrument = (owner or meter).create_observable_gauge(
+            name=name,
+            description=description,
+            callbacks=[self._observe],
+            unit=unit,
+        )
+
+    def set(self, amount: float, attributes: Mapping[str, str] | None = None) -> None:
+        """Replace the value reported for this attribute set.
+
+        Attributes identify the thing whose state this is (a strategy, a
+        stage). Never put the state itself in an attribute: the previous
+        state's series would go on being reported beside the new one.
+        """
+        attrs = dict(attributes or {})
+        with self._lock:
+            self._values[tuple(sorted(attrs.items()))] = (amount, attrs)
+
+    def current(self, attributes: Mapping[str, str] | None = None) -> float | None:
+        key = tuple(sorted(dict(attributes or {}).items()))
+        with self._lock:
+            entry = self._values.get(key)
+        return None if entry is None else entry[0]
+
+    def _observe(self, options: metrics.CallbackOptions) -> list[metrics.Observation]:
+        with self._lock:
+            entries = list(self._values.values())
+        return [metrics.Observation(amount, attrs) for amount, attrs in entries]
 
 
 @dataclass
@@ -1014,9 +1074,10 @@ ratp_portfolio_drawdown_pct = meter.create_histogram(
     unit="1",
 )
 
-ratp_portfolio_peak_equity = meter.create_histogram(
+# Exported as ratp_portfolio_peak_equity_USD (the collector appends the unit).
+ratp_portfolio_peak_equity = LastValueGauge(
     name="ratp_portfolio_peak_equity",
-    description="Portfolio all-time peak equity in USD as recorded at each governance evaluation",
+    description="Portfolio all-time peak equity in USD as of the latest governance evaluation",
     unit="USD",
 )
 
@@ -1026,10 +1087,10 @@ ratp_portfolio_drawdown_breach_total = meter.create_counter(
     unit="1",
 )
 
-ratp_portfolio_governance_paused = meter.create_histogram(
+ratp_portfolio_governance_paused = LastValueGauge(
     name="ratp_portfolio_governance_paused",
-    description="Current portfolio governance pause state (1.0 = paused, 0.0 = active) recorded per evaluation",
-    unit="1",
+    description="Portfolio governance pause state as of the latest evaluation (1 = paused, 0 = active)",
+    unit="",
 )
 
 ratp_portfolio_kill_switch_activations_total = meter.create_counter(
@@ -1279,16 +1340,16 @@ research_stage_duration = meter.create_histogram(
     unit="s",
 )
 
-research_stage_survivors_entered = meter.create_histogram(
+research_stage_survivors_entered = LastValueGauge(
     name="ratp_research_stage_survivors_entered",
-    description="Number of strategy candidates entering each research pipeline stage",
-    unit="1",
+    description="Strategy candidates that entered each research pipeline stage in its latest run",
+    unit="{candidates}",
 )
 
-research_stage_survivors_passed = meter.create_histogram(
+research_stage_survivors_passed = LastValueGauge(
     name="ratp_research_stage_survivors_passed",
-    description="Number of strategy candidates passing each research pipeline stage",
-    unit="1",
+    description="Strategy candidates that passed each research pipeline stage in its latest run",
+    unit="{candidates}",
 )
 
 # ===================================
@@ -1873,10 +1934,14 @@ drawdown_governance_utilization = meter.create_histogram(
     unit="1",
 )
 
-drawdown_governance_state = meter.create_histogram(
+# One series per strategy_id; the rung is the value, never a label.
+drawdown_governance_state = LastValueGauge(
     name="ratp_drawdown_governance_state",
-    description="Numeric severity of current drawdown governance ladder state (0=normal … 4=breached)",
-    unit="1",
+    description=(
+        "Current drawdown governance ladder rung per strategy "
+        "(0=normal, 1=warning, 2=probation, 3=suspended, 4=breached)"
+    ),
+    unit="",
 )
 
 strategy_allocation_scalar = meter.create_histogram(

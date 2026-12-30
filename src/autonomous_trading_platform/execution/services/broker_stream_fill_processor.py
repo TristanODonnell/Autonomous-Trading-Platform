@@ -128,6 +128,32 @@ class BrokerStreamFillProcessor:
             received_at=received_at,
         )
 
+        if fill_result.unpriced_qty > 0:
+            # A filled quantity with no price cannot be booked, so nothing of the event
+            # is taken: no fill, no status change. The order stays as it is and the
+            # next update or reconciliation books it. (Same rule as reconcile_order.)
+            logger.error(
+                "stream.filled_quantity_without_price",
+                extra={
+                    "broker_order_id": broker_order_id,
+                    "event_type": event_type,
+                    "unpriced_qty": str(fill_result.unpriced_qty),
+                    "broker_status": broker_order.status.value,
+                    "update_source": UPDATE_SOURCE_STREAM,
+                },
+            )
+            return StreamProcessingResult(
+                event_type=event_type,
+                broker_order_id=broker_order_id,
+                order_found=True,
+                fill_extracted=False,
+                status_transitioned=False,
+                new_status=None,
+                fill=None,
+                skipped=True,
+                skip_reason="filled_quantity_without_price",
+            )
+
         # Tag fill with stream source for traceability.
         fill = fill_result.fill
         if fill is not None:

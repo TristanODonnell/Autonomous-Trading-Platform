@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.contracts.accounting.position_snapshot import Position
 from autonomous_trading_platform.contracts.common.enums import Side
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.safety.readers.portfolio_risk_state_reader import (
     PortfolioRiskStateReader,
 )
@@ -34,6 +35,9 @@ class StubRiskStateReader:
 
     def get_position_qty(self, symbol: str) -> float:
         return 0.0
+
+    def get_unvalued_symbols(self) -> frozenset[str]:
+        return frozenset()
 
 
 class PositionAwareRiskStateReader(StubRiskStateReader):
@@ -92,11 +96,13 @@ class PositionAwareRiskStateReader(StubRiskStateReader):
         try:
             rows = list(get_positions())
             positions = [_broker_row_to_position(row) for row in rows]
-        except Exception:
-            logger.warning(
+        except Exception as exc:
+            record_swallowed_fault(
+                logger,
                 "risk_state_reader.broker_positions_unavailable",
-                extra={"fallback": "ledger_snapshot"},
-                exc_info=True,
+                component="safety.risk_state_reader",
+                exc=exc,
+                fallback="ledger_snapshot",
             )
             return False
         self._portfolio_reader = PortfolioRiskStateReader.from_position_items(
@@ -118,6 +124,10 @@ class PositionAwareRiskStateReader(StubRiskStateReader):
 
     def get_position_qty(self, symbol: str) -> float:
         return float(self._portfolio_reader.get_symbol_quantity(symbol))
+
+    def get_unvalued_symbols(self) -> frozenset[str]:
+        """Held symbols with nothing to value them by: their exposure is unknown."""
+        return self._portfolio_reader.get_unvalued_symbols()
 
     def record_submitted_order(self, *, symbol: str, side: Side, notional: float) -> None:
         """Count an order the broker accepted this tick, before any snapshot shows it.

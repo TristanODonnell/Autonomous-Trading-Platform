@@ -60,6 +60,18 @@ LADDER_HEALTH_SUGGESTIONS: dict[str, str] = {
 }
 
 
+class DrawdownLadderMode(StrEnum):
+    """
+    What the per-strategy drawdown ladder does with what it finds.
+
+    observe: evaluate and emit events and metrics only.
+    enforce: also store the ladder state and apply the allocation scalars.
+    """
+
+    OBSERVE = "observe"
+    ENFORCE = "enforce"
+
+
 @dataclass(frozen=True)
 class DrawdownGovernanceLadderConfig:
     """

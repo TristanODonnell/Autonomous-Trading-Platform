@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import Enum as SAEnum
-from sqlalchemy import Integer, String
+from sqlalchemy import ForeignKeyConstraint, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from autonomous_trading_platform.contracts.common.enums import RunType
@@ -17,6 +17,18 @@ def _enum_values(enum_cls):
 
 class IngestionRuns(Base):
     __tablename__ = "ingestion_runs"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["dataset_version"],
+            ["dataset_versions.dataset_version_id"],
+            name="fk_ingestion_runs_dataset_version",
+        ),
+        Index("ix_ingestion_runs_dataset_version", "dataset_version"),
+        Index("ix_ingestion_runs_started_at", "started_at"),
+        Index("ix_ingestion_runs_status", "status"),
+        Index("ix_ingestion_runs_status_started_at", "status", "started_at"),
+    )
 
     ingestion_run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     created_at: Mapped[UTCDateTime] = mapped_column(UTCDateTimeType(), nullable=False)

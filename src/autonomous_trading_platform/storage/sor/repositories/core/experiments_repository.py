@@ -6,7 +6,10 @@ from sqlalchemy import select
 
 from autonomous_trading_platform.contracts.runtime.experiment import Experiment
 from autonomous_trading_platform.storage.sor.models.experiments import Experiments
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class ExperimentsRepository(BaseRepository):
@@ -31,8 +34,7 @@ class ExperimentsRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in Experiments.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

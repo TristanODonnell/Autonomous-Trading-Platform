@@ -9,6 +9,27 @@ class MarketFillPolicy(enum.StrEnum):
     NEXT_OPEN = "next_open"
 
 
+class StochasticDrawMode(enum.StrEnum):
+    """Where a random fill decision (rejection, touch, partial fill) gets its draw.
+
+    POSITIONAL: one stream for the run, read in the order the orders are handed in.
+    The behaviour since the random settings were added, and the default. An order's
+    draws depend on how many orders came before it, so on which other symbols are
+    in the run.
+
+    KEYED: each decision has its own draw, from the run's seed, the order (strategy,
+    symbol, side, the time it was decided, its slice), the bar it is tried on and the
+    kind of decision. One symbol's fills do not depend on the other symbols in the
+    run, nor on the order the orders arrive in (backlog [7.5 #1], research plan R8).
+
+    The two give different fills for the same seed. Which one random-fill research
+    should use is a decision to take before a random setting is first switched on.
+    """
+
+    POSITIONAL = "positional"
+    KEYED = "keyed"
+
+
 @dataclass(slots=True)
 class SimulatedFillModelConfig:
     market_fill_policy: MarketFillPolicy = MarketFillPolicy.CURRENT_CLOSE
@@ -53,8 +74,18 @@ class SimulatedFillModelConfig:
     # Does not affect partial fills — remainder of a partial fill still carries forward.
     # Not-price-eligible limits are always dropped regardless of this flag.
     expire_unfilled_limit_orders: bool = field(default=False)
+    # How the three random settings above draw (see StochasticDrawMode). Read only
+    # when one of them is set; with all three None nothing is drawn in either mode.
+    stochastic_draw_mode: StochasticDrawMode = field(default=StochasticDrawMode.POSITIONAL)
 
     def __post_init__(self) -> None:
+        try:
+            self.stochastic_draw_mode = StochasticDrawMode(self.stochastic_draw_mode)
+        except ValueError:
+            raise ValueError(
+                "stochastic_draw_mode must be one of "
+                f"{[mode.value for mode in StochasticDrawMode]}, got {self.stochastic_draw_mode!r}"
+            ) from None
         if self.latency_bars < 0:
             raise ValueError(f"latency_bars must be >= 0, got {self.latency_bars}")
         if self.max_volume_participation_rate is not None:

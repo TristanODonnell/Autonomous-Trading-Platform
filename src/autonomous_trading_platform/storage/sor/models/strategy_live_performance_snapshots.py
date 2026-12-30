@@ -47,6 +47,11 @@ class StrategyLivePerformanceSnapshot(PerformanceSnapshotBase):
     """Live metrics: real fills / real sleeves. Read by health, allocation, risk."""
 
     __tablename__ = "strategy_live_performance_snapshots"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_slps_computed_at", "computed_at"),
+        Index("ix_slps_strategy_id_computed_at", "strategy_id", "computed_at"),
+    )
 
 
 class StrategyShadowPerformanceSnapshot(PerformanceSnapshotBase):

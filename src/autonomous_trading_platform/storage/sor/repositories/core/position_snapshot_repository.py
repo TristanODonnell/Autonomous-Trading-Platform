@@ -5,7 +5,10 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.exc import IntegrityError
 
 from autonomous_trading_platform.storage.sor.models.position_snapshots import PositionSnapshot
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    next_write_stamp,
+)
 
 
 class PositionSnapshotRepository(BaseRepository):
@@ -83,9 +86,15 @@ class PositionSnapshotRepository(BaseRepository):
         returned object.  Using a savepoint so a concurrent INSERT (same 5-min bar,
         multiple fills) degrades gracefully to a SELECT fallback without poisoning the
         outer transaction.
+
+        The caller is about to rewrite the snapshot's positions, so a snapshot that
+        already exists is stamped as written now: ``get_latest`` returns the row
+        written last, and without the new stamp another snapshot of the same tick
+        (another run's fills) stayed "latest" and this write was lost to the next fill.
         """
         existing = self.get_by_snapshot_id(snapshot_id)
         if existing is not None:
+            existing.recorded_at = next_write_stamp()
             return existing
 
         sp = self.session.begin_nested()
@@ -95,6 +104,7 @@ class PositionSnapshotRepository(BaseRepository):
                 run_id=run_id,
                 timestamp=timestamp,
                 source=source,
+                recorded_at=next_write_stamp(),
             )
             self.session.add(new_row)
             sp.commit()
@@ -103,16 +113,21 @@ class PositionSnapshotRepository(BaseRepository):
             sp.rollback()
             existing = self._get_by_run_ts_source(run_id, timestamp, source)
             if existing is not None:
+                existing.recorded_at = next_write_stamp()
                 return existing
             raise
 
     def upsert(self, row: PositionSnapshot) -> PositionSnapshot:
-        """Insert-or-update by snapshot_id."""
+        """Insert-or-update by snapshot_id. The row is stamped as written now unless
+        the caller gave it a ``recorded_at`` (see ``get_or_create_header``)."""
+        if row.recorded_at is None:
+            row.recorded_at = next_write_stamp()
         existing = self.get_by_snapshot_id(row.snapshot_id)
         if existing is None:
             self.session.add(row)
             return row
         existing.positions = row.positions
+        existing.recorded_at = row.recorded_at
         return existing
 
     def _get_by_run_ts_source(

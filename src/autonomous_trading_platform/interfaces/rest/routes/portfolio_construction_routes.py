@@ -16,14 +16,14 @@ from sqlalchemy.orm import Session
 
 from autonomous_trading_platform.api.dependencies import get_request_id, require_operator_or_admin
 from autonomous_trading_platform.api.envelope import SuccessEnvelope, success_response
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session
 from autonomous_trading_platform.storage.sor.repositories.portfolio_construction_repository import (
     PortfolioConstructionRepository,
 )
 
 router = APIRouter(prefix="/portfolio/construction", tags=["portfolio-construction"])
 
-_session_dep = Depends(get_session)
+_session_dep = Depends(get_request_session)
 _actor_dep = Depends(require_operator_or_admin)
 _request_id_dep = Depends(get_request_id)
 
@@ -36,7 +36,7 @@ _request_id_dep = Depends(get_request_id)
 def list_construction_runs(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[list[dict[str, Any]]]:
     repo = PortfolioConstructionRepository(session=session)
@@ -55,7 +55,7 @@ def list_construction_runs(
 def get_construction_run_by_run_id(
     run_id: str,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[dict[str, Any]]:
     repo = PortfolioConstructionRepository(session=session)
@@ -77,7 +77,7 @@ def get_construction_run_by_run_id(
 def get_construction_run(
     batch_id: str,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[dict[str, Any]]:
     repo = PortfolioConstructionRepository(session=session)
@@ -99,7 +99,7 @@ def get_construction_run(
 def list_raw_signals(
     batch_id: str,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[list[dict[str, Any]]]:
     repo = PortfolioConstructionRepository(session=session)
@@ -118,7 +118,7 @@ def list_raw_signals(
 def list_netted_signals(
     batch_id: str,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[list[dict[str, Any]]]:
     repo = PortfolioConstructionRepository(session=session)
@@ -138,7 +138,7 @@ def list_signal_intents(
     batch_id: str,
     constraint_status: Annotated[str | None, Query()] = None,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[list[dict[str, Any]]]:
     repo = PortfolioConstructionRepository(session=session)
@@ -159,7 +159,7 @@ def list_signal_intents(
 def list_conflicts(
     batch_id: str,
     request_id: Annotated[str, Depends(get_request_id)] = "",
-    session: Annotated[Session, Depends(get_session)] = None,
+    session: Annotated[Session, Depends(get_request_session)] = None,
     _actor: Annotated[str, Depends(require_operator_or_admin)] = "",
 ) -> SuccessEnvelope[list[dict[str, Any]]]:
     repo = PortfolioConstructionRepository(session=session)

@@ -8,7 +8,10 @@ from autonomous_trading_platform.contracts.runtime.metrics_summary import Metric
 from autonomous_trading_platform.storage.sor.models.metrics_summary import (
     MetricsSummary as MetricsSummaryRow,
 )
-from autonomous_trading_platform.storage.sor.repositories.base import BaseRepository
+from autonomous_trading_platform.storage.sor.repositories.base import (
+    BaseRepository,
+    copy_column_values,
+)
 
 
 class MetricsSummaryRepository(BaseRepository):
@@ -38,8 +41,7 @@ class MetricsSummaryRepository(BaseRepository):
             self.session.add(row)
             return row
 
-        for column in MetricsSummaryRow.__table__.columns:
-            setattr(existing, column.name, getattr(row, column.name))
+        copy_column_values(source=row, target=existing)
 
         return existing
 

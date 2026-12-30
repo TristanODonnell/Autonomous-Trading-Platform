@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from sqlalchemy import BigInteger, Float, Integer, String, UniqueConstraint
 from sqlalchemy import Enum as SAEnum
-from sqlalchemy import Float, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, synonym
 
@@ -39,7 +39,8 @@ class MarketBar(Base):
     low: Mapped[Money] = mapped_column(MoneyType(), nullable=False)
     close: Mapped[Money] = mapped_column(MoneyType(), nullable=False)
 
-    volume: Mapped[int] = mapped_column(Integer, nullable=False)
+    # 64-bit: a single bar can exceed the 32-bit limit of 2,147,483,647 shares.
+    volume: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     vwap: Mapped[Money | None] = mapped_column(MoneyType(), nullable=True)
     trade_count: Mapped[int | None] = mapped_column(Integer, nullable=True)

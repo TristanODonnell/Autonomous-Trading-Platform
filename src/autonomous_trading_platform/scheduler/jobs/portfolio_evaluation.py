@@ -115,15 +115,16 @@ def run_portfolio_evaluation(
     # 1. Adopt unowned account shares, then load every sleeve.
     adoption: SleeveReconciliationReport | None = None
     with SorUnitOfWork(session) as uow:
-        open_orders = execution_context.order_runtime_state_service.list_reconciliation_inputs(
-            uow=uow
-        )
         # Symbols with an order still open at the broker (Findings 20 and 23): the
         # order's remaining quantity is not in the sleeve yet, so no new intent on them.
+        # This includes an unconfirmed order (sent, the broker's answer not known): it
+        # has no broker id yet, but it may be live or already filled.
         open_symbols = {
             str(row.symbol).upper() for row in uow.tracked_orders.list_reconcilable_orders()
         }
-        if not open_orders:
+        # No adoption while any order is outstanding, an unconfirmed one included: its
+        # shares would look unowned, be adopted and then be sold as an orphan position.
+        if not open_symbols:
             adoption = ledger.reconcile(
                 uow,
                 account_positions=account_positions,

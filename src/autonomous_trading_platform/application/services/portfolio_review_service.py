@@ -339,6 +339,9 @@ class PortfolioReviewService:
                 # manual, and the next rebalance would never update them again.
                 actor=AUTO_REBALANCE_ACTOR,
                 trigger_source="portfolio_review",
+                # One re-weight per review: the same review arriving again (a retried
+                # end-of-day step) is recognised as a retry.
+                rebalance_run_id=review_id,
                 now=now,
             )
             applied = outcome.skipped_reason is None

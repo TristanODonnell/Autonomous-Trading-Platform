@@ -6,6 +6,7 @@ from autonomous_trading_platform.contracts.common.enums import RunType
 from autonomous_trading_platform.safety.environment_policy import EnvironmentSafetyPolicy
 from autonomous_trading_platform.safety.errors import (
     ConfigGateDisabledError,
+    KillSwitchEnabledError,
     LiveTradingBlockedError,
     RuntimeGateNotArmedError,
 )
@@ -157,3 +158,52 @@ def test_live_mode_respects_account_allowlist(monkeypatch, db_session: Session) 
 
     with pytest.raises(LiveTradingBlockedError, match="Live account live-2"):
         guard.assert_trading_mode_allowed(account_id="live-2", run_type=RunType.LIVE)
+
+
+def test_live_mode_without_account_id_blocked_by_kill_switch(
+    monkeypatch, db_session: Session
+) -> None:
+    """[9.8 #4] The no-account-ID live path must still read the kill switch."""
+    _live_env(monkeypatch)
+    guard, runtime_gate_service = _build_guard(db_session)
+    runtime_gate_service.arm(reason="supervised test", armed_by="tester")
+    KillSwitchService(repository=KillSwitchStateRepository(session=db_session)).enable(
+        reason="emergency stop",
+        updated_by="tester",
+    )
+
+    with pytest.raises(KillSwitchEnabledError, match="emergency stop"):
+        guard.assert_trading_mode_allowed(run_type=RunType.LIVE)
+
+
+def test_live_mode_without_account_id_still_requires_runtime_gate(
+    monkeypatch, db_session: Session
+) -> None:
+    _live_env(monkeypatch)
+    guard, _ = _build_guard(db_session)
+
+    with pytest.raises(RuntimeGateNotArmedError):
+        guard.assert_trading_mode_allowed(run_type=RunType.LIVE)
+
+
+def test_live_mode_without_account_id_allowed_when_every_gate_passes(
+    monkeypatch, db_session: Session
+) -> None:
+    _live_env(monkeypatch)
+    guard, runtime_gate_service = _build_guard(db_session)
+    runtime_gate_service.arm(reason="supervised test", armed_by="tester")
+
+    guard.assert_trading_mode_allowed(run_type=RunType.LIVE)
+
+
+def test_live_mode_blocked_when_allowlist_empty(monkeypatch, db_session: Session) -> None:
+    """[9.8 #1] With no live allowlist nothing trades, with or without an account ID."""
+    _live_env(monkeypatch)
+    monkeypatch.delenv("LIVE_ALLOWED_ACCOUNT_IDS", raising=False)
+    guard, runtime_gate_service = _build_guard(db_session)
+    runtime_gate_service.arm(reason="supervised test", armed_by="tester")
+
+    with pytest.raises(LiveTradingBlockedError, match="LIVE_ALLOWED_ACCOUNT_IDS"):
+        guard.assert_trading_mode_allowed(account_id="live-1", run_type=RunType.LIVE)
+    with pytest.raises(LiveTradingBlockedError, match="LIVE_ALLOWED_ACCOUNT_IDS"):
+        guard.assert_trading_mode_allowed(run_type=RunType.LIVE)

@@ -46,6 +46,7 @@ from . import risk_budget_snapshots as risk_budget_snapshots
 from . import risk_snapshots as risk_snapshots
 from . import run_manifests as run_manifests
 from . import runtime_control_state as runtime_control_state
+from . import runtime_gate_state as runtime_gate_state
 from . import runtime_job_run_steps as runtime_job_run_steps
 from . import runtime_job_runs as runtime_job_runs
 from . import runtime_soak_reports as runtime_soak_reports
@@ -66,6 +67,8 @@ from . import strategy_sleeves as strategy_sleeves
 from . import symbol_date_coverage as symbol_date_coverage
 from . import ticker_lifecycle_event as ticker_lifecycle_events
 from . import tracked_orders as tracked_orders
+from . import trading_freeze_state as trading_freeze_state
+from . import unapplied_fills as unapplied_fills
 from . import universe_rotation_records as universe_rotation_records
 from . import universe_snapshots as universe_snapshots
 from . import universe_versions as universe_versions
@@ -132,7 +135,10 @@ __all__ = [
     "runtime_job_runs",
     "runtime_job_run_steps",
     "runtime_control_state",
+    "runtime_gate_state",
     "kill_switch_state",
+    "trading_freeze_state",
+    "unapplied_fills",
     "portfolio_drawdown_governance_state",
     "reconciliation_snapshots",
     "runtime_soak_reports",

@@ -59,9 +59,10 @@ The main parser registers these top-level domains:
 | `execution` | `src/autonomous_trading_platform/cli/commands/execution.py` | 5 | Execution, broker reconciliation, cash/position inspection | `docs/backend/execution/README.md` |
 | `features` | `src/autonomous_trading_platform/cli/commands/features.py` | 1 | Feature datasets and storage lineage | `docs/backend/storage-lineage/README.md` |
 | `ingestion` | `src/autonomous_trading_platform/cli/commands/ingestion.py` | 4 | Market data and corporate action ingestion | `docs/backend/ingestion/README.md` |
+| `ledger` | `src/autonomous_trading_platform/cli/commands/ledger.py` | 2 | Ledger proof: `ledger replay` (read-only, mandatory `--cutoff`) and `ledger export-activity` (reads the broker's account activity) | `docs/operations/runbooks/ledger-replay.md` |
 | `operations` | `src/autonomous_trading_platform/cli/commands/operations.py` | 1 | Runtime soak verification | `docs/backend/observability/README.md`, `docs/operations/runbooks/README.md` |
 | `research` | `src/autonomous_trading_platform/cli/commands/research.py` | 11 | Research, strategy generation, simulations, checkpoints | `docs/backend/research/README.md` |
-| `runtime` | `src/autonomous_trading_platform/cli/commands/runtime.py`, `runtime_soak_loop.py` | 10 | Runtime cycles, job triggering, replay, soak loops | `docs/backend/runtime/README.md` |
+| `runtime` | `src/autonomous_trading_platform/cli/commands/runtime.py`, `runtime_soak_loop.py`, `runtime_eod_step.py`, `runtime_broker_rig.py` | 22 | Runtime cycles, job planning, triggering and inspection, replay, soak loops, end-of-day steps, the broker rig | `docs/backend/runtime/README.md` |
 | `safety` | `src/autonomous_trading_platform/cli/commands/safety.py` | 5 | Runtime safety and kill switch controls | `docs/backend/safety/README.md` |
 | `strategy` | `src/autonomous_trading_platform/cli/commands/strategy.py` | 2 | Strategy evaluation/readiness | `docs/backend/research/README.md` |
 | `universe` | `src/autonomous_trading_platform/cli/commands/universe.py` | 28 | Universe selection, raw pool, candidates, rotation, rebalance, history | `docs/backend/universe/README.md` |
@@ -81,16 +82,28 @@ Safety commands can modify live-trading enablement or kill-switch state. Review
 
 ### Runtime, Operations, Admin, Diagnostics
 
+- `runtime list-jobs`
+- `runtime plan-job`
+- `runtime list-job-runs`
+- `runtime inspect-job-run`
+- `runtime plan-cycle`
 - `runtime run-cycle`
 - `runtime trigger-job`
 - `runtime inspect-manifest`
 - `runtime inspect-audit`
-- `runtime soak-loop backtest`
-- `runtime soak-loop paper`
-- `runtime soak-loop research`
+- `runtime rescue-orphans`
+- `runtime calendar-status`
+- `runtime replay-plan`
 - `runtime replay`
 - `runtime replay-debug`
 - `runtime replay-ingestion`
+- `runtime evaluate-cycle`
+- `runtime list-failed-runs`
+- `runtime soak-loop backtest`
+- `runtime soak-loop paper`
+- `runtime soak-loop research`
+- `runtime run-eod-step`
+- `runtime broker-rig`
 - `operations verify-runtime-soak`
 - `admin inspect-config`
 - `admin inspect-env`

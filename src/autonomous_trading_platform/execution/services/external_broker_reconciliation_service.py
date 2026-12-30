@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Protocol
@@ -20,6 +21,7 @@ from autonomous_trading_platform.observability.metrics import (
     ratp_equity_drift_amount,
     ratp_unreconciled_orders,
 )
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.storage.sor.repositories.core.broker_account_snapshot_repository import (
     BrokerAccountSnapshotRepository,
 )
@@ -32,6 +34,10 @@ from autonomous_trading_platform.storage.sor.repositories.core.position_snapshot
 from autonomous_trading_platform.storage.sor.repositories.core.tracked_order_repository import (
     TrackedOrderRepository,
 )
+
+logger = logging.getLogger(__name__)
+
+_COMPONENT = "execution.reconciliation"
 
 # ---------------------------------------------------------------------------
 # Drift classification thresholds (TASK-622)
@@ -116,6 +122,22 @@ class ExternalBrokerReconciliationService:
 
         if broker_positions is not None:
             checks.extend(self._check_positions(broker_positions))
+        else:
+            # A reconciliation that never compared positions is not a pass: record the
+            # check as failed, like the order, cash and equity checks do.
+            checks.append(
+                ReconciliationCheckResult(
+                    check_type=ReconciliationCheckType.POSITIONS,
+                    symbol=None,
+                    expected_value=None,
+                    actual_value=None,
+                    delta=None,
+                    tolerance=Decimal("0"),
+                    severity=DriftSeverity.WARNING,
+                    status=ReconciliationStatus.FAILED,
+                    detail="Broker positions fetch failed — position reconciliation skipped.",
+                )
+            )
 
         cash_check = self._check_cash(broker_account)
         equity_check = self._check_equity(broker_account)
@@ -147,14 +169,28 @@ class ExternalBrokerReconciliationService:
     def _fetch_broker_account(self) -> dict[str, Any] | None:
         try:
             return self._broker.get_account()
-        except Exception:
+        except Exception as exc:
+            record_swallowed_fault(
+                logger,
+                "reconciliation.broker_account_fetch_failed",
+                component=_COMPONENT,
+                exc=exc,
+                skipped_checks="cash,equity",
+            )
             return None
 
     def _fetch_broker_open_order_ids(self) -> set[str] | None:
         try:
             orders = self._broker.list_open_orders()
             return {o["id"] for o in orders if "id" in o}
-        except Exception:
+        except Exception as exc:
+            record_swallowed_fault(
+                logger,
+                "reconciliation.broker_open_orders_fetch_failed",
+                component=_COMPONENT,
+                exc=exc,
+                skipped_checks="orders,fills",
+            )
             return None
 
     def _fetch_broker_positions(self) -> dict[str, Decimal] | None:
@@ -164,7 +200,14 @@ class ExternalBrokerReconciliationService:
             return {
                 p["symbol"]: Decimal(str(p.get("qty", "0"))) for p in positions if "symbol" in p
             }
-        except Exception:
+        except Exception as exc:
+            record_swallowed_fault(
+                logger,
+                "reconciliation.broker_positions_fetch_failed",
+                component=_COMPONENT,
+                exc=exc,
+                skipped_checks="positions",
+            )
             return None
 
     # ------------------------------------------------------------------

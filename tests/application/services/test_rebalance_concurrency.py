@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -25,6 +25,9 @@ from autonomous_trading_platform.storage.sor.models.metrics_summary import Metri
 from autonomous_trading_platform.storage.sor.models.strategy_configs import StrategyConfigs
 from autonomous_trading_platform.storage.sor.models.strategy_governance import (
     StrategyGovernance,
+)
+from autonomous_trading_platform.storage.sor.repositories.core.kill_switch_state_repository import (
+    KillSwitchStateRepository,
 )
 from autonomous_trading_platform.storage.sor.repositories.core.operator_settings_repository import (
     OperatorSettingsRepository,
@@ -151,11 +154,19 @@ def test_try_acquire_advisory_lock_returns_true_for_sqlite(db_session: Session) 
 
 
 # ---------------------------------------------------------------------------
-# Concurrent lock detection (row-based guard; primary for SQLite tests)
+# The "running" history row is not a lock ([3.8 #4])
+#
+# A rebalance writes its running row inside its own transaction and commits it only
+# with the final status, so no other session can read status="running" while it runs
+# (shown on Postgres in tests/integration/test_rebalance_lock_postgres.py). The guard
+# that looked for such a row is gone; the advisory lock is the concurrency guard, and
+# the tests below this section cover the skip it produces.
 # ---------------------------------------------------------------------------
 
 
-def test_concurrent_rebalance_is_skipped_when_running_row_exists(db_session: Session) -> None:
+def test_a_visible_running_row_does_not_block_the_rebalance(db_session: Session) -> None:
+    """A committed running row can only be left behind by something other than a live
+    rebalance. It used to block every rebalance for four hours."""
     _seed_policy(db_session)
     _seed_strategy(db_session, "alpha")
     OperatorSettingsRepository(db_session).update_current(
@@ -166,35 +177,18 @@ def test_concurrent_rebalance_is_skipped_when_running_row_exists(db_session: Ses
 
     result = _make_service(db_session).rebalance(actor="test")
 
-    assert result.skipped_reason == "concurrent_lock"
-    assert result.lock_acquired is False
-
-
-def test_concurrent_rebalance_does_not_mutate_overrides(db_session: Session) -> None:
-    _seed_policy(db_session)
-    _seed_strategy(db_session, "alpha")
-    OperatorSettingsRepository(db_session).update_current(
-        {"auto_rebalance_enabled": True}, updated_by="test"
-    )
-    db_session.add(_running_row())
-    db_session.flush()
-
-    _make_service(db_session).rebalance(actor="test")
-
-    active_overrides = db_session.scalars(
-        select(AllocationOverrides).where(AllocationOverrides.is_active.is_(True))
-    ).all()
-    assert active_overrides == []
+    assert result.skipped_reason != "concurrent_lock"
+    assert result.lock_acquired is True
 
 
 def test_only_one_active_override_set_after_concurrent_attempts(db_session: Session) -> None:
-    """Simulate A wins, then B sees A's running row and skips.
+    """A wins; B cannot take the advisory lock and skips.
     Final state: A's overrides are the only active ones."""
     _seed_policy(db_session)
     _seed_strategy(db_session, "alpha")
     _seed_strategy(db_session, "beta")
-    # min_rebalance_interval_hours=0 disables the interval guard so both calls
-    # reach the concurrent lock check within the same test.
+    # min_rebalance_interval_hours=0 disables the interval guard so that B is stopped
+    # by the lock and nothing else.
     OperatorSettingsRepository(db_session).update_current(
         {"auto_rebalance_enabled": True, "min_rebalance_interval_hours": 0.0},
         updated_by="test",
@@ -204,11 +198,12 @@ def test_only_one_active_override_set_after_concurrent_attempts(db_session: Sess
     result_a = _make_service(db_session).rebalance(actor="test", run_id="run-A")
     assert result_a.skipped_reason != "concurrent_lock"
 
-    # Insert a fresh running row to simulate another in-flight process.
-    db_session.add(_running_row(rebalance_id="concurrent-B"))
-    db_session.flush()
-
-    result_b = _make_service(db_session).rebalance(actor="test", run_id="run-B")
+    with patch.object(
+        QualityBasedReallocationService,
+        "_try_acquire_advisory_lock",
+        return_value=False,
+    ):
+        result_b = _make_service(db_session).rebalance(actor="test", run_id="run-B")
     assert result_b.skipped_reason == "concurrent_lock"
 
     # Only the overrides from run A exist (run B wrote nothing).
@@ -217,32 +212,6 @@ def test_only_one_active_override_set_after_concurrent_attempts(db_session: Sess
     ).all()
     for override in active_overrides:
         assert "run-B" not in override.override_reason
-
-
-def test_stale_running_row_does_not_block_rebalance(db_session: Session) -> None:
-    """A running row older than 4 hours is treated as stale and does not block."""
-    _seed_policy(db_session)
-    _seed_strategy(db_session, "alpha")
-    OperatorSettingsRepository(db_session).update_current(
-        {"auto_rebalance_enabled": True}, updated_by="test"
-    )
-    stale = AllocationRebalanceHistory(
-        rebalance_id="stale-lock",
-        run_id=None,
-        actor="auto_rebalance",
-        trigger_source=None,
-        status="running",
-        skipped_reason=None,
-        started_at=datetime.now(UTC) - timedelta(hours=5),
-        completed_at=None,
-    )
-    db_session.add(stale)
-    db_session.flush()
-
-    result = _make_service(db_session).rebalance(actor="test")
-
-    # Stale lock is ignored; rebalance proceeds.
-    assert result.skipped_reason != "concurrent_lock"
 
 
 # ---------------------------------------------------------------------------
@@ -556,9 +525,200 @@ def test_rebalance_id_embedded_in_override_reason(db_session: Session) -> None:
     fixed_id = "trace-rebalance-001"
 
     result = _make_service(db_session).rebalance(actor="test", rebalance_run_id=fixed_id)
-    if result.noop:
-        pytest.skip("No overrides written in noop scenario")
+
+    # The seed guarantees a real change: one approved strategy and no override yet, so the
+    # rebalance moves it from nothing to an allocation. This used to skip on a no-op, which
+    # would have hidden a rebalance that stopped writing overrides at all.
+    assert result.noop is False
+    assert result.skipped_reason is None
 
     overrides = db_session.query(AllocationOverrides).filter_by(is_active=True).all()
+    assert [override.strategy_id for override in overrides] == ["alpha"]
     for override in overrides:
         assert fixed_id in override.override_reason
+
+
+# ---------------------------------------------------------------------------
+# Nothing commits while the lock is held ([3.8 #9])
+#
+# The advisory lock is transaction-scoped: the first commit or rollback on the session
+# releases it. A commit in the middle of a rebalance would hand the lock to a second
+# caller while the first is still writing overrides.
+# ---------------------------------------------------------------------------
+
+
+def _record_lock_and_transaction_ends(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    """Record, in order, the lock being taken and every commit or rollback after it."""
+    events: list[str] = []
+    real_commit, real_rollback = session.commit, session.rollback
+    real_acquire = QualityBasedReallocationService._try_acquire_advisory_lock
+
+    def commit() -> None:
+        events.append("commit")
+        real_commit()
+
+    def rollback() -> None:
+        events.append("rollback")
+        real_rollback()
+
+    def acquire(lock_session: Session) -> bool:
+        events.append("lock")
+        return real_acquire(lock_session)
+
+    monkeypatch.setattr(session, "commit", commit)
+    monkeypatch.setattr(session, "rollback", rollback)
+    monkeypatch.setattr(
+        QualityBasedReallocationService, "_try_acquire_advisory_lock", staticmethod(acquire)
+    )
+    return events
+
+
+def _seed_two_unequal_strategies(session: Session, **settings: object) -> None:
+    _seed_policy(session)
+    _seed_strategy(session, "alpha", sharpe=2.0, total_return=0.30)
+    _seed_strategy(session, "beta", sharpe=0.2, total_return=0.01)
+    OperatorSettingsRepository(session).update_current(
+        {"auto_rebalance_enabled": True, "notify_allocation_rebalance_events": True, **settings},
+        updated_by="test",
+    )
+
+
+def test_applied_rebalance_commits_once_after_taking_the_lock(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_two_unequal_strategies(db_session)
+    events = _record_lock_and_transaction_ends(db_session, monkeypatch)
+
+    result = _make_service(db_session).rebalance(actor="test")
+
+    assert result.skipped_reason is None
+    assert result.allocation_changes_count > 0
+    assert events[events.index("lock") :] == ["lock", "commit"]
+
+
+def test_noop_rebalance_commits_once_after_taking_the_lock(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_two_unequal_strategies(db_session, min_rebalance_interval_hours=0.0)
+    _make_service(db_session).rebalance(actor="test")
+    events = _record_lock_and_transaction_ends(db_session, monkeypatch)
+
+    result = _make_service(db_session).rebalance(actor="test")
+
+    assert result.noop is True
+    assert events[events.index("lock") :] == ["lock", "commit"]
+
+
+def test_interval_skip_commits_once_after_taking_the_lock(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_two_unequal_strategies(db_session)
+    _make_service(db_session).rebalance(actor="test")
+    events = _record_lock_and_transaction_ends(db_session, monkeypatch)
+
+    result = _make_service(db_session).rebalance(actor="test")
+
+    assert result.skipped_reason == "interval_guard"
+    assert events[events.index("lock") :] == ["lock", "commit"]
+
+
+def test_failed_rebalance_rolls_back_before_anything_else_is_committed(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_two_unequal_strategies(db_session)
+    events = _record_lock_and_transaction_ends(db_session, monkeypatch)
+    service = _make_service(db_session)
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("override write failed")
+
+    monkeypatch.setattr(service, "_write_auto_overrides", boom)
+    with pytest.raises(RuntimeError):
+        service.rebalance(actor="test")
+
+    # The rollback ends the rebalance (and releases the lock); the commit after it
+    # only records the failure.
+    assert events[events.index("lock") :][:2] == ["lock", "rollback"]
+
+
+# ---------------------------------------------------------------------------
+# A run skipped by a switch is finished; its id is never run a second time ([3.8 #6])
+# ---------------------------------------------------------------------------
+
+
+def _kill_switch(session: Session, *, enabled: bool) -> None:
+    repository = KillSwitchStateRepository(session)
+    if enabled:
+        repository.enable(reason="incident", updated_by="ops", updated_at=datetime.now(UTC))
+    else:
+        repository.disable(reason="cleared", cleared_by="ops", cleared_at=datetime.now(UTC))
+    session.commit()
+
+
+def _history_statuses(session: Session, rebalance_id: str) -> list[str]:
+    return [
+        row.status
+        for row in session.scalars(
+            select(AllocationRebalanceHistory).where(
+                AllocationRebalanceHistory.rebalance_id == rebalance_id
+            )
+        ).all()
+    ]
+
+
+def test_retry_of_a_run_skipped_by_the_kill_switch_does_not_rebalance_later(
+    db_session: Session,
+) -> None:
+    """The run was stopped by the kill switch. The same run id arriving again after
+    the switch is cleared is a retry of a finished run, not permission to trade."""
+    _seed_two_unequal_strategies(db_session)
+    _kill_switch(db_session, enabled=True)
+    first = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+    assert first.skipped_reason == "kill_switch_enabled"
+
+    _kill_switch(db_session, enabled=False)
+    retry = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+
+    assert retry.skipped_reason == "retry_detected"
+    assert db_session.scalars(select(AllocationOverrides)).all() == []
+    assert _history_statuses(db_session, "run-killed") == ["skipped_kill_switch"]
+
+
+def test_a_new_run_after_the_kill_switch_is_cleared_rebalances(db_session: Session) -> None:
+    _seed_two_unequal_strategies(db_session)
+    _kill_switch(db_session, enabled=True)
+    _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+
+    _kill_switch(db_session, enabled=False)
+    result = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-next")
+
+    assert result.skipped_reason is None
+    assert result.allocation_changes_count > 0
+    assert _history_statuses(db_session, "run-next") == ["completed"]
+
+
+def test_retry_while_the_kill_switch_is_still_on_is_skipped_again(db_session: Session) -> None:
+    """The switch checks come before the retry guard, so the retry reaches the same
+    skip; it must not try to write a second history row under the same id."""
+    _seed_two_unequal_strategies(db_session)
+    _kill_switch(db_session, enabled=True)
+    _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+
+    retry = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-killed")
+
+    assert retry.skipped_reason == "kill_switch_enabled"
+    assert _history_statuses(db_session, "run-killed") == ["skipped_kill_switch"]
+
+
+def test_retry_while_auto_rebalance_is_still_disabled_is_skipped_again(
+    db_session: Session,
+) -> None:
+    _seed_two_unequal_strategies(db_session, auto_rebalance_enabled=False)
+    _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-disabled")
+
+    retry = _make_service(db_session).rebalance(actor="test", rebalance_run_id="run-disabled")
+
+    assert retry.skipped_reason == "auto_rebalance_disabled"
+    assert _history_statuses(db_session, "run-disabled") == ["skipped_disabled"]

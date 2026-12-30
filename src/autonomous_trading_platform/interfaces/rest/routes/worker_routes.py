@@ -35,7 +35,7 @@ from autonomous_trading_platform.contracts.governance.worker_results import (
     WorkerResultRecord,
     WorkerResultSubmission,
 )
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session
 from autonomous_trading_platform.storage.sor.models.worker_result_submissions import (
     WorkerResultSubmissionRow,
 )
@@ -45,7 +45,7 @@ from autonomous_trading_platform.storage.sor.repositories.core.worker_result_sub
 
 router = APIRouter(prefix="/worker", tags=["worker"])
 _request_id_dependency = Depends(get_request_id)
-_session_dependency = Depends(get_session)
+_session_dependency = Depends(get_request_session)
 
 
 def _record(row: WorkerResultSubmissionRow) -> WorkerResultRecord:

@@ -14,7 +14,7 @@ from autonomous_trading_platform.application.services.operational_alert_service 
 from autonomous_trading_platform.application.services.operations_service import (
     OperationsService,
 )
-from autonomous_trading_platform.db import get_session
+from autonomous_trading_platform.db import get_request_session
 from autonomous_trading_platform.interfaces.rest.schemas.alert_schemas import (
     AlertActionRequest,
     AlertNoteRequest,
@@ -32,7 +32,7 @@ from autonomous_trading_platform.interfaces.rest.schemas.operations_schemas impo
 router = APIRouter(prefix="/operations", tags=["operations"])
 
 _request_id_dependency = Depends(get_request_id)
-_session_dependency = Depends(get_session)
+_session_dependency = Depends(get_request_session)
 _operator_dependency = Depends(require_operator_or_admin)
 
 

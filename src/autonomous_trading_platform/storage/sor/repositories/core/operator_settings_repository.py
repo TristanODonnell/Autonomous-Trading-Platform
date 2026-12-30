@@ -59,6 +59,7 @@ class OperatorSettingsRepository:
             bench_floor_strikes=3,
             bench_max_idle_days=120,
             portfolio_review_mode="off",
+            drawdown_ladder_mode="observe",
             review_swap_margin=0.10,
             review_swap_consecutive=4,
             review_min_tenure_days=60,

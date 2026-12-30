@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from sqlalchemy import Date, ForeignKey, String
+from sqlalchemy import Date, ForeignKey, Index, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +15,13 @@ from .helpers.sa_types import JSONStringListType, UTCDateTimeType
 
 class SimulationRuns(Base):
     __tablename__ = "simulation_runs"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_simulation_runs_dataset_version", "dataset_version"),
+        Index("ix_simulation_runs_experiment_id", "experiment_id"),
+        Index("ix_simulation_runs_status", "status"),
+        Index("ix_simulation_runs_strategy_id", "strategy_id"),
+    )
 
     run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
 

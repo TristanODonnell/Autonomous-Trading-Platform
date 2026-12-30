@@ -113,8 +113,8 @@ Current limitations:
 - No symbol-level skip behavior
 - No carry-forward / degrade-safe evaluation path
 - No required scheduler event sequence is emitted
-- Freeze behavior is stubbed and does not persist or block future actions
-- Human acknowledgment flow is not implemented
+- A freeze is stored and blocks every later tick until an operator clears it (`docs/backend/runtime/failure-modes.md`, Freeze Conditions); a frozen tick does not reconcile
+- A saved fill that could not be applied to positions and cash ends the tick as failed (`FillsNotAppliedError`): right before evaluation, and after the last reconciliation. No order is sent while one waits; the next reconciliation applies it and the block lifts by itself (`docs/backend/runtime/failure-modes.md`, A Fill That Cannot Be Applied To The Books)
 
 ---
 
@@ -129,8 +129,7 @@ Key limitations:
 - No universe snapshot enforcement in-cycle
 - No explicit fill-monitoring phase
 - No required scheduler event sequence (`BAR_CLOSED`, `EVALUATION_STARTED`, etc.)
-- Freeze handling is effectively a no-op
-- No human acknowledgment workflow
+- Freeze handling skips the whole tick, reconciliation included
 - End-of-day cycle semantics are not implemented
 
 The result is a working orchestration path, but not yet a fully deterministic runtime engine.

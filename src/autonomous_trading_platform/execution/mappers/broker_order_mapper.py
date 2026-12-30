@@ -17,6 +17,7 @@ from autonomous_trading_platform.contracts.common.enums import (
 )
 from autonomous_trading_platform.contracts.trading.broker_order import BrokerOrder
 from autonomous_trading_platform.contracts.trading.fill import Fill
+from autonomous_trading_platform.observability.swallowed_faults import record_swallowed_fault
 from autonomous_trading_platform.storage.sor.models.broker_orders import (
     BrokerOrder as BrokerOrderRow,
 )
@@ -24,11 +25,20 @@ from autonomous_trading_platform.storage.sor.models.fills import Fill as FillRow
 
 logger = logging.getLogger(__name__)
 
+# fills.price is NUMERIC(18, 6).
+_FILL_PRICE_QUANTUM = Decimal("0.000001")
+
 
 @dataclass(frozen=True)
 class FillExtractionResult:
     fill: Fill | None
+    # The filled quantity that is booked once ``fill`` is: the broker's, or the previous
+    # one when the broker's update gives nothing to book.
     new_filled_qty: Decimal
+    # Quantity the broker reports as filled beyond ``new_filled_qty`` with no average
+    # price to book it at. Above zero the caller must leave the order as it is (not
+    # advance its quantity, not close it) and look again.
+    unpriced_qty: Decimal = Decimal("0")
 
 
 class BrokerOrderMapper:
@@ -95,6 +105,26 @@ class BrokerOrderMapper:
             liquidity=fill.liquidity,
             venue=fill.venue,
             meta=fill.metadata,
+        )
+
+    @staticmethod
+    def to_fill(row: FillRow) -> Fill:
+        """The saved fill as the contract the ledgers take (the reverse of
+        ``to_fill_orm_row``)."""
+        return Fill(
+            fill_id=row.fill_id,
+            broker_order_id=row.broker_order_id,
+            intent_id=row.intent_id,
+            run_id=row.run_id,
+            timestamp=row.timestamp,
+            symbol=row.symbol,
+            side=row.side,
+            quantity=row.quantity,
+            price=row.price,
+            fees=row.fees,
+            liquidity=row.liquidity,
+            venue=row.venue,
+            metadata=row.meta,
         )
 
     @staticmethod
@@ -195,9 +225,26 @@ class BrokerOrderMapper:
             )
 
         if broker_order.avg_fill_price is None:
+            # A quantity with no price cannot be booked. It is not taken as booked
+            # either: the caller keeps the order open and asks again. (It used to be
+            # recorded as the order's filled quantity, so it was never booked, and an
+            # order the broker called filled was closed with nothing in the books.)
+            logger.error(
+                "fill.quantity_reported_without_price",
+                extra={
+                    "broker_order_id": broker_order.broker_order_id,
+                    "intent_id": str(broker_order.intent_id),
+                    "symbol": broker_order.symbol,
+                    "previous_filled_qty": str(previous_filled_qty),
+                    "broker_filled_qty": str(current_filled_qty),
+                    "unpriced_qty": str(delta_qty),
+                    "broker_status": broker_order.status.value,
+                },
+            )
             return FillExtractionResult(
                 fill=None,
-                new_filled_qty=current_filled_qty,
+                new_filled_qty=previous_filled_qty,
+                unpriced_qty=delta_qty,
             )
 
         snapshot_meta: dict[str, Any] = {
@@ -220,7 +267,12 @@ class BrokerOrderMapper:
             symbol=broker_order.symbol,
             side=broker_order.side,
             quantity=delta_qty,
-            price=broker_order.avg_fill_price,
+            price=self._incremental_fill_price(
+                broker_order=broker_order,
+                current_filled_qty=current_filled_qty,
+                previous_filled_qty=previous_filled_qty,
+                previous_avg_fill_price=previous_avg_fill_price,
+            ),
             fees=None,
             liquidity=self._infer_liquidity(broker_order),
             venue="alpaca",
@@ -231,6 +283,65 @@ class BrokerOrderMapper:
             fill=fill,
             new_filled_qty=current_filled_qty,
         )
+
+    def _incremental_fill_price(
+        self,
+        *,
+        broker_order: BrokerOrder,
+        current_filled_qty: Decimal,
+        previous_filled_qty: Decimal,
+        previous_avg_fill_price: Decimal | None,
+    ) -> Decimal:
+        """The price of the shares filled since the last look.
+
+        The broker reports the order's running average, not each piece's price. The
+        piece's price is the change in filled notional over the change in filled
+        quantity: (qty x avg now - qty x avg before) / (qty now - qty before). Booking
+        the piece at the running average (as this did) moved cash by the wrong amount
+        on every fill after the first.
+
+        When the piece's own price cannot be worked out (no average on record for the
+        earlier pieces, or figures that give no positive price) the running average is
+        used and the fact is reported: the fill is still booked.
+        """
+        average = broker_order.avg_fill_price
+        if average is None:  # the caller returns before this without a price
+            raise ValueError("an incremental fill needs the order's average fill price")
+        if previous_filled_qty <= Decimal("0"):
+            return average
+
+        reason: str | None = None
+        derived: Decimal | None = None
+        if previous_avg_fill_price is None:
+            reason = "no average fill price on record for the earlier pieces"
+        else:
+            delta_qty = current_filled_qty - previous_filled_qty
+            delta_notional = current_filled_qty * Decimal(str(average)) - (
+                previous_filled_qty * Decimal(str(previous_avg_fill_price))
+            )
+            derived = (delta_notional / delta_qty).quantize(_FILL_PRICE_QUANTUM)
+            if derived <= Decimal("0"):
+                reason = "the change in filled notional is not positive"
+        if reason is None and derived is not None:
+            return derived
+
+        record_swallowed_fault(
+            logger,
+            "fill.incremental_price_not_derivable",
+            component="execution.broker_order_mapper",
+            level=logging.ERROR,
+            reason=reason,
+            broker_order_id=broker_order.broker_order_id,
+            symbol=broker_order.symbol,
+            previous_filled_qty=str(previous_filled_qty),
+            previous_avg_fill_price=(
+                str(previous_avg_fill_price) if previous_avg_fill_price is not None else None
+            ),
+            current_filled_qty=str(current_filled_qty),
+            current_avg_fill_price=str(average),
+            booked_at="running_average",
+        )
+        return average
 
     def _map_order_status(self, status: str) -> OrderStatus:
         normalized = status.lower()

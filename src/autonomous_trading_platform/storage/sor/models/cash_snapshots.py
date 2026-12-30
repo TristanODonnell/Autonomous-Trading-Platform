@@ -11,7 +11,7 @@ from autonomous_trading_platform.contracts.common.enums import OrderSource
 from autonomous_trading_platform.contracts.common.types import Money, UTCDateTime
 
 from .base import Base
-from .helpers.sa_types import UUID_PK, MoneyType, UTCDateTimeType
+from .helpers.sa_types import UUID_PK, MoneyType, UTCDateTimeType, WideMoneyType
 
 
 class CashSnapshot(Base):
@@ -33,8 +33,9 @@ class CashSnapshot(Base):
     )
     capital_bucket: Mapped[Money | None] = mapped_column(MoneyType(), nullable=True)
     # Settlement-aware fields (F-06). Null → legacy: all cash is settled.
-    settled_cash: Mapped[Money | None] = mapped_column(MoneyType(), nullable=True)
-    unsettled_cash: Mapped[Money | None] = mapped_column(MoneyType(), nullable=True)
+    # NUMERIC(20, 6) in the database, hence WideMoneyType.
+    settled_cash: Mapped[Money | None] = mapped_column(WideMoneyType(), nullable=True)
+    unsettled_cash: Mapped[Money | None] = mapped_column(WideMoneyType(), nullable=True)
     # When the row was written. Several snapshots share one `timestamp` within a tick
     # (one per fill); the latest written is the current one. Null = written before
     # this column existed (its `timestamp` is used instead).

@@ -3,7 +3,7 @@ from __future__ import annotations
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy import BigInteger, ForeignKey, Integer, String
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from autonomous_trading_platform.contracts.common.types import UTCDateTime
@@ -14,6 +14,12 @@ from .helpers.sa_types import UUID_PK, UTCDateTimeType, uuid_pk_default
 
 class RuntimeJobRunSteps(Base):
     __tablename__ = "runtime_job_run_steps"
+    # Declared to match the migrated schema (same names as the migrations created).
+    __table_args__ = (
+        Index("ix_runtime_job_run_steps_job_run_id", "job_run_id"),
+        Index("ix_runtime_job_run_steps_started_at", "started_at"),
+        Index("ix_runtime_job_run_steps_status", "status"),
+    )
 
     step_id: Mapped[UUID] = mapped_column(UUID_PK, primary_key=True, default=uuid_pk_default)
 
